@@ -5,7 +5,7 @@ import {LngLat, LngLatBounds, lngLat, boundsOf, type LngLatBoundsInput} from '..
 import type {FilterSpecification} from '../compat/compat-types.ts';
 import {projectionWait} from './projection-stubs.ts';
 import {MAX_PITCH, aboveSeaLevel, MERCATOR, Transform, bezier, fitBox, addTurnSample, turnInertia, flatName, flats, globeStops, typeOf, groundHeight, inertiaSpan, pinchInertia, heightsChanged, mercX, mercY, projectionOf, sides, toLngLat, type HeightGrid, type LngLatLike} from '../geo/geo.ts';
-import {DEFAULT_FONT, absolute, asked, baseOf, before, fromApp, fromPage, derefLayers, fontFaces, kept, share, resolveStyle, type FontFaces, type ResolvedStyle} from '../style/resolve.ts';
+import {DEFAULT_FONT, absolute, asked, baseOf, before, fromApp, fromPage, derefLayers, failed, fontFaces, kept, share, resolveStyle, type FontFaces, type ResolvedStyle} from '../style/resolve.ts';
 import {layerRules} from '../engine/rules.ts';
 import {canvasDistorted} from '../tiles/distorted.ts';
 import type {CameraOptions, Command, EngineEvent, FontSource} from '../engine/engine.ts';
@@ -767,8 +767,8 @@ export class Map {
         if (this.removed) { giveBack(); return; }
         const was = this.restarting && this.rawStyle?.sources;
         this.rawStyle = deref(this.transformed(this.firstChange, undefined, raw));
-        // (A restart keeps a GeoJSON source that has a URL: its data, or its request with the diffs that wait for it, #5766.)
-        if (was) for (const id in was) if (typeof was[id].data === 'string' && equal(was[id], this.rawStyle.sources?.[id])) this.rawStyle.sources[id] = was[id];
+        // (A restart keeps a GeoJSON source that has a URL: its data, or its request with the diffs that wait for it, #5766. A source whose request failed is asked for again.)
+        if (was) for (const id in was) if (typeof was[id].data === 'string' && !failed(was[id]) && equal(was[id], this.rawStyle.sources?.[id])) this.rawStyle.sources[id] = was[id];
         // (A restart of the engine starts from the style as it is then, and keeps the fades of its sources.)
         this.sourceFade ??= this.loadedFades(this.rawStyle);
         // The parts of the worker that the style needs load now, while the worker file loads (#79).

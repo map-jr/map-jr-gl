@@ -287,16 +287,17 @@ export default async function besideMapLibre({page, mode}) {
         await page.unroute(answers);
     }
 
-    // updateData() on a source whose data is a URL. Each URL answers one time and then with 404, so that a second request for it shows.
+    // updateData() on a source whose data is a URL. A URL answers one time and then with 404, so that a second request for it shows.
     {
         const answers = `${origin}/no-such-diff-*`, asked = {};
         await page.route(answers, async route => {
             const [, name, count, ms] = /diff-(\w+?)(\d)-(\d+)/.exec(route.request().url()), again = asked[name];
+            const gone = name.startsWith('late') ? !again : again || count === '0'; // (`late…` answers 404 first, and then its features)
             asked[name] = (again ?? 0) + 1;
             await new Promise(r => setTimeout(r, +ms));
             const features = Array.from({length: +count}, (_, i) => ({type: 'Feature', id: i + 1, properties: {name: `url${i + 1}`}, geometry: {type: 'Point', coordinates: [0, 0]}}));
             const cors = {'access-control-allow-origin': '*'};
-            await route.fulfill(again || count === '0' ? {status: 404, body: 'none', headers: cors} : {status: 200, contentType: 'application/json', body: JSON.stringify({type: 'FeatureCollection', features}), headers: cors}).catch(() => {}); // (the page aborts the request of an older call)
+            await route.fulfill(gone ? {status: 404, body: 'none', headers: cors} : {status: 200, contentType: 'application/json', body: JSON.stringify({type: 'FeatureCollection', features}), headers: cors}).catch(() => {}); // (the page aborts the request of an older call)
         });
         // Runs each case `[first data, calls, the names drawn at the end, options]` and gives the names and the number of errors.
         const diffs = cases => beside(page, mode, `async ({lib, ready, wait}) => {
@@ -389,6 +390,22 @@ export default async function besideMapLibre({page, mode}) {
         }, mode).catch(e => [e.message]);
         check(`[${mode}] maplibre-compat: updateData() during a setData() with a URL is drawn when the engine starts again before the answer (#5766)`,
             restarted.join(' ') === '1,2,9,0,true 5,9,1,true' && single(), JSON.stringify({restarted, asked}));
+        // A first URL that failed is asked for again when the engine starts again.
+        const again = await page.evaluate(async renderer => {
+            const {Map} = await import('/dist/map-jr-gl-maplibre-compat.js'), wait = ms => new Promise(r => setTimeout(r, ms));
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px'}));
+            const m = new Map({container: el, renderer, attributionControl: false, center: [0, 0], zoom: 3, style: {version: 8, sources: {p: {type: 'geojson', data: `${location.origin}/no-such-diff-late${renderer}2-20`}}, layers: [{id: 'p', type: 'circle', source: 'p', paint: {'circle-radius': 9}}]}});
+            try {
+                let errors = 0, drawn;
+                m.on('error', () => errors++);
+                await new Promise(r => m.once('idle', r));
+                const before = m.getCanvas();
+                if (renderer === 'main') before.getContext('webgl2').getExtension('WEBGL_lose_context').loseContext(); else m.addLayer({id: 'c', type: 'custom', render() {}});
+                for (let i = 0; i < 200 && (drawn !== '1,2' || m.getCanvas() === before); i++) { await wait(50); drawn = (await m.queryRenderedFeatures([200, 150], {layers: ['p']})).map(f => f.id).sort().join(); }
+                return [drawn, errors, m.getCanvas() !== before].join();
+            } finally { m.remove(); el.remove(); }
+        }, mode).catch(e => e.message);
+        check(`[${mode}] maplibre-compat: a restart asks again for a first URL that failed`, again === '1,2,1,true' && asked[`late${mode}`] === 2, JSON.stringify({again, asked}));
         // The main API: a source that a control of custom() gets, on two maps with the same calls and other diffs.
         const main = await page.evaluate(async renderer => {
             const {createMap} = await import('/dist/map-jr-gl.js'), {custom} = await import('/dist/controls.js');
