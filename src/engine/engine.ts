@@ -2037,9 +2037,9 @@ export class Engine {
      * True while the page has not answered the last `frame` (see `emit` in worker.ts): a frame drawn then would reach the
      * canvas before the page has fired `render` with the camera of the frame before, and the picture ran up to three frames
      * ahead of `project()` on a busy page (#4457). The frame waits for the answer, and `release` draws it.
-     * When the `frame` of the frame before still waits for its task, `ahead` posts it at once and returns a true value when
-     * the frame may be drawn now (see `ahead` in worker.ts, #4621). It gets the time in ms that the last frame took to draw
-     * (`took`).
+     * `ahead` returns a true value when the page answers so quickly that the frame may be drawn now (see `ahead` in worker.ts,
+     * #4621, #4578). When the `frame` of the frame before still waits for its task, `ahead` posts it first. It gets the time
+     * in ms that the last frame took to draw (`took`).
      * An answer that comes in the first half of the frame interval (`gap`) after the animation frame that the hold skipped
      * (`owed`, its time) draws the frame at once, in the task of the answer: Safari on the iPhone runs the animation frame of
      * the worker before the task of an answer that the page sent 2 ms after the report, and the map lost every second vsync
