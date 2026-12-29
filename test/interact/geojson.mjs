@@ -292,6 +292,48 @@ export default async function geojson({page, mode, canWorker}) {
         } finally { window.fetch = real; }
     });
     check(`[${mode}] GeoJSON source with a URL: a newer setData aborts the older request, and getData makes no request`, urlReq.aborted === true && urlReq.requests === 1 && urlReq.names === 'second,second', JSON.stringify(urlReq));
+    // A source whose first URL failed draws the data that it gets later, with no change of the style by the page (#5795).
+    {
+        const answers = '**/no-such-5795-*';
+        await page.route(answers, async route => {
+            const name = /5795-(\w+)/.exec(route.request().url())[1];
+            await new Promise(r => setTimeout(r, 100));
+            await (name === 'offline' ? route.abort() : name === 'gone' ? route.fulfill({status: 404, body: 'none'})
+                : route.fulfill({status: 200, contentType: 'application/json', body: JSON.stringify({type: 'Feature', id: 1, properties: {name}, geometry: {type: 'Point', coordinates: [0, 0]}})})).catch(() => {}); // (the page aborts a request that a newer one replaces)
+        });
+        const later = await page.evaluate(async renderer => {
+            const {Map} = await import('/dist/map-jr-gl-maplibre-compat.js'), wait = ms => new Promise(r => setTimeout(r, ms)), out = {};
+            const url = name => `${location.origin}/no-such-5795-${name}`, dot = name => ({type: 'Feature', id: name, properties: {name}, geometry: {type: 'Point', coordinates: [0, 0]}});
+            const source = data => ({type: 'geojson', data}), layer = id => ({id, type: 'circle', source: id, paint: {'circle-radius': 9}}), gone = {p: source(url('gone'))};
+            // Each case: the sources of the style, the calls, the names drawn at the end, the number of errors. `failed(n)` waits for error n.
+            const cases = {
+                'a 404': [gone, async (p, failed) => { await failed(1); p().setData(dot('new')); }, 'new', 1],
+                'no network': [{p: source(url('offline'))}, async (p, failed) => { await failed(1); p().setData(dot('new')); }, 'new', 1],
+                'after idle': [gone, async (p, failed, m) => { await m.once('idle'); p().setData(dot('new')); }, 'new', 1],
+                'in the listener of error': [gone, (p, failed, m) => { m.once('error', () => p().setData(dot('new'))); }, 'new', 1],
+                'before and after the failure': [gone, async (p, failed) => { p().setData(dot('early')); await wait(400); p().setData(dot('new')); }, 'new'],
+                'a second URL': [gone, async (p, failed) => { await failed(1); p().setData(url('second')); }, 'second', 1],
+                'a second URL that fails': [gone, async (p, failed) => { await failed(1); p().setData(url('gone')); await failed(2); p().setData(dot('new')); }, 'new', 2],
+                updateData: [gone, async (p, failed) => { await failed(1); await p().updateData({add: [dot('new')]}); await p().updateData({add: [dot('newer')]}); }, 'new,newer', 1],
+                'two sources': [{...gone, q: source(url('other'))}, async (p, failed) => { await failed(1); p().setData(dot('new')); }, 'new,other', 1],
+                addSource: [{}, async (p, failed, m) => { await m.once('load'); m.addSource('p', source(url('gone'))); m.addLayer(layer('p')); await failed(1); p().setData(dot('new')); }, 'new', 1],
+            };
+            for (const [name, [sources, calls, want, count]] of Object.entries(cases)) {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px'}));
+                const m = new Map({container: el, renderer, attributionControl: false, center: [0, 0], zoom: 2, style: {version: 8, sources, layers: Object.keys(sources).map(layer)}});
+                let errors = 0, drawn;
+                m.on('error', () => errors++);
+                while (sources.p && !m.getSource('p')) await wait(5);
+                await calls(() => m.getSource('p'), async n => { for (let i = 0; i < 400 && errors < n; i++) await wait(25); }, m);
+                for (let i = 0; i < 100 && drawn !== want; i++) { await wait(50); drawn = (await m.queryRenderedFeatures([150, 100])).map(f => f.properties.name).sort().join(); }
+                out[name] = [drawn === want && errors === (count ?? errors), drawn, errors];
+                m.remove(); el.remove();
+            }
+            return out;
+        }, mode).catch(e => ({threw: [false, e.message]}));
+        await page.unroute(answers);
+        check(`[${mode}] GeoJSON source: after the first URL failed, setData() and updateData() are drawn with no change of the style (#5795)`, Object.values(later).every(([ok]) => ok), JSON.stringify(later));
+    }
     // 50 calls of setData in a loop send only the last data to the tile workers (as many messages as one call), and
     // every promise resolves (#28).
     // (The map sends the next data of a source only when the tile workers have indexed the last, and setData resolves
