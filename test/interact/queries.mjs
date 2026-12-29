@@ -180,6 +180,29 @@ export default async function queries({page, mode}) {
     check(`[${mode}] queryRenderedFeatures: a line whose width, gap or offset from the data reaches past its tile is found, flat and tilted, also in the array at once (#2268)`,
         [0, 45].every(p => farLine[p].now === 'gap,offset,width' && farLine[p].later === 'gap,offset,width'), JSON.stringify(farLine));
 
+    // A circle of a steep or rolled map grows toward the camera: the circle of a feature below the screen covers points far up,
+    // also above the horizon, and the query finds it there, at once and from the tiles. A point of the sky that no circle covers
+    // has nothing. (MapLibre GL JS draws these circles and finds none of them at these points.)
+    const fromBelow = await page.evaluate(async renderer => {
+        const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), out = [];
+        // (The middle of a tile: the features lie below the screen.)
+        const at = (x, y, z) => [(x + 0.5) / 2 ** z * 360 - 180, Math.atan(Math.sinh(Math.PI * (1 - 2 * (y + 0.5) / 2 ** z))) * 180 / Math.PI];
+        for (const [view, places, radius, points] of [
+            [{center: [8, 47], zoom: 12, pitch: 85}, [at(8555, 5768, 14), at(8556, 5768, 14)], 100, [[10, 110, '0'], [10, 160, '0'], [730, 130, '1'], [10, 300, '0'], [400, 40, '']]],
+            [{center: [8, 47], zoom: 8, pitch: 85, roll: 25}, [at(1069, 732, 11), at(1070, 732, 11)], 60, [[250, 510, '0'], [330, 470, '0'], [710, 290, '1'], [790, 230, '1'], [100, 100, '']]]]) {
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:800px;height:600px'}));
+            const m = new mod.Map({container: el, renderer, attributionControl: false, maxPitch: 85, ...view, style: {version: 8, sources: {s: {type: 'geojson', data: {type: 'FeatureCollection',
+                features: places.map((coordinates, i) => ({type: 'Feature', properties: {i}, geometry: {type: 'Point', coordinates}}))}}}, layers: [{id: 'c', type: 'circle', source: 's', paint: {'circle-radius': radius}}]}});
+            await new Promise((r, j) => { m.once('idle', r); setTimeout(() => j(new Error('no idle within 30 s before the check "queryRenderedFeatures: the circle of a feature below the screen"')), 30000); });
+            const names = found => [...found].map(f => f.properties.i).sort().join();
+            for (const [x, y, want] of points) out.push({x, y, want, now: names(m.queryRenderedFeatures([x, y])), later: names(await m.queryRenderedFeatures([x, y]))});
+            m.remove(); el.remove();
+        }
+        return out;
+    }, mode);
+    check(`[${mode}] queryRenderedFeatures: the circle of a feature below the screen is found where it is drawn on a steep or rolled map, also above the horizon (#5772)`,
+        fromBelow.length === 10 && fromBelow.every(p => p.now === p.want && p.later === p.want), JSON.stringify(fromBelow));
+
     // The reach of a circle whose size comes from the data follows the paint of the tiles held now, as MapLibre takes the
     // largest value of the buckets it has (#2269). The circle grows from 7 to 700 pixels with `setPaintProperty` and
     // shrinks again, and a new layer starts at 700 pixels and shrinks. Where the engine runs on the page, the queries that

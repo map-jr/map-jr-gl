@@ -485,8 +485,9 @@ export function pitchedCircles(tr: Transform, box: number[], sets: QuerySet[]) {
     const k = Math.max(1, tr.perspectiveAt(...tr.screenToGround(tr.width / 2, Math.max(box[3], tr.height))));
     // (A reach that is larger than the canvas is cut to it and one tile: the tiles that a map holds lie in about that distance around the view, and `circleTouches` decides each feature.)
     // (A translated circle is drawn away from its feature, by its translation on the map: the reach grows by it.)
-    const r = (Math.min(Math.max(...circles.map(s => setReach(s))), Math.max(tr.width, tr.height) + 512) + Math.max(...circles.map(s => s.translate ? Math.hypot(...s.translate) : 0))) * k;
-    return {box: [box[0] - r, box[1] - r, box[2] + r, box[3] + r], circles: new Set(circles), k};
+    const own = Math.min(Math.max(...circles.map(s => setReach(s))), Math.max(tr.width, tr.height) + 512), reach = own + Math.max(...circles.map(s => s.translate ? Math.hypot(...s.translate) : 0)), r = reach * k;
+    // (`near`: the rectangle of the question and the reaches, for the ground nearer to the camera: see `nearGround`.)
+    return {box: [box[0] - r, box[1] - r, box[2] + r, box[3] + r], circles: new Set(circles), k, near: {box, r: own, reach}};
 }
 
 /**
@@ -583,6 +584,22 @@ function groundIn(tr: Transform, [x0, y0, x1, y1]: number[]): number[][] {
     });
 }
 
+/**
+ * The ground nearer to the camera than the rectangle `box` whose circles of a radius of `r` pixels reach into it, as points in Mercator units
+ * for the hull of `groundIn`. A circle with `circle-pitch-scale: map` grows toward the camera, on a steep tilt faster than its distance to the
+ * rectangle: the circles of features below the screen then reach up to the horizon and past it.
+ */
+function nearGround(tr: Transform, [x0, y0, x1, y1]: number[], r: number): number[][] {
+    const {cos, sin, cp, sp, d, mx, my, ppm} = tr.terms, low = d * cp - (tr.ground - tr.elevation) * ppm;
+    const rays = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]].map(([x, y]) => tr.rolled(x - tr.cx, y - tr.cy, true)), xs = rays.map(a => a[0]);
+    // (The line of sight of the lowest point of the rectangle is `down` below the camera. A circle at the depth `t * d` is `r / t` pixels
+    // in radius, so it reaches that line when `t * down` is at least `low - r * sp`.)
+    const down = d * cp + Math.max(...rays.map(a => a[1])) * sp, t = r * sp >= low ? 0 : (low - r * sp) / down;
+    if (!(low > 0 && sp > 0 && t >= 0)) return [];
+    const ry = d * sp + (low * cp - t * d) / sp;
+    return [Math.min(...xs) * t, Math.max(...xs) * t].map(rx => [mx + (cos * rx + sin * ry) / tr.worldSize, my + (cos * ry - sin * rx) / tr.worldSize]);
+}
+
 /** The tiles of the views of `coverOf`, by the terms of the camera (`Transform.terms`): the copy of the camera that the engine makes for each question has the same object while the camera stays. */
 const covers = new WeakMap<Transform['terms'], Map<string, TileID[]>>();
 /** The tiles of a source that the map draws in its view. They are kept while the camera stays, because a question comes with each move of the pointer (with 3D terrain they also change with the heights that load). */
@@ -601,9 +618,11 @@ function coverOf(tr: Transform, {minzoom, maxzoom, tileSize}: {minzoom: number; 
  * tile units for one screen pixel. When the map is turned or tilted, the rectangle is the one around the ground at the corners.
  * `exact`: the caller tests each feature on the screen, so with 3D terrain the rectangle is then the one around all the ground that can be seen there.
  */
-export function tilesUnderBox(tr: Transform, box: number[], src: {minzoom: number; maxzoom: number; tileSize?: number}, /** The tiles are chosen under the rectangle grown by this many pixels. */ pad = 0, exact = false, lod?: number[]) {
+export function tilesUnderBox(tr: Transform, box: number[], src: {minzoom: number; maxzoom: number; tileSize?: number}, /** The tiles are chosen under the rectangle grown by this many pixels. */ pad = 0, exact = false, lod?: number[], /** For the circles of a tilted map: see `pitchedCircles`. */ circles?: {box: number[]; r: number; reach: number}) {
     const terrain = tr.heightAt && !tr.globeness;
     const around = (c: number[][]) => { const b = boxOf(c.flat()); return [b[0], b[2], clamp(b[1], 0, 1), clamp(b[3], 0, 1)]; };
+    // (A reach on the ground, in pixels: near the camera a pixel of the screen is less than one of the ground.)
+    const wider = ([w, e, n, s]: number[], px: number) => { const m = px / tr.worldSize; return [w - m, e + m, clamp(n - m, 0, 1), clamp(s + m, 0, 1)]; };
     // (On the globe the points along the sides of a large rectangle are far apart. Its bounds have a slack for that: #5784.
     // One that goes more than 512 pixels out of the view, as the reach of a very large icon, takes all the ground.)
     const off = exact && tr.globeness && Math.hypot(box[2] - box[0], box[3] - box[1]) > 512, vast = off && Math.max(-box[0], -box[1], box[2] - tr.width, box[3] - tr.height) > 512;
@@ -614,6 +633,7 @@ export function tilesUnderBox(tr: Transform, box: number[], src: {minzoom: numbe
         // the corners: the rectangle is the one around points along its sides, and a pole in it, as `bounds` gives it: #2446.)
         // (Points on the two sides of the meridian opposite the center leave a gap there: all longitudes count then.)
         if (tr.globeness) { let [w, s, e, n] = tr.globe!.bounds(tr, [x0, y0, x1, y1], undefined, !!off); if (e - w > 180) e = (w = tr.lng - 180) + 360; return [mercX(w), mercX(e), clamp(mercY(n), 0, 1), clamp(mercY(s), 0, 1)]; }
+        if (circles && !terrain) return wider(around([...groundIn(tr, [x0, y0, x1, y1]), ...nearGround(tr, circles.box, circles.r)]), circles.reach);
         if (!terrain || exact) return around(groundIn(tr, [x0, y0, x1, y1]));
         // (With 3D terrain, points inside the rectangle count too, about 100 pixels apart: the ground there can be farther than at the corners.)
         const c: number[][] = [], nx = clamp(Math.ceil((x1 - x0) / 100), 1, 16), ny = clamp(Math.ceil((y1 - y0) / 100), 1, 16);
@@ -624,7 +644,7 @@ export function tilesUnderBox(tr: Transform, box: number[], src: {minzoom: numbe
     // (A reach without a bound, as a query of all features has, chooses no more tiles. A pad is at most the canvas and
     // one tile, as in `pitchedCircles`.)
     pad = pad < Infinity ? Math.min(pad, Math.max(tr.width, tr.height) + 512 * 2 ** (tr.zoom % 1)) : 0;
-    const grown = [box[0] - pad, box[1] - pad, box[2] + pad, box[3] + pad], ground = terrain ? groundIn(tr, grown) : [], [left, right, top, bottom] = !pad || terrain ? [west, east, north, south] : area(grown);
+    const grown = [box[0] - pad, box[1] - pad, box[2] + pad, box[3] + pad], ground = terrain ? groundIn(tr, grown) : [], [left, right, top, bottom] = !pad || terrain ? [west, east, north, south] : tr.pitch && !tr.globeness ? wider(area(grown), pad) : area(grown);
     const asked = new Set<string>();
     for (const {z, x, y, w, key} of coverOf(tr, src, lod)) {
         const n = 2 ** z, scale = EXTENT / (512 * 2 ** (tr.zoom - z));

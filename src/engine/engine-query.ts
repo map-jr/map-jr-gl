@@ -169,7 +169,7 @@ export async function queryRendered(this: any, c: Extract<Command, {type: 'query
             boxes.set(key, group);
         }
         for (const {box, pad, move, sets, exact} of boxes.values()) {
-            const asked = new Set<string>(), tiles = tilesUnderBox(this.tr, box, src, pad, exact, this.lod[name]);
+            const asked = new Set<string>(), tiles = tilesUnderBox(this.tr, box, src, pad, exact, this.lod[name], circles.has(sets[0].layer!) ? pitched!.near : undefined);
             for (const t of tiles) asked.add(`${t.z}/${t.x}/${t.y}`);
             // (A label can belong to a tile of another zoom than the tiles under the rectangle, as on a tilted map or on the globe.
             // The features of that tile that the label names are asked from it, with a rectangle that touches nothing.)

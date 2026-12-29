@@ -3,7 +3,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {EngineTransform as Transform} from '../../src/geo/engine-transform.ts';
-import {tilesUnderBox} from '../../src/tiles/query.ts';
+import {pitchedCircles, tilesUnderBox} from '../../src/tiles/query.ts';
 import * as globe from '../../src/geo/globe.ts';
 
 test('a query of a rectangle that reaches near the horizon asks drawn tiles and does not throw (#5723)', () => {
@@ -79,4 +79,38 @@ test('a query of a large rectangle on the globe asks each tile only for the grou
     assert.ok(checked > 10000, String(checked));
     // (Before the fix each tile was asked for all of its ground: 1.)
     assert.ok(asked / all < 0.8, String(asked / all));
+});
+
+// A circle of a tilted map grows toward the camera, so a circle of a feature below the screen can cover a point far up, also in the sky.
+test('a query on a tilted map asks the tile of each circle that reaches the point, also from below the screen and into the sky (#5772)', () => {
+    let seed = 5, checked = 0, below = 0, sky = 0;
+    const random = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648, src = {minzoom: 0, maxzoom: 14, tileSize: 512};
+    for (let k = 0; k < 300; k++) {
+        const tr = new Transform();
+        tr.width = 800; tr.height = 600; tr.maxPitch = 85;
+        tr.set([random() * 360 - 180, random() * 140 - 70], 3 + random() * 12, random() * 360, 55 + random() * 30, k % 3 ? 0 : random() * 90 - 45);
+        const r = 10 + random() * 200, set = {layer: 'c', sourceLayer: '', radius: r, pitch: [false, true] as [boolean, boolean]};
+        for (const t of tr.tileCover(0, 14, 512)) for (let j = 0; j < 8; j++) {
+            const n = 2 ** t.z, u = random(), v = random(), mx = (t.x + u) / n + t.w, my = (t.y + v) / n;
+            const depth = tr.perspectiveAt(mx, my), [sx, sy] = tr.mercToScreen(mx, my);
+            if (!(depth > 0)) continue;
+            // (A point of the screen that the circle of this place covers.)
+            const a = random() * 2 * Math.PI, d = random() * 0.98 * r * depth, x = sx + Math.cos(a) * d, y = sy + Math.sin(a) * d;
+            if (!(x >= 0 && x <= 800 && y >= 0 && y <= 600)) continue;
+            const q = pitchedCircles(tr, [x, y, x, y], [set])!, tiles = tilesUnderBox(tr, q.box, src, 0, true, undefined, q.near);
+            checked++;
+            if (sy > 600) below++;
+            if (tr.rolled(x - tr.cx, y - tr.cy, true)[1] < -tr.cameraDistance / Math.tan(tr.pitch * Math.PI / 180)) sky++;
+            assert.ok(tiles.some(a => a.z === t.z && a.x === t.x && a.y === t.y && u * 4096 >= a.box[0] - 1 && u * 4096 <= a.box[2] + 1 && v * 4096 >= a.box[1] - 1 && v * 4096 <= a.box[3] + 1),
+                `zoom ${tr.zoom} pitch ${tr.pitch} roll ${tr.roll}, radius ${r}: the circle at ${sx}, ${sy} covers ${x}, ${y}`);
+        }
+    }
+    assert.ok(checked > 3000 && below > 100 && sky > 100, `${checked} ${below} ${sky}`);
+});
+
+test('a query of a point in the sky asks no tile without a circle (#5772)', () => {
+    const tr = new Transform();
+    tr.width = 800; tr.height = 600; tr.maxPitch = 85;
+    tr.set([8, 47], 10, 0, 85);
+    for (const pad of [0, 50]) assert.deepEqual(tilesUnderBox(tr, [400, 100, 400, 100], {minzoom: 0, maxzoom: 14, tileSize: 512}, pad).filter(t => t.box.every(Number.isFinite)), [], String(pad));
 });
