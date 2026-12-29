@@ -2635,27 +2635,27 @@ export class Map {
         // the removal of the source, drops them.)
         const queued = this.diffQueues.get(id);
         if (queued?.call === call && queued.raw === raw) { queued.diffs.push(diff); return queued.p; }
-        const q = {call, raw, diffs: [diff], p: undefined as unknown as Promise<void>, ac: new AbortController()};
+        const q = {call, raw, diffs: [diff], p: undefined as unknown as Promise<void>, drop: () => {}};
         const apply = (d?: unknown) => {
             if (this.diffQueues.get(id) === q) this.diffQueues.delete(id);
             if (this.removed || this.rawStyle?.sources[id] !== raw || (this.dataCalls.get(id) ?? 0) !== call) return;
             return this.setGeoJSON(id, q.diffs.reduce((d, f) => applyDiff(d, f, raw.promoteId), d));
         };
-        // (A newer `setData` aborts `q.ac`: the promise resolves then, also when the request of the style goes on.)
-        q.p = Promise.race([new Promise<void>(done => q.ac.signal.addEventListener('abort', () => done())), (async () => {
+        // (A newer `setData` calls `drop`: the promise resolves then, also when the request of the style goes on.)
+        q.p = Promise.race([new Promise<void>(done => { q.drop = done; }), (async () => {
             // (The style asks for a new source in a microtask, or after the code of its projection has loaded. These two waits come after that, also for a call from a listener of `sourcedataloading`.)
             await null;
             await projectionWait(this.projectionType);
-            // (The request of `setData` or of the style: the diffs are in the data that it draws, #5766. The style reports
-            // the failure of its own request, and the diffs apply to a source without data.)
-            const shared = asked(raw, url);
-            return (shared ?? this.geoJSONOf(url, q.ac.signal)).then(apply, error => { if (shared) return apply(); if (!q.ac.signal.aborted && !this.removed) this.fire('error', {error, sourceId: id}); });
+            // (The request of `setData` or of the style: the diffs are in the data that it draws, #5766. Its owner reports
+            // a failure, and the diffs then apply to a source without data. The source has no request only when the style
+            // could not be resolved.)
+            return asked(raw, url)?.then(apply, () => apply());
         })()]);
         this.diffQueues.set(id, q);
         return q.p;
     }
     /** The diffs of `updateData` that wait for the URL of a GeoJSON source, with the call number they started from. */
-    private diffQueues = new globalThis.Map<string, {call: number, raw: object, diffs: GeoJSONDiff[], p: Promise<void>, ac: AbortController}>();
+    private diffQueues = new globalThis.Map<string, {call: number, raw: object, diffs: GeoJSONDiff[], p: Promise<void>, drop: () => void}>();
     /** The number of the newest call that set the data of each GeoJSON source: an answer for an older call is dropped. */
     private dataCalls = new globalThis.Map<string, number>();
     /** The request of the newest `setData` with a URL of each GeoJSON source, while it loads. */
@@ -2680,8 +2680,8 @@ export class Map {
     }
     private async setGeoJSON(id: string, data: unknown) {
         this.dataCalls.set(id, (this.dataCalls.get(id) ?? 0) + 1);
-        // (The fetch of `updateData` for an older call is dropped too. Its promise resolves without a change.)
-        this.diffQueues.get(id)?.ac.abort();
+        // (The diffs of `updateData` that wait for an older call are dropped. Their promise resolves without a change.)
+        this.diffQueues.get(id)?.drop();
         this.diffQueues.delete(id);
         this.uncoverSoon();
         // (A copy: the source object can be the application's own, from the description, and the map does not change it (#857).)
