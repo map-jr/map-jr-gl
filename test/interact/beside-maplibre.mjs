@@ -319,7 +319,8 @@ export default async function besideMapLibre({page, mode}) {
             }
             return out;
         }`);
-        const once = r => JSON.stringify({...r, asked}), single = () => Object.values(asked).every(n => n === 1);
+        const once = r => JSON.stringify({...r, asked}), // (`againN` is queried after its URL failed: the array of queryRenderedFeatures() reads the URL for itself then.)
+        single = () => Object.entries(asked).every(([name, n]) => n === 1 || name === 'againN');
 
         // #5762: after a URL that failed, the diff applies to the data that the source still has.
         const failed = await diffs(({url, wait, dot, all}) => {
@@ -368,10 +369,11 @@ export default async function besideMapLibre({page, mode}) {
         check(`[${mode}] maplibre-compat: updateData() in the task of addSource() or setStyle() uses the request of the style (#5766)`,
             same(sameTask, sameTask.maplibre.addSource?.join() === 'new9,url1,url2,0') && single(), once(sameTask));
         // The engine starts again during the request: after a lost context, or in a worker for the first custom layer.
+        // (The last one has no updateData(): when its URL fails, the source keeps the data that it had, #5767.)
         const restarted = await page.evaluate(async renderer => {
             const {Map} = await import('/dist/map-jr-gl-maplibre-compat.js'), wait = ms => new Promise(r => setTimeout(r, ms)), out = [];
             const dot = id => ({type: 'Feature', id, properties: {}, geometry: {type: 'Point', coordinates: [0, 0]}});
-            for (const [url, want] of [['L2', '1,2,9'], ['M0', '5,9']]) {
+            for (const [url, want, nine = true] of [['L2', '1,2,9'], ['M0', '5,9'], ['N0', '5', false]]) {
                 const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px'}));
                 const m = new Map({container: el, renderer, attributionControl: false, center: [0, 0], zoom: 3, style: {version: 8, sources: {p: {type: 'geojson', data: dot(5)}}, layers: [{id: 'p', type: 'circle', source: 'p', paint: {'circle-radius': 9}}]}});
                 let errors = 0, drawn;
@@ -379,7 +381,8 @@ export default async function besideMapLibre({page, mode}) {
                 await new Promise(r => m.once('idle', r));
                 const before = m.getCanvas();
                 m.getSource('p').setData(`${location.origin}/no-such-diff-again${url}-600`);
-                const done = m.getSource('p').updateData({add: [dot(9)]});
+                // (Without updateData(), the case waits for the failure, so that the data is read after it.)
+                const done = nine ? m.getSource('p').updateData({add: [dot(9)]}) : new Promise(r => m.once('error', r));
                 if (renderer === 'main') before.getContext('webgl2').getExtension('WEBGL_lose_context').loseContext(); else m.addLayer({id: 'c', type: 'custom', render() {}});
                 await done;
                 for (let i = 0; i < 200 && (drawn !== want || m.getCanvas() === before); i++) { await wait(50); drawn = (await m.queryRenderedFeatures([200, 150], {layers: ['p']})).map(f => f.id).sort().join(); }
@@ -388,24 +391,8 @@ export default async function besideMapLibre({page, mode}) {
             }
             return out;
         }, mode).catch(e => [e.message]);
-        check(`[${mode}] maplibre-compat: updateData() during a setData() with a URL is drawn when the engine starts again before the answer (#5766)`,
-            restarted.join(' ') === '1,2,9,0,true 5,9,1,true' && single(), JSON.stringify({restarted, asked}));
-        // A first URL that failed is asked for again when the engine starts again.
-        const again = await page.evaluate(async renderer => {
-            const {Map} = await import('/dist/map-jr-gl-maplibre-compat.js'), wait = ms => new Promise(r => setTimeout(r, ms));
-            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px'}));
-            const m = new Map({container: el, renderer, attributionControl: false, center: [0, 0], zoom: 3, style: {version: 8, sources: {p: {type: 'geojson', data: `${location.origin}/no-such-diff-late${renderer}2-20`}}, layers: [{id: 'p', type: 'circle', source: 'p', paint: {'circle-radius': 9}}]}});
-            try {
-                let errors = 0, drawn;
-                m.on('error', () => errors++);
-                await new Promise(r => m.once('idle', r));
-                const before = m.getCanvas();
-                if (renderer === 'main') before.getContext('webgl2').getExtension('WEBGL_lose_context').loseContext(); else m.addLayer({id: 'c', type: 'custom', render() {}});
-                for (let i = 0; i < 200 && (drawn !== '1,2' || m.getCanvas() === before); i++) { await wait(50); drawn = (await m.queryRenderedFeatures([200, 150], {layers: ['p']})).map(f => f.id).sort().join(); }
-                return [drawn, errors, m.getCanvas() !== before].join();
-            } finally { m.remove(); el.remove(); }
-        }, mode).catch(e => e.message);
-        check(`[${mode}] maplibre-compat: a restart asks again for a first URL that failed`, again === '1,2,1,true' && asked[`late${mode}`] === 2, JSON.stringify({again, asked}));
+        check(`[${mode}] maplibre-compat: updateData() during a setData() with a URL is drawn when the engine starts again before the answer, and the old data stays when the URL fails (#5766, #5767)`,
+            restarted.join(' ') === '1,2,9,0,true 5,9,1,true 5,1,true' && single(), JSON.stringify({restarted, asked}));
         // The main API: a source that a control of custom() gets, on two maps with the same calls and other diffs.
         const main = await page.evaluate(async renderer => {
             const {createMap} = await import('/dist/map-jr-gl.js'), {custom} = await import('/dist/controls.js');
@@ -425,6 +412,22 @@ export default async function besideMapLibre({page, mode}) {
             }));
         }, mode).catch(e => [e.message]);
         check(`[${mode}] main API: updateData() during a setData() with a URL is drawn with the data of the URL, on two maps (#5766)`, main.join(' ') === '1,2,7 1,2,8' && single(), JSON.stringify({main, asked}));
+        // A first URL that failed is asked for again when the engine starts again.
+        const again = await page.evaluate(async renderer => {
+            const {Map} = await import('/dist/map-jr-gl-maplibre-compat.js'), wait = ms => new Promise(r => setTimeout(r, ms));
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px'}));
+            const m = new Map({container: el, renderer, attributionControl: false, center: [0, 0], zoom: 3, style: {version: 8, sources: {p: {type: 'geojson', data: `${location.origin}/no-such-diff-late${renderer}2-20`}}, layers: [{id: 'p', type: 'circle', source: 'p', paint: {'circle-radius': 9}}]}});
+            try {
+                let errors = 0, drawn;
+                m.on('error', () => errors++);
+                await new Promise(r => m.once('idle', r));
+                const before = m.getCanvas();
+                if (renderer === 'main') before.getContext('webgl2').getExtension('WEBGL_lose_context').loseContext(); else m.addLayer({id: 'c', type: 'custom', render() {}});
+                for (let i = 0; i < 200 && (drawn !== '1,2' || m.getCanvas() === before); i++) { await wait(50); drawn = (await m.queryRenderedFeatures([200, 150], {layers: ['p']})).map(f => f.id).sort().join(); }
+                return [drawn, errors, m.getCanvas() !== before].join();
+            } finally { m.remove(); el.remove(); }
+        }, mode).catch(e => e.message);
+        check(`[${mode}] maplibre-compat: a restart asks again for a first URL that failed`, again === '1,2,1,true' && asked[`late${mode}`] === 2, JSON.stringify({again, asked}));
         await page.unroute(answers);
     }
 
