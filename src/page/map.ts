@@ -901,6 +901,7 @@ export class Map {
         this.ready = true;
         for (const [c, t] of this.queue) this.deliver(c, t);
         this.queue = [];
+        if (this.restyled === this.restyles) this.sendGeo();
         this.send({type: 'repaint'});
         // (An engine in a worker must show for 5 seconds that it draws, at the first start too: a worker can hang with no
         // event (#119). After a restart for a lost context, an engine on this thread must show it for 15 seconds. A move
@@ -2736,6 +2737,8 @@ export class Map {
         this.geoTurns.set(id, this.restyles);
     }
     private sendGeo() {
+        // (Data that comes before the engine is there waits: `start` sets `resolved` once its URLs have answered, and a worker that cannot draw loses what it got, #5818.)
+        if (!this.ready) return;
         const sent = this.geoSent ??= geoOf(this.resolved);
         // (Data from `setData` is always sent, also the same object again: it can have changed in place.)
         // One update of each source is on its way to the tile workers at a time, and a newer one replaces the one that

@@ -392,6 +392,43 @@ export default async function workerFallback({page, mode, workerCan}) {
         check('[worker] the data of setData that went to a worker without WebGL2 reaches the engine on the main thread (#852)',
             data.renderer === 'main' && data.count === 1, JSON.stringify(data));
     }
+    // Data that comes while the first URLs of the style load goes to the worker with its start. It must reach the engine on the main thread too (#5818).
+    if (mode === 'worker') {
+        const answers = '**/no-such-5818-*';
+        await page.route(answers, async route => {
+            const [, name, ms] = /5818-(\w+)-(\d+)/.exec(route.request().url());
+            await new Promise(r => setTimeout(r, +ms));
+            await route.fulfill({status: 200, contentType: 'application/json', body: JSON.stringify({type: 'FeatureCollection', features: [{type: 'Feature', id: 1, properties: {name}, geometry: {type: 'Point', coordinates: [0, 0]}}]})}).catch(() => {}); // (the page aborts a request that a newer one replaces)
+        });
+        const drawn = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), wait = ms => new Promise(r => setTimeout(r, ms)), out = {};
+            const code = `if (self.OffscreenCanvas) { const get = OffscreenCanvas.prototype.getContext; OffscreenCanvas.prototype.getContext = function (kind, ...rest) { return /webgl/.test(kind) ? null : get.call(this, kind, ...rest); }; } importScripts(${JSON.stringify(location.origin + '/dist/map-jr-gl-worker.js')});`;
+            const worker = URL.createObjectURL(new Blob([code], {type: 'text/javascript'})), url = name => `${location.origin}/no-such-5818-${name}`;
+            const dot = (id, name) => ({type: 'Feature', id, properties: {name}, geometry: {type: 'Point', coordinates: [0, 0]}}), nine = {add: [dot(9, 'nine')]};
+            const layer = {id: 'p', type: 'circle', source: 'p', paint: {'circle-radius': 9}}, source = name => ({type: 'geojson', data: url(name)});
+            const cases = {
+                updateData: ['first,nine', {p: source('first-300')}, m => m.getSource('p').updateData(nine)],
+                'setData, an object': ['nine', {p: source('first-300')}, m => m.getSource('p').setData(dot(9, 'nine'))],
+                'setData, a URL that answers before another source': ['second', {p: source('first-300'), slow: source('slow-600')}, m => m.getSource('p').setData(url('second-50'))],
+                'updateData after addSource': ['first,nine', {slow: source('slow-300')}, m => { m.addSource('p', source('first-300')); m.addLayer(layer); return m.getSource('p').updateData(nine); }],
+            };
+            for (const [name, [want, sources, call]] of Object.entries(cases)) {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px'}));
+                const m = new mod.Map({container: el, attributionControl: false, center: [0, 0], zoom: 2, createWorker: () => new Worker(worker), style: {version: 8, sources, layers: sources.p ? [layer] : []}});
+                let errors = 0, names;
+                m.on('error', () => errors++);
+                while (!m.getSource(sources.p ? 'p' : 'slow')) await wait(5);
+                const early = !m.loaded() && !m.renderer; // (the call comes before the first engine)
+                await call(m);
+                for (let i = 0; i < 200 && (names !== want || m.renderer !== 'main'); i++) { await wait(50); names = m.getLayer('p') && (await m.queryRenderedFeatures([150, 100], {layers: ['p']})).map(f => f.properties.name).sort().join(); }
+                out[name] = [names === want && early && m.renderer === 'main' && !errors, names, early, m.renderer, errors];
+                m.remove(); el.remove();
+            }
+            return out;
+        }).catch(e => ({threw: [false, e.message]}));
+        await page.unroute(answers);
+        check('[worker] updateData() and setData() while the first URLs load reach the engine on the main thread when the worker has no WebGL2 (#5818)', Object.values(drawn).every(([ok]) => ok), JSON.stringify(drawn));
+    }
     // A map whose worker cannot make a WebGL2 context behaves as a map that started on the main thread (#777): a source
     // that fails gives one error, an easeTo of 60 s that started before the fall back still runs, and cooperativeGestures
     // turned on after the fall back sets touch-action on the canvas that the map shows and blocks a plain wheel.

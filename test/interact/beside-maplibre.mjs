@@ -369,6 +369,7 @@ export default async function besideMapLibre({page, mode}) {
         check(`[${mode}] maplibre-compat: updateData() in the task of addSource() or setStyle() uses the request of the style (#5766)`,
             same(sameTask, sameTask.maplibre.addSource?.join() === 'new9,url1,url2,0') && single(), once(sameTask));
         // The engine starts again during the request: after a lost context, or in a worker for the first custom layer.
+        // (Where no worker can draw, the map of the worker renderer is on the main thread too, and a custom layer starts nothing: #5819.)
         // (The last one has no updateData(): when its URL fails, the source keeps the data that it had, #5767.)
         const restarted = await page.evaluate(async renderer => {
             const {Map} = await import('/dist/map-jr-gl-maplibre-compat.js'), wait = ms => new Promise(r => setTimeout(r, ms)), out = [];
@@ -383,7 +384,7 @@ export default async function besideMapLibre({page, mode}) {
                 m.getSource('p').setData(`${location.origin}/no-such-diff-again${url}-600`);
                 // (Without updateData(), the case waits for the failure, so that the data is read after it.)
                 const done = nine ? m.getSource('p').updateData({add: [dot(9)]}) : new Promise(r => m.once('error', r));
-                if (renderer === 'main') before.getContext('webgl2').getExtension('WEBGL_lose_context').loseContext(); else m.addLayer({id: 'c', type: 'custom', render() {}});
+                if (m.renderer === 'main') before.getContext('webgl2').getExtension('WEBGL_lose_context').loseContext(); else m.addLayer({id: 'c', type: 'custom', render() {}});
                 await done;
                 for (let i = 0; i < 200 && (drawn !== want || m.getCanvas() === before); i++) { await wait(50); drawn = (await m.queryRenderedFeatures([200, 150], {layers: ['p']})).map(f => f.id).sort().join(); }
                 out.push([drawn, errors, m.getCanvas() !== before].join());
@@ -422,7 +423,7 @@ export default async function besideMapLibre({page, mode}) {
                 m.on('error', () => errors++);
                 await new Promise(r => m.once('idle', r));
                 const before = m.getCanvas();
-                if (renderer === 'main') before.getContext('webgl2').getExtension('WEBGL_lose_context').loseContext(); else m.addLayer({id: 'c', type: 'custom', render() {}});
+                if (m.renderer === 'main') before.getContext('webgl2').getExtension('WEBGL_lose_context').loseContext(); else m.addLayer({id: 'c', type: 'custom', render() {}});
                 for (let i = 0; i < 200 && (drawn !== '1,2' || m.getCanvas() === before); i++) { await wait(50); drawn = (await m.queryRenderedFeatures([200, 150], {layers: ['p']})).map(f => f.id).sort().join(); }
                 return [drawn, errors, m.getCanvas() !== before].join();
             } finally { m.remove(); el.remove(); }
