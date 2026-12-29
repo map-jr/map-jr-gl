@@ -3613,9 +3613,9 @@ export class Engine {
             const m = images[b.name[i]], x = b.pos[i * 2], y = b.pos[i * 2 + 1];
             if (!m || x < it.clip[0] || y < it.clip[1] || x >= it.clip[2] || y >= it.clip[3]) return;
             const [ax, ay, depth] = tr.projectTile(it.id, x, y);
-            // (As in `placing`: an anchor up to 200 pixels outside the view, in front of the horizon, not too far away on a tilted map,
+            // (As in `placing`: an anchor up to 300 pixels outside the view, in front of the horizon, not too far away on a tilted map,
             // and a box that reaches into the view grown by 100 pixels.)
-            if (ax < -200 || ay < -200 || ax > tr.width + 200 || ay > tr.height + 200) return;
+            if (ax < -300 || ay < -300 || ax > tr.width + 300 || ay > tr.height + 300) return;
             const w = 2 ** it.id.z;
             if (tooFar(tr, depth, far) || tr.globeness && tr.globe!.hidden(tr, (it.id.x + x / EXTENT) / w, (it.id.y + y / EXTENT) / w)) return;
             const k = perspective(tr, depth), size = (b.size ? b.size[i * 2] + (b.size[i * 2 + 1] - b.size[i * 2]) * t : fixed) * k * tr.symbolScale;
