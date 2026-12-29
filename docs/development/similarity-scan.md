@@ -63,6 +63,26 @@ project and changes the table. The version of MapLibre GL JS is the one in `pack
 version that `test/conformance` and the docs compare with. When a project of `ACKNOWLEDGEMENTS.md` is not in the table,
 add it.
 
+## Result of 2026-12-29
+
+The scan ran for the release 0.18.3 on the source of `main` at the commit `f8a48420`, with 49,741 lines of TypeScript in
+`src/` and 78,913 lines in the source of MapLibre GL JS 6.23.1 (test files and `.d.ts` files left out). The other
+projects are those of 2026-12-28, each still at the latest version, so the table does not change. The draft
+maplibre/maplibre-gl-js#9213 was not compared, because the session that ran the scan could not read that repository on
+GitHub. The same scan of `v0.18.2` was compared with this one.
+
+- **jscpd** (25 tokens) found 12 clones between `src/` and the other projects. They are those of `v0.18.2` with the same
+  lengths. The longest has 94 tokens (`compat-types.ts:510-527`, the `StyleImageInterface` type).
+- **`scripts/similarity-scan.mjs`** found 185 runs of at least 40 tokens, and 184 for `v0.18.2`. The longest has 157
+  tokens (`NEUTRAL`, `src/labels/vertical.ts:7`, acknowledged). Three runs are new or have another length: the fields of
+  an object (52 tokens, `src/labels/placement.ts:1643`), the smallest and the largest of two values (45,
+  `src/geo/globe.ts:151-152`) and a row of calls (44, `src/page/map.ts:3059-3063`). None is copied code.
+- **Shaders:** the text of the shaders in strings of `src/` has the same 14 runs of at least 30 tokens with the shaders of
+  MapLibre GL JS as in `v0.18.2`. The longest has 94 tokens (`hillshade_prepare`). The script that takes the shaders out
+  of the strings was written again for this scan, so the number differs from the 18 of 2026-12-28.
+
+No block is a copy of code without its notice.
+
 ## Result of 2026-12-28
 
 The scan ran for the release 0.18.2 on the source of `main` at the commit `5a97e7e6`, with 49,291 lines of
