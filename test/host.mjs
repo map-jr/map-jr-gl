@@ -7128,6 +7128,42 @@ for (const renderer of renderers) {
                 && replaced.before.eles === '250,300' && replaced.after.eles === '450,500,550,600' && replaced.after.n === '2', JSON.stringify(replaced));
         }
 
+        // An elevation source that has no tile of zoom 13 and deeper east of a meridian (404). The contour tiles there are made
+        // from the tiles of zoom 12, and their lines meet those of the west, which are made from zoom 13.
+        const missingElevation = `[${renderer}] contour lines are drawn from a lower zoom where the elevation source has no tile, with no gap where the two zooms meet (#5652)`;
+        {
+            const asked = [], X = 2412, Y = 3079, west = X / 8192 * 360 - 180;
+            await page.route(/\/t5652\//, route => {
+                const [z, x, y] = new URL(route.request().url()).pathname.split('/').slice(-3).map(parseFloat), s = 8192 / 2 ** z;
+                asked.push(`${z}/${x}/${y}`);
+                if (z > 12 && x * s >= X) return route.fulfill({status: 404, body: ''}).catch(() => {});
+                // A slope to the south, 7 m higher for each zoom.
+                return route.fulfill({contentType: 'image/png', headers: {'cache-control': 'max-age=600'}, body: rgbaPNG(64, 64, (i, j) => {
+                    const h = 33768 + 60 * ((x + (i + 0.5) / 64) * s - X) - 400 * ((y + (j + 0.5) / 64) * s - Y) + 7 * (z - 12);
+                    return [h >> 8, h & 255, Math.floor(h % 1 * 256), 255];
+                })}).catch(() => {});
+            });
+            const lines = await page.evaluate(async ({renderer, origin, west}) => {
+                const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:600px;height:400px'}));
+                const host = t.lib.createMap(el, {style: {version: 8, sources: {}, layers: []}, renderer, attribution: false, initialView: {center: [west, 40.7085], zoom: 14},
+                    sources: {dem: {type: 'raster-dem', tiles: [`${origin}/t5652/{z}/{x}/{y}`], encoding: 'terrarium', tileSize: 256, maxzoom: 14}, c: {type: 'contour', source: 'dem', thresholds: {0: [20, 100]}}},
+                    layers: [{id: 'c', type: 'line', source: 'c', 'source-layer': 'contours'}]});
+                await t.idle(host, 20000).catch(() => {});
+                const count = async (x0, x1) => (await host.queryFeatures([{x: x0, y: 0}, {x: x1, y: 400}], {layers: ['c']})).length;
+                const out = {west: await count(0, 290), east: await count(310, 600), ends: {}};
+                // Where the lines of each side reach the meridian: the elevation and the latitude, with the number of sides.
+                // (Well within the view: `querySource` leaves out a line of one side that is not in it.)
+                for (const f of await host.querySource('c', {geometry: true})) for (const line of f.geometry.type === 'LineString' ? [f.geometry.coordinates] : f.geometry.coordinates) for (const p of [line[0], line.at(-1)]) {
+                    if (Math.abs(p[0] - west) < 1e-7 && Math.abs(p[1] - 40.7085) < 0.005) { const k = `${f.properties.ele} at ${p[1].toFixed(6)}`; out.ends[k] = (out.ends[k] ?? 0) + 1; }
+                }
+                host.destroy(); el.remove(); t.gpuDone();
+                return out;
+            }, {renderer, origin, west});
+            await page.unroute(/\/t5652\//);
+            const met = Object.values(lines.ends), gone = asked.filter(k => +k.split('/')[0] > 12 && +k.split('/')[1] * 8192 / 2 ** k.split('/')[0] >= X);
+            check(missingElevation, lines.west > 3 && lines.east > 3 && met.length > 3 && met.every(n => n === 2) && gone.length > 0, JSON.stringify({...lines, gone}));
+        }
+
         {
         // Images: added, replaced and removed by the description. A symbol layer draws a square of 40 pixels at the centre.
         // (The colour of the square is read from a picture of the page, at two places inside the square.)

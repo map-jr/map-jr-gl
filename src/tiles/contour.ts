@@ -136,6 +136,15 @@ export function crossings(v: Float32Array, n: number, interval: number): number 
     return count;
 }
 
+/** The sum of four heights by their weights. A height that no tile gives (NaN) does not count, and the others take its weight. */
+function mix(a: number, b: number, c: number, d: number, wa: number, wb: number, wc: number, wd: number): number {
+    const sum = a * wa + b * wb + c * wc + d * wd;
+    if (sum === sum) return sum;
+    let known = 0, weight = 0;
+    for (const [h, w] of [[a, wa], [b, wb], [c, wc], [d, wd]] as const) if (h === h) { known += h * w; weight += w; }
+    return known / weight;
+}
+
 /**
  * The heights at the corners of a grid of `G` x `G` cells over the square of `size` pixels at (`x0`, `y0`) of the elevation
  * data, by a uniform cubic B-spline. Unlike an interpolation in straight lines, it has no corner at the pixels of the data,
@@ -150,11 +159,11 @@ export function smoothHeights(pixel: (x: number, y: number) => number, x0: numbe
     };
     for (let i = 0; i < n; i++) {
         const [x, a, b, c, d] = at(i, x0);
-        for (let r = 0; r < rows; r++) { const y = firstRow + r; across[r * n + i] = pixel(x, y) * a + pixel(x + 1, y) * b + pixel(x + 2, y) * c + pixel(x + 3, y) * d; }
+        for (let r = 0; r < rows; r++) { const y = firstRow + r; across[r * n + i] = mix(pixel(x, y), pixel(x + 1, y), pixel(x + 2, y), pixel(x + 3, y), a, b, c, d); }
     }
     for (let j = 0; j < n; j++) {
         const [y, a, b, c, d] = at(j, y0), o = (y - firstRow) * n;
-        for (let i = 0; i < n; i++) heights[j * n + i] = across[o + i] * a + across[o + n + i] * b + across[o + 2 * n + i] * c + across[o + 3 * n + i] * d;
+        for (let i = 0; i < n; i++) heights[j * n + i] = mix(across[o + i], across[o + n + i], across[o + 2 * n + i], across[o + 3 * n + i], a, b, c, d);
     }
     return heights;
 }
@@ -170,6 +179,12 @@ function thin(line: number[]): number[] {
 /**
  * Builds one contour tile of the source named `source`. `loadDEM` fetches and decodes (and should cache) elevation tiles
  * by URL.
+ *
+ * Where the source has no tile at the zoom that the lines need, the nearest tile above it gives the heights, at most 10
+ * levels above, as for the hillshade of the source (`frame` in engine.ts). Each pixel has one height, whichever contour
+ * tile reads it, so that the lines of two tiles meet: `pixels` reads one zoom of the source and fills the tiles that are
+ * missing there with a curve through the pixels of the zoom below. A tile next to a missing one goes over to those same
+ * heights near their edge, so that the lines have no step there (#5652).
  */
 export async function contourTile(cfg: ContourConfig, z: number, x: number, y: number, loadDEM: DEMLoader, source = ''): Promise<TileLayers> {
     const levels = thresholdsAt(cfg.thresholds, z);
@@ -179,32 +194,51 @@ export async function contourTile(cfg: ContourConfig, z: number, x: number, y: n
     const dz = Math.max(cfg.demMinzoom, Math.min(cfg.demMaxzoom, z - cfg.overzoom)), k = z - dz;
     if (k < 0) return {};
     const src = {tiles: cfg.tiles, tms: cfg.tms} as SourceInfo;
-    const url = (tx: number, ty: number) => {
-        const n = 2 ** dz;
-        if (ty < 0 || ty >= n) return null;
-        const wx = ((tx % n) + n) % n;
-        return tileURL(src, dz, wx, ty);
+    // (Each tile is asked for once, also where the world repeats or the response has expired already.)
+    const asked = new Map<string, Promise<DEM | null>>();
+    const load = (l: number, tx: number, ty: number) => {
+        const n = 2 ** l, u = tileURL(src, l, ((tx % n) + n) % n, ty);
+        let t = asked.get(u);
+        if (!t) asked.set(u, t = loadDEM(u));
+        return t;
     };
-    const tx = Math.floor(x / 2 ** k), ty = Math.floor(y / 2 ** k), centre = await loadDEM(url(tx, ty)!);
-    if (!centre) return {};
+    const tx = Math.floor(x / 2 ** k), ty = Math.floor(y / 2 ** k), lowest = Math.max(cfg.demMinzoom, dz - 10);
+    let centre: DEM | null, found = dz;
+    // (A request that fails is not a missing tile: it fails this tile, which the map requests again.)
+    while (!(centre = await load(found, Math.floor(tx / 2 ** (dz - found)), Math.floor(ty / 2 ** (dz - found))))) if (--found < lowest) return {};
     // Past the deepest zoom of the data, the lines are curves between its pixels (`smoothHeights`), which reads one pixel more on each side.
     const smooth = z - cfg.overzoom > cfg.demMaxzoom, M = smooth ? 2 : 1;
     const P = centre.width, S = P / 2 ** k, X0 = (x - tx * 2 ** k) * S, Y0 = (y - ty * 2 ** k) * S;
-    // Lines must meet across tile edges, so heights along an edge are sampled from the neighboring elevation
-    // tile too whenever this tile reaches the edge of its own.
-    const tiles = new Map<string, DEM | null>([['0,0', centre]]);
-    const need: [number, number][] = [];
-    for (const oy of [-1, 0, 1]) for (const ox of [-1, 0, 1]) {
-        if (!ox && !oy) continue;
-        if ((ox < 0 && X0 >= M) || (ox > 0 && X0 + S <= P - M) || (oy < 0 && Y0 >= M) || (oy > 0 && Y0 + S <= P - M)) continue;
-        need.push([ox, oy]);
-    }
-    await Promise.all(need.map(async ([ox, oy]) => { const u = url(tx + ox, ty + oy); tiles.set(`${ox},${oy}`, u ? await loadDEM(u).catch(() => null) : null); }));
-    const pixel = (px: number, py: number) => {
-        const ox = px < 0 ? -1 : px >= P ? 1 : 0, oy = py < 0 ? -1 : py >= P ? 1 : 0, t = tiles.get(`${ox},${oy}`);
-        if (!t) return centre.data[Math.max(0, Math.min(P - 1, py)) * P + Math.max(0, Math.min(P - 1, px))];
-        return t.data[(py - oy * P) * P + (px - ox * P)];
+    /** The heights of `N` x `N` pixels of the zoom `l`, from the pixel (`px`, `py`) of the world: NaN where no tile gives one. */
+    const pixels = async (l: number, px: number, py: number, N: number): Promise<Float32Array> => {
+        const out = new Float32Array(N * N).fill(NaN), tiles: Promise<{x: number; y: number; t: DEM | null} | undefined>[] = [];
+        // (`smoothHeights` at the centers of these pixels, which are half as wide as those of the zoom below.)
+        const above = async () => {
+            const ax = Math.floor(px / 2) - 2, ay = Math.floor(py / 2) - 2, n = Math.floor(N / 2) + 5, h = await pixels(l - 1, ax, ay, n);
+            return smoothHeights((x, y) => h[(y - ay) * n + x - ax], (px + 0.5) / 2, (py + 0.5) / 2, (N - 1) / 2, N - 1);
+        };
+        // (Known to be needed: it does not wait for the tiles of this zoom.)
+        const early = l > found ? above() : undefined;
+        for (let y = Math.max(0, Math.floor(py / P)); y < 2 ** l && y * P < py + N; y++) for (let x = Math.floor(px / P); x * P < px + N; x++) tiles.push(load(l, x, y).then(t => ({x: x * P, y: y * P, t}), () => undefined));
+        const have = await Promise.all(tiles), gone = have.filter(c => c && !c.t), low = gone.length && l > lowest ? await (early ?? above()) : undefined;
+        // How far from a missing tile the change to its heights begins, in pixels. A contour tile that does not reach the edge of
+        // its elevation tile is farther away than this, so it needs no tile more to know of it.
+        const W = Math.max(0, Math.min(P / 16, S / 2 ** (dz - l) - 6));
+        for (const c of have) if (c) for (let y = Math.max(py, c.y); y < Math.min(py + N, c.y + P); y++) for (let x = Math.max(px, c.x); x < Math.min(px + N, c.x + P); x++) {
+            const i = (y - py) * N + x - px, h = low ? low[i] : NaN;
+            let v = c.t ? c.t.data[(y - c.y) * P + x - c.x] : h;
+            if (c.t && h === h) {
+                let d = 1;
+                for (const g of gone) d = Math.min(d, Math.hypot(Math.max(g!.x - x - 0.5, x + 0.5 - g!.x - P, 0), Math.max(g!.y - y - 0.5, y + 0.5 - g!.y - P, 0)) / W);
+                v = h + (v - h) * d * d * (3 - 2 * d);
+            }
+            out[i] = v;
+        }
+        return out;
     };
+    // (Lines must meet across tile edges, so the pixels past the edge of this tile count too, from the neighboring elevation tile where they are in one.)
+    const N = Math.ceil(S) + 2 * M, left = Math.floor(X0 - 0.5) - M + 1, top = Math.floor(Y0 - 0.5) - M + 1, data = await pixels(dz, tx * P + left, ty * P + top, N);
+    const pixel = (px: number, py: number) => data[(py - top) * N + px - left];
     // A grid of at most 256 cells a side; small source areas (deep overzoom) are interpolated up to at least 64. A smooth line has
     // up to four cells for each pixel of the data.
     const G = Math.min(256, Math.max(64, Math.round(smooth ? S * 4 : S))), n = G + 1, heights = smooth ? smoothHeights(pixel, X0, Y0, S, G) : new Float32Array(n * n);
@@ -212,7 +246,7 @@ export async function contourTile(cfg: ContourConfig, z: number, x: number, y: n
     else for (let j = 0; j < n; j++) {
         for (let i = 0; i < n; i++) {
             const fx = X0 + i * S / G - 0.5, fy = Y0 + j * S / G - 0.5, px = Math.floor(fx), py = Math.floor(fy), ax = fx - px, ay = fy - py;
-            heights[j * n + i] = ((pixel(px, py) * (1 - ax) + pixel(px + 1, py) * ax) * (1 - ay) + (pixel(px, py + 1) * (1 - ax) + pixel(px + 1, py + 1) * ax) * ay) * cfg.multiplier;
+            heights[j * n + i] = mix(pixel(px, py), pixel(px + 1, py), pixel(px, py + 1), pixel(px + 1, py + 1), (1 - ax) * (1 - ay), ax * (1 - ay), (1 - ax) * ay, ax * ay) * cfg.multiplier;
         }
     }
     const features: TileLayers[string]['features'] = [], scale = EXTENT / G;
@@ -247,16 +281,32 @@ export interface KeptDEM { dem: Promise<DEM | null>; expires?: number; bytes?: n
  * Elevation tiles are shared between neighboring contour tiles, so decoded ones are kept for a while. An expired one
  * is fetched again, and `seen` gets the time at which each tile that it gives expires (#2053).
  */
-export function loadDEM(this: any, url: string, encoding: DemEncoding, seen: (expires?: number) => void): Promise<DEM | null> {
+export function loadDEM(this: any, url: string, encoding: DemEncoding, seen: (expires?: number) => void, source = ''): Promise<DEM | null> {
     let e: KeptDEM | undefined = this.dems.get(url);
     if (!e || e.expires! <= Date.now()) {
-        const st: TileFetchState = {}, entry: KeptDEM = {dem: fetchTile(url, this.fetchFn, undefined, st, true, undefined, this.pm).then(bytes => (entry.expires = st.expires, bytes ? this.decoder().then((d?: ImageDecoder) => decodeDEM(bytes, encoding, d, url)) : null))};
+        const st: TileFetchState = {}, get = (fetchFn?: typeof fetch) => fetchTile(url, fetchFn, undefined, st, true, undefined, this.pm).then(bytes => (entry.expires = st.expires, bytes ? this.decoder().then((d?: ImageDecoder) => decodeDEM(bytes, encoding, d, url)) : null));
+        // (A tile that the server does not have is requested by one tile worker: `Hub` in tiles.ts tells the others, which wait
+        // for the status of its answer. They request a tile that exists too, and get it from the cache of the browser.)
+        const key = source + '|' + url, tell = (missing?: boolean) => this.post(key, missing ? new Uint8Array(0) : null);
+        const entry: KeptDEM = {dem: !this.share || !url.startsWith('http') ? get(this.fetchFn) : this.share(key).then((known: Uint8Array | null) => known ? null
+            : get((u, o) => this.fetchFn(u, o).then((r: Response) => (tell(r.status === 404), r), (err: Error) => { tell(); throw err; })))};
         e = entry;
         this.dems.delete(url);
         this.dems.set(url, e);
         e.dem.catch(() => this.dems.get(url) === entry && this.dems.delete(url));
         // (By their size once they have come: a tile of 512 pixels takes 1 MB, and one tile of contour lines needs 9 of them, #5510.)
-        entry.dem.then(d => { entry.bytes = d?.data.byteLength; trim(this.dems as Map<string, KeptDEM>, e => e.bytes ?? 0, 40); }, () => {});
+        // (An address without a tile takes nearly no memory, so it has a limit of its own: the tiles do not push it out, and it is not requested again.)
+        entry.dem.then(d => {
+            entry.bytes = d?.data.byteLength;
+            for (const most of [40, 1000]) {
+                const some = new Map([...this.dems as Map<string, KeptDEM>].filter(([, e]) => !e.bytes === most > 40)), all = [...some.keys()];
+                trim(some, e => e.bytes ?? 0, most);
+                for (const u of all) if (!some.has(u)) this.dems.delete(u);
+            }
+        }, () => {});
+    } else { // (The tiles that were used last stay: a tile that stands in for many missing ones is not fetched again for each.)
+        this.dems.delete(url);
+        this.dems.set(url, e);
     }
     const got = e;
     return got.dem.then(d => (seen(got.expires), d));
@@ -266,6 +316,6 @@ export async function contourURL(this: any, url: string): Promise<{layers: TileL
     const m = /^contour:\/\/(.*)\/(\d+)\/(\d+)\/(\d+)$/.exec(url)!, cfg: ContourConfig | undefined = this.contours.get(m[1]);
     if (!cfg) return {layers: {}};
     let expires: number | undefined;
-    const layers = await contourTile(cfg, +m[2], +m[3], +m[4], u => loadDEM.call(this, u, cfg.encoding, x => { if (x && !(expires! <= x)) expires = x; }), m[1]);
+    const layers = await contourTile(cfg, +m[2], +m[3], +m[4], u => loadDEM.call(this, u, cfg.encoding, x => { if (x && !(expires! <= x)) expires = x; }, m[1]), m[1]);
     return {layers, expires};
 }
