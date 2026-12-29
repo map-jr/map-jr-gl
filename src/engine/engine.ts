@@ -3410,7 +3410,7 @@ export class Engine {
             this.emit({type: 'camera', lng: tr.lng, lat: tr.lat, zoom: tr.zoom, bearing: tr.bearing, pitch: tr.pitch, roll: tr.roll, elevation: tr.elevation, exaggeration: this.exaggeration, dem: terrain ? this.demZoom(this.style.sources[terrain.source]) : 0, groundRange: tr.groundRange, padding: tr.padding, moving: animating, wheel: this.wheel && this.wheel.doneAt === undefined ? this.wheel.target : undefined, follow: this.followOnly || undefined, tiles: complete && dataSeq === Infinity && !this.spritePending && !this.skyWaits && !this.atlas.loading, seq: this.seq, at: Date.now() - performance.now() + (frozen ?? now),
                 grab: this.grab ? [this.grab.lng, this.grab.lat, this.grab.seq] : undefined});
         }
-        // (Not at `idle`, which an animation can keep away; and after 10 s in any case, so that no image stays for good.
+        // (Not at `idle`, which an animation can keep away; and after 10 s in any case, so that no image stays for good.)
         if (this.oldImages.size && (complete && !hold && !behind && !fading && !this.placeDirty && !this.placeJob && this.iconsRev === this.iconsDone && !this.renderer.iconsBehind || performance.now() - this.oldSince >= 1e4)) {
             this.dropOld();
             // (A layer of the new style can name one of them: the page is asked for it before the map is idle.)
