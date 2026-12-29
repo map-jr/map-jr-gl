@@ -5,7 +5,7 @@ import {LngLat, LngLatBounds, lngLat, boundsOf, type LngLatBoundsInput} from '..
 import type {FilterSpecification} from '../compat/compat-types.ts';
 import {projectionWait} from './projection-stubs.ts';
 import {MAX_PITCH, aboveSeaLevel, MERCATOR, Transform, bezier, fitBox, addTurnSample, turnInertia, flatName, flats, globeStops, typeOf, groundHeight, inertiaSpan, pinchInertia, heightsChanged, mercX, mercY, projectionOf, sides, toLngLat, type HeightGrid, type LngLatLike} from '../geo/geo.ts';
-import {DEFAULT_FONT, absolute, baseOf, before, fromApp, fromPage, derefLayers, fontFaces, kept, share, resolveStyle, type FontFaces, type ResolvedStyle} from '../style/resolve.ts';
+import {DEFAULT_FONT, absolute, asked, baseOf, before, fromApp, fromPage, derefLayers, fontFaces, kept, share, resolveStyle, type FontFaces, type ResolvedStyle} from '../style/resolve.ts';
 import {layerRules} from '../engine/rules.ts';
 import {canvasDistorted} from '../tiles/distorted.ts';
 import type {CameraOptions, Command, EngineEvent, FontSource} from '../engine/engine.ts';
@@ -765,7 +765,10 @@ export class Map {
         this.starting = false;
         // (The map can be removed during each `await` of this method. What this start acquired is then given back.)
         if (this.removed) { giveBack(); return; }
+        const was = this.restarting && this.rawStyle?.sources;
         this.rawStyle = deref(this.transformed(this.firstChange, undefined, raw));
+        // (A restart keeps a GeoJSON source that has a URL: its data, or its request with the diffs that wait for it, #5766.)
+        if (was) for (const id in was) if (typeof was[id].data === 'string' && equal(was[id], this.rawStyle.sources?.[id])) this.rawStyle.sources[id] = was[id];
         // (A restart of the engine starts from the style as it is then, and keeps the fades of its sources.)
         this.sourceFade ??= this.loadedFades(this.rawStyle);
         // The parts of the worker that the style needs load now, while the worker file loads (#79).
@@ -2633,11 +2636,14 @@ export class Map {
         const queued = this.diffQueues.get(id);
         if (queued?.call === call && queued.raw === raw) { queued.diffs.push(diff); return queued.p; }
         const q = {call, raw, diffs: [diff], p: undefined as unknown as Promise<void>, ac: new AbortController()};
-        q.p = this.geoJSONOf(url, q.ac.signal).then(d => {
+        // (The request of `setData` or of the style, when it is on its way: the diffs are in the data that it draws, #5766.)
+        const shared = asked(raw, url), apply = (d?: unknown) => {
             if (this.diffQueues.get(id) === q) this.diffQueues.delete(id);
-            if (this.rawStyle?.sources[id] !== raw || this.dataCalls.get(id) !== call) return;
+            if (this.removed || this.rawStyle?.sources[id] !== raw || (this.dataCalls.get(id) ?? 0) !== call) return;
             return this.setGeoJSON(id, q.diffs.reduce((d, f) => applyDiff(d, f, raw.promoteId), d));
-        }, error => { if (!q.ac.signal.aborted && !this.removed) this.fire('error', {error, sourceId: id}); });
+        };
+        // (The style reports the failure of its own request, and the diffs apply to a source without data.)
+        q.p = (shared ?? this.geoJSONOf(url, q.ac.signal)).then(apply, error => { if (shared) return apply(); if (!q.ac.signal.aborted && !this.removed) this.fire('error', {error, sourceId: id}); });
         this.diffQueues.set(id, q);
         return q.p;
     }

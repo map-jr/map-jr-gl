@@ -331,6 +331,63 @@ export default async function besideMapLibre({page, mode}) {
         });
         check(`[${mode}] maplibre-compat: updateData() after a setData() with a URL that failed changes the data that the source has, with no second request (#5762)`,
             same(failed, failed.maplibre.failed?.join() === 'new8,new9,old2,1') && single(), once(failed));
+        // #5766: diffs that come while a URL loads are drawn with its data, or with the data from before when it fails.
+        const during = await diffs(({url, wait, dot, all}) => {
+            const old = all(dot(1, 'old1'), dot(2, 'old2')), nine = {add: [dot(9)]};
+            return {
+                several: [old, async s => { s.setData(url('D2-200')); s.updateData(nine); await wait(50); s.updateData({remove: [1]}); await s.updateData({update: [{id: 9, addOrUpdateProperties: [{key: 'name', value: 'changed'}]}]}); }, 'changed,url2'],
+                removeAll: [old, async s => { s.setData(url('E2-200')); await s.updateData({removeAll: true, ...nine}); }, 'new9'],
+                'a second URL': [old, async s => { s.setData(url('F2-200')); s.updateData(nine); await wait(50); s.setData(url('G3-200')); await s.updateData({add: [dot(8)]}); }, 'new8,url1,url2,url3'],
+                'then an object': [old, async s => { s.setData(url('H2-200')); s.updateData(nine); await wait(50); s.setData(all(dot(5))); await s.updateData({add: [dot(8)]}); }, 'new5,new8'],
+                cluster: [old, async s => { s.setData(url('I2-200')); await s.updateData(nine); }, '3', {cluster: true}],
+                fails: [old, async s => { s.setData(url('J0-200')); await s.updateData(nine); }, 'new9,old1,old2'],
+                'the first URL': [url('K2-300'), s => s.updateData(nine), 'new9,url1,url2', {early: true}],
+            };
+        });
+        check(`[${mode}] maplibre-compat: updateData() during a setData() with a URL is drawn with the data of the URL, with no second request (#5766)`,
+            same(during, during.maplibre.several?.join() === 'changed,url2,0') && single(), once(during));
+        // The engine starts again during the request: after a lost context, or in a worker for the first custom layer.
+        const restarted = await page.evaluate(async renderer => {
+            const {Map} = await import('/dist/map-jr-gl-maplibre-compat.js'), wait = ms => new Promise(r => setTimeout(r, ms)), out = [];
+            const dot = id => ({type: 'Feature', id, properties: {}, geometry: {type: 'Point', coordinates: [0, 0]}});
+            for (const [url, want] of [['L2', '1,2,9'], ['M0', '5,9']]) {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px'}));
+                const m = new Map({container: el, renderer, attributionControl: false, center: [0, 0], zoom: 3, style: {version: 8, sources: {p: {type: 'geojson', data: dot(5)}}, layers: [{id: 'p', type: 'circle', source: 'p', paint: {'circle-radius': 9}}]}});
+                let errors = 0, drawn;
+                m.on('error', () => errors++);
+                await new Promise(r => m.once('idle', r));
+                const before = m.getCanvas();
+                m.getSource('p').setData(`${location.origin}/no-such-diff-again${url}-600`);
+                const done = m.getSource('p').updateData({add: [dot(9)]});
+                if (renderer === 'main') before.getContext('webgl2').getExtension('WEBGL_lose_context').loseContext(); else m.addLayer({id: 'c', type: 'custom', render() {}});
+                await done;
+                for (let i = 0; i < 200 && (drawn !== want || m.getCanvas() === before); i++) { await wait(50); drawn = (await m.queryRenderedFeatures([200, 150], {layers: ['p']})).map(f => f.id).sort().join(); }
+                out.push([drawn, errors, m.getCanvas() !== before].join());
+                m.remove(); el.remove();
+            }
+            return out;
+        }, mode).catch(e => [e.message]);
+        check(`[${mode}] maplibre-compat: updateData() during a setData() with a URL is drawn when the engine starts again before the answer (#5766)`,
+            restarted.join(' ') === '1,2,9,0,true 5,9,1,true' && single(), JSON.stringify({restarted, asked}));
+        // The main API: a source that a control of custom() gets, on two maps with the same calls and other diffs.
+        const main = await page.evaluate(async renderer => {
+            const {createMap} = await import('/dist/map-jr-gl.js'), {custom} = await import('/dist/controls.js');
+            const dot = id => ({type: 'Feature', id, properties: {}, geometry: {type: 'Point', coordinates: [0, 0]}});
+            return Promise.all([7, 8].map(async id => {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px'})), errors = [];
+                let m;
+                const map = createMap(el, {renderer, initialView: {center: [0, 0], zoom: 3}, onError: e => errors.push(e.message), controls: [custom({key: 'c', onAdd(given) { m = given; return document.createElement('div'); }, onRemove() {}})],
+                    style: {version: 8, sources: {p: {type: 'geojson', data: {type: 'FeatureCollection', features: []}}}, layers: [{id: 'p', type: 'circle', source: 'p', paint: {'circle-radius': 9}}]}});
+                await map.once('idle');
+                m.getSource('p').setData(`${location.origin}/no-such-diff-main${id === 7 ? "A" : "B"}2-200`);
+                await m.getSource('p').updateData({add: [dot(id)]});
+                let drawn;
+                for (let i = 0; i < 100 && drawn !== `1,2,${id}`; i++) { await new Promise(r => setTimeout(r, 50)); drawn = (await map.queryFeatures({x: 200, y: 150}, {layers: ['p']})).map(f => f.id).sort().join(); }
+                map.destroy(); el.remove();
+                return [drawn, ...errors].join();
+            }));
+        }, mode).catch(e => [e.message]);
+        check(`[${mode}] main API: updateData() during a setData() with a URL is drawn with the data of the URL, on two maps (#5766)`, main.join(' ') === '1,2,7 1,2,8' && single(), JSON.stringify({main, asked}));
         await page.unroute(answers);
     }
 
