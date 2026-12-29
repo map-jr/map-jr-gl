@@ -822,9 +822,11 @@ of such a job (the workflow `On demand`, `.github/workflows/on-demand.yml`, #441
 | `run: webkit` | The same in WebKit | a change that can behave differently in WebKit |
 
 The workflow removes the label when it starts, so each time the label is added starts one run; add it again after a new
-push. A label adds nothing to the required checks: its checks are named `run render / render`, `run safari / safari`,
-`run interact / browser-interact-main` and so on, and its runs have concurrency groups of their own, so they neither
-cancel `CI` nor stand in for `checks`, `browser` or `render`. The jobs run on the merge of the pull request with `main`.
+push. A label that is added again starts a run beside the earlier one, so three runs of a job take three additions,
+each after the workflow has removed the label. A label adds nothing to the required checks: its checks are named
+`run render / render`, `run safari / safari`, `run interact / browser-interact-main` and so on, and each run has a
+concurrency group of its own, so it cancels no other run. They neither cancel `CI` nor stand in for `checks`, `browser`
+or `render`. The jobs run on the merge of the pull request with `main`.
 Only a branch of this repository runs them. Add a label with
 `gh api repos/map-jr/map-jr-gl/issues/<number>/labels -f 'labels[]=run: render'`.
 

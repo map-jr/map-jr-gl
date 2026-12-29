@@ -6,11 +6,15 @@ import {solidPNG} from '../png.mjs';
 /**
  * Runs `scenario` (a function of the page that gets `{L, lib, ready, wait}`) with MapLibre GL JS and with the compat entry in the renderer
  * `mode`, and returns the two results. `ready(options)` makes a map of 400 x 300 pixels with a gray background and waits for its `load`.
+ *
+ * A scenario with many cases takes more than one `evaluate`, so that each of them ends in time on a loaded runner (#5816): with
+ * `parts`, the scenario runs that many times, runs only the cases of `mine(cases)` each time, and returns an object. The result
+ * has the entries of all runs, or what a run threw.
  */
-const beside = async (page, mode, scenario) => {
+const beside = async (page, mode, scenario, parts = 1) => {
     const out = {};
-    for (const lib of ['ml', mode]) {
-        out[lib === 'ml' ? 'maplibre' : 'compat'] = await page.evaluate(async ([lib, code]) => {
+    for (const lib of ['ml', mode]) for (let part = 0; part < parts; part++) {
+        const name = lib === 'ml' ? 'maplibre' : 'compat', got = await page.evaluate(async ([lib, code, part, parts]) => {
             const L = lib === 'ml' ? await import('/ml/maplibre-gl.mjs') : await import('/dist/map-jr-gl-maplibre-compat.js');
             if (lib === 'ml') L.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
             const made = [], wait = ms => new Promise(r => setTimeout(r, ms));
@@ -22,10 +26,12 @@ const beside = async (page, mode, scenario) => {
                 await new Promise((r, no) => { m.once('load', r); setTimeout(() => no(Error(`${lib}: the map did not load`)), 20000); });
                 return m;
             };
-            try { return await (0, eval)(`(${code})`)({L, lib, ready, wait}); }
+            const mine = cases => Object.entries(cases).filter((_, i) => i % parts === part);
+            try { return await (0, eval)(`(${code})`)({L, lib, ready, wait, mine}); }
             catch (e) { return `threw ${e.message}`; }
             finally { for (const [m, el] of made) { try { m.remove(); } catch {} el.remove(); } }
-        }, [lib, String(scenario)]);
+        }, [lib, String(scenario), part, parts]);
+        out[name] = parts === 1 || typeof got === 'string' ? got : typeof out[name] === 'string' ? out[name] : {...out[name], ...got};
     }
     return out;
 };
@@ -83,21 +89,29 @@ export default async function besideMapLibre({page, mode}) {
                 // A camera call of the page from a listener of the user's input is a move by code.
                 click: () => { m.once('dblclick', e => { e.preventDefault(); m.easeTo({zoom: 5, duration: 100}); }); acts.doubleClick(); },
             };
+            let late = 0;
             for (const name in acts) {
                 m.setMaxZoom(22); m.jumpTo({center: [0, 0], zoom: 3, bearing: 30, pitch: 20});
                 await wait(100);
                 seen = {};
                 await acts[name]();
-                for (let i = 0; i < 100 && !(seen.moveend && !m.isMoving()); i++) await wait(50);
+                // (The `moveend` of the act can come seconds late on a loaded runner (#5796). After two acts without one, a map gets less time, so that the run ends.)
+                for (const end = Date.now() + (late < 2 ? 10000 : 2000); Date.now() < end && !(seen.moveend && !m.isMoving());) await wait(50);
                 await wait(150);
+                if (!seen.moveend) late++;
                 out[name] = Object.fromEntries(Object.entries(seen).sort().map(([type, set]) => [type, [...set].join()]));
             }
             return out;
         });
-        // (Which axes move is not compared here: only whether the events of an act have the field.)
-        const kinds = lib => Object.fromEntries(Object.entries(r[lib]).map(([name, seen]) => [name, [...new Set(Object.values(seen))].join('|')]));
-        const [ml, compat] = [kinds('maplibre'), kinds('compat')];
-        check(`[${mode}] maplibre-compat: the events of a move by the user have originalEvent, and those of a move by code have none (#5482)`, ml.drag === 'true' && ml.easeTo === 'false' && JSON.stringify(ml) === JSON.stringify(compat), JSON.stringify(r));
+        // (Which axes move is not compared here: only whether the events of an act have the field. An act of which MapLibre GL JS gives
+        // no `moveend` is no reading of MapLibre GL JS (#5796): this library is judged by the list below, as in each other act.)
+        const user = ['drag', 'turn', 'box', 'wheel', 'doubleClick', 'arrow', 'plus', 'zoomButton', 'compass'], code = ['easeTo', 'jumpTo', 'click'];
+        const silent = lib => [...user, ...code].filter(name => !r[lib]?.[name]?.moveend);
+        const bad = (lib, name) => [...new Set(Object.values(r[lib]?.[name] ?? {}))].join() !== String(user.includes(name));
+        const wrong = names => names.filter(name => bad('compat', name) || (r.maplibre[name]?.moveend && bad('maplibre', name)));
+        const [unread, mute, differ] = [silent('maplibre'), silent('compat'), wrong([...user, ...code])];
+        check(`[${mode}] maplibre-compat: the events of a move by the user have originalEvent, and those of a move by code have none (#5482)${unread.length ? ` (MapLibre GL JS gave no moveend for: ${unread.join(', ')})` : ''}`,
+            !mute.length && !differ.length, JSON.stringify({noMoveendHere: mute, wrongOriginalEvent: differ, ...r}));
     }
 
     // #5483: a side that `padding` leaves out keeps its value, in a jump, an ease and a flight.
@@ -767,7 +781,7 @@ export default async function besideMapLibre({page, mode}) {
     {
         const slow = {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#ccc'}}], center: [30, 20], zoom: 3, bearing: 30, pitch: 40};
         await page.route('**/slow-camera-style.json', async route => { await new Promise(r => setTimeout(r, 400)); await route.fulfill({json: slow}); });
-        const r = await beside(page, mode, async ({ready, wait}) => {
+        const r = await beside(page, mode, async ({ready, wait, mine}) => {
             const layers = [{id: 'bg', type: 'background', paint: {'background-color': '#ccc'}}], empty = {version: 8, sources: {}, layers};
             const second = {...empty, center: [30, 20], zoom: 3, bearing: 30, pitch: 40}, none = {center: undefined, zoom: undefined, style: empty}, first = {...none, style: second};
             const other = {...empty, layers: [{...layers[0], paint: {'background-color': '#cdc'}}], center: [30, 20], zoom: 3}, third = {...other, center: [50, 40], layers: [{...layers[0], paint: {'background-color': '#ddf'}}]};
@@ -790,15 +804,15 @@ export default async function besideMapLibre({page, mode}) {
                 paddingAll: [first, m => m.setPadding({top: 0, bottom: 0, left: 0, right: 0})],
             };
             const out = {};
-            for (const name in cases) {
-                const [options, early, later] = cases[name], m = await ready(options, early);
+            for (const [name, [options, early, later]] of mine(cases)) {
+                const m = await ready(options, early);
                 if (later) { let loads = 0; m.on('style.load', () => loads++); await later(m); for (let i = 0; i < 200 && !loads; i++) await wait(50); }
                 // (At rest: no movement for 300 ms.)
                 for (let i = 0, still = 0; i < 200 && still < 6; i++) { await wait(50); still = m.isMoving() ? 0 : still + 1; }
                 out[name] = at(m);
             }
             return out;
-        });
+        }, 3);
         await page.unroute('**/slow-camera-style.json');
         const agree = (...cases) => cases.every(([name, want]) => r.maplibre[name] === want && r.compat[name] === want), of = '30,20,3,30,40,0', page0 = '0,0,0,0,0,0', eased = '1,2,1,0,0,0';
         const says = (...names) => JSON.stringify(names.map(n => [n, r.maplibre[n], r.compat[n]]));
@@ -833,7 +847,7 @@ export default async function besideMapLibre({page, mode}) {
 
     // #5647, #5623, #5624: when a map takes the camera of a style.
     {
-        const r = await beside(page, mode, async ({L, lib, wait}) => {
+        const r = await beside(page, mode, async ({L, lib, wait, mine}) => {
             const frame = () => new Promise(r => requestAnimationFrame(r)), real = window.fetch;
             const style = (color, camera) => ({version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': color}}], ...camera}), whole = {diff: false};
             const none = style('#ccc'), first = style('#ccc', {center: [30, 20], zoom: 3, bearing: 30, pitch: 40}), next = style('#cdc', {center: [50, 20], zoom: 5, bearing: 30, pitch: 40});
@@ -876,15 +890,14 @@ export default async function besideMapLibre({page, mode}) {
                 if (isUrl) { await asked(); answer(); }
                 await done;
             }];
-            const listened = [];
             for (const type of ['movestart', 'move', 'moveend', 'zoomend', 'styledata']) for (const call of ['jumpTo', 'easeTo']) for (const isUrl of [false, true]) {
                 const name = `${type} ${call}${isUrl ? ' url' : ''}`;
-                listened.push(name); cases[name] = inListener(type, call, isUrl);
+                cases[name] = inListener(type, call, isUrl);
             }
             const out = {};
             try {
-                for (const name in cases) {
-                    const [given, early, later] = cases[name], el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px;z-index:99'}));
+                for (const [name, [given, early, later]] of mine(cases)) {
+                    const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px;z-index:99'}));
                     answer = undefined;
                     const m = new L.Map({container: el, ...lib !== 'ml' && {renderer: lib}, attributionControl: false, style: given}), loaded = new Promise((r, no) => { m.once('load', r); setTimeout(() => no(Error(`${name}: the map did not load`)), 20000); });
                     m.on('error', () => {}); // (of the style that is refused)
@@ -897,7 +910,7 @@ export default async function besideMapLibre({page, mode}) {
                 }
             } finally { window.fetch = real; }
             return out;
-        });
+        }, 3);
         const agree = (...cases) => cases.every(([name, want]) => r.maplibre[name] === want && r.compat[name] === want), says = (...names) => [r.maplibre, r.compat].find(o => typeof o === 'string') ?? JSON.stringify(names.map(n => [n, r.maplibre[n], r.compat[n]]));
         const of = '30,20,3,30,40', to = '50,20,5,30,40', page0 = '0,0,0,0,0', eased = '-30,10,3,0,0';
         check(`[${mode}] maplibre-compat: setStyle() with diff takes the camera of a style object during the call, as in MapLibre GL JS (#5647)`,
