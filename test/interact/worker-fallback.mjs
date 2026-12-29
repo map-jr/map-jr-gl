@@ -392,6 +392,43 @@ export default async function workerFallback({page, mode, workerCan}) {
         check('[worker] the data of setData that went to a worker without WebGL2 reaches the engine on the main thread (#852)',
             data.renderer === 'main' && data.count === 1, JSON.stringify(data));
     }
+    // Data that comes while the first URLs of the style load goes to the worker with its start. It must reach the engine on the main thread too (#5818).
+    if (mode === 'worker') {
+        const answers = '**/no-such-5818-*';
+        await page.route(answers, async route => {
+            const [, name, ms] = /5818-(\w+)-(\d+)/.exec(route.request().url());
+            await new Promise(r => setTimeout(r, +ms));
+            await route.fulfill({status: 200, contentType: 'application/json', body: JSON.stringify({type: 'FeatureCollection', features: [{type: 'Feature', id: 1, properties: {name}, geometry: {type: 'Point', coordinates: [0, 0]}}]})}).catch(() => {}); // (the page aborts a request that a newer one replaces)
+        });
+        const drawn = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), wait = ms => new Promise(r => setTimeout(r, ms)), out = {};
+            const code = `if (self.OffscreenCanvas) { const get = OffscreenCanvas.prototype.getContext; OffscreenCanvas.prototype.getContext = function (kind, ...rest) { return /webgl/.test(kind) ? null : get.call(this, kind, ...rest); }; } importScripts(${JSON.stringify(location.origin + '/dist/map-jr-gl-worker.js')});`;
+            const worker = URL.createObjectURL(new Blob([code], {type: 'text/javascript'})), url = name => `${location.origin}/no-such-5818-${name}`;
+            const dot = (id, name) => ({type: 'Feature', id, properties: {name}, geometry: {type: 'Point', coordinates: [0, 0]}}), nine = {add: [dot(9, 'nine')]};
+            const layer = {id: 'p', type: 'circle', source: 'p', paint: {'circle-radius': 9}}, source = name => ({type: 'geojson', data: url(name)});
+            const cases = {
+                updateData: ['first,nine', {p: source('first-300')}, m => m.getSource('p').updateData(nine)],
+                'setData, an object': ['nine', {p: source('first-300')}, m => m.getSource('p').setData(dot(9, 'nine'))],
+                'setData, a URL that answers before another source': ['second', {p: source('first-300'), slow: source('slow-600')}, m => m.getSource('p').setData(url('second-50'))],
+                'updateData after addSource': ['first,nine', {slow: source('slow-300')}, m => { m.addSource('p', source('first-300')); m.addLayer(layer); return m.getSource('p').updateData(nine); }],
+            };
+            for (const [name, [want, sources, call]] of Object.entries(cases)) {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px'}));
+                const m = new mod.Map({container: el, attributionControl: false, center: [0, 0], zoom: 2, createWorker: () => new Worker(worker), style: {version: 8, sources, layers: sources.p ? [layer] : []}});
+                let errors = 0, names;
+                m.on('error', () => errors++);
+                while (!m.getSource(sources.p ? 'p' : 'slow')) await wait(5);
+                const early = !m.loaded() && !m.renderer; // (the call comes before the first engine)
+                await call(m);
+                for (let i = 0; i < 200 && (names !== want || m.renderer !== 'main'); i++) { await wait(50); names = m.getLayer('p') && (await m.queryRenderedFeatures([150, 100], {layers: ['p']})).map(f => f.properties.name).sort().join(); }
+                out[name] = [names === want && early && m.renderer === 'main' && !errors, names, early, m.renderer, errors];
+                m.remove(); el.remove();
+            }
+            return out;
+        }).catch(e => ({threw: [false, e.message]}));
+        await page.unroute(answers);
+        check('[worker] updateData() and setData() while the first URLs load reach the engine on the main thread when the worker has no WebGL2 (#5818)', Object.values(drawn).every(([ok]) => ok), JSON.stringify(drawn));
+    }
     // A map whose worker cannot make a WebGL2 context behaves as a map that started on the main thread (#777): a source
     // that fails gives one error, an easeTo of 60 s that started before the fall back still runs, and cooperativeGestures
     // turned on after the fall back sets touch-action on the canvas that the map shows and blocks a plain wheel.
@@ -558,6 +595,7 @@ export default async function workerFallback({page, mode, workerCan}) {
             'a worker that stops 3 seconds after its first frame, on a map at rest: the map goes to the main thread, warns once, and load and idle fire (#4393)',
             'a worker whose animation frames stop after 15 seconds stays the engine of its map for 35 seconds more (#4393)',
             'a worker that waits 8 seconds for its WebGL context stays the engine of its map, and one that never gets it goes to the main thread after 30 seconds (#4831)',
+            'a worker that waits 7 seconds in toBlob() for the GPU stays the engine of its map, and the image comes (#5797)',
             'a worker that waits 7 seconds for the link of a shader program without KHR_parallel_shader_compile, before its first frame or after it, stays the engine of its map (#4931)',
             'a worker that stops right after a wait for the link of a shader program without KHR_parallel_shader_compile goes to the main thread within 15 seconds and not after 30 (#4931)',
             'a second map after an engine worker that stopped: with the same createWorker, it draws on the main thread at once and starts no engine worker; with another, it draws in a worker (#4196)',
@@ -745,6 +783,28 @@ export default async function workerFallback({page, mode, workerCan}) {
         check('[worker] a worker that waits 8 seconds for its WebGL context stays the engine of its map, and one that never gets it goes to the main thread after 30 seconds (#4831)',
             asking.slow.first >= 8000 && asking.slow.renderer === 'worker' && asking.never.renderer === 'main' && asking.never.toMain >= 30000 && asking.warnings.length === 1
                 && asking.warnings[0] === 'the worker did not draw or answer within 5 seconds', (asking.slow.renderer !== 'worker' || asking.slow.first >= 8000 ? '' : '(the precondition failed: the slow map drew before 8 s) ') + JSON.stringify(asking));
+        // In Chromium, `convertToBlob` in the worker waits until the GPU has done the work that was queued before, also that of
+        // other canvases, and the worker takes no message meanwhile: the watch moved a working map, and `toBlob()` failed with
+        // E10022 (#5797). Here the call blocks for 7 s. `blocked` is how long the image took (the precondition).
+        const shooting = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const file = JSON.stringify(location.origin + '/dist/map-jr-gl-worker.js');
+            const url = URL.createObjectURL(new Blob([`const take = OffscreenCanvas.prototype.convertToBlob; OffscreenCanvas.prototype.convertToBlob = function (...args) { for (const end = performance.now() + 7000; performance.now() < end; ); return take.apply(this, args); }; importScripts(${file});`], {type: 'text/javascript'}));
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:300px;height:200px'}));
+            const warnings = [], warn = console.warn;
+            console.warn = (...a) => warnings.push(a.join(' '));
+            const m = new mod.Map({container: el, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#ccc'}}]}, center: [0, 0], zoom: 2, attributionControl: false, renderer: 'worker', createWorker: () => new Worker(url)});
+            await m.once('idle');
+            const start = performance.now(), image = await m.toBlob().then(b => b.type, e => String(e.message)), blocked = Math.round(performance.now() - start);
+            // (The watch would move the map within 5 s of the end of the block: the check waits that long.)
+            await new Promise(r => setTimeout(r, 6000));
+            console.warn = warn;
+            const out = {image, blocked, renderer: m.renderer, warnings: warnings.filter(w => /E798/.test(w))};
+            m.remove(); el.remove();
+            return out;
+        });
+        check('[worker] a worker that waits 7 seconds in toBlob() for the GPU stays the engine of its map, and the image comes (#5797)',
+            shooting.image === 'image/png' && shooting.blocked >= 7000 && shooting.renderer === 'worker' && shooting.warnings.length === 0, JSON.stringify(shooting));
         // Without KHR_parallel_shader_compile (Firefox), a query of the state of a program waits until its link has ended, and
         // the worker takes no message meanwhile. On the macOS runner of CI one such wait took 5.1 to 5.3 s, and the watch moved
         // a working map (#4931). Here the worker has no such extension, and its first query of LINK_STATUS (`before`, before

@@ -191,7 +191,6 @@ export default async function labelQueries({page, mode, workerCan}) {
     await polygonLabels(mode);
     await circlesOfNoSize(mode);
     await symbolOffsets(mode);
-    await symbolOffsets(mode, true);
     await symbolUnits(mode);
     await emptyText(mode);
     if (mode === 'main') {
@@ -1545,12 +1544,12 @@ async function overzoomedVector(mode) {
 }
 
 /**
- * Text and fitted icons look as in MapLibre GL JS with `text-radial-offset` along a line (#5583), with a list of anchors for upright
- * text on a line (#5584), with `text-translate` and `icon-text-fit` (#5585), and in two layers with the same layout (#5638), on a flat and on a tilted map,
- * and so do text along a line of a turned and tilted map (#5645, #5676, #5587) and a fitted icon on the ground (#5618). With
- * `standing` the cases are those of a fitted icon that faces the screen (#5639, #5649, #5778). `off` is the number of pixels that differ, and `dark` the number of dark pixels of MapLibre GL JS. (On a page of its own, because it takes screenshots.)
+ * Draws each picture of `cases` with MapLibre GL JS and with the compat entry, and compares the two: `off` is the number of
+ * pixels that differ, and `dark` the number of dark pixels of MapLibre GL JS. A case is its name, the layout, the paint, the
+ * paint of a layer with the same layout under it, the pitches and the view. The check says that `what` looks as in MapLibre
+ * GL JS, and passes when all `count` pictures agree. (On a page of its own, because it takes screenshots.)
  */
-async function symbolOffsets(mode, standing = false) {
+async function offsetPictures(mode, what, count, cases) {
     const own = await browser.newPage({viewport: {width: 400, height: 400}}), out = {};
     try {
         await own.route(/\/test-glyphs-5583\//, route => route.fulfill({status: 200, contentType: 'application/x-protobuf', body: readFileSync(new URL('../fixtures/glyphs/open-sans-semibold-0-255.pbf', import.meta.url))}));
@@ -1576,36 +1575,7 @@ async function symbolOffsets(mode, standing = false) {
             const now = window[lib] = c.getImageData(0, 0, 400, 400).data.filter((_, i) => i % 2 === 0);
             return !!was && now.some(v => v < 128) && now.every((v, i) => v === was[i]);
         }, [lib, (await own.screenshot()).toString('base64')]);
-        const long = [[15, 25], [45, 35]], back = [[36, 32], [24, 28]], line = {'symbol-placement': 'line-center'}, upright = {...line, 'text-rotation-alignment': 'viewport'}, fit = {'icon-image': 'blue', 'icon-text-fit': 'both', 'text-anchor': 'left'}, list = {...fit, 'text-variable-anchor': ['left']}, stand = {'icon-pitch-alignment': 'viewport', 'icon-rotation-alignment': 'viewport'}, ground = {'text-pitch-alignment': 'map', 'text-rotation-alignment': 'map', 'icon-pitch-alignment': 'map', 'icon-rotation-alignment': 'map'};
-        for (const [name, layout, paint = {}, below, pitches = [0, 60], view = {}] of standing ? [
-            // (A fitted icon that faces the screen has the size and the place of the layout, also around text on the ground, and turns with its own
-            // alignment: #5639, #5649. With `text-rotate` or `icon-rotate` it has one place on a flat and on a tilted map: #5778.)
-            ...['mercator', 'globe'].map(projection => [`fitted, standing on text on the ground, ${projection}`, {...ground, ...stand, ...fit}, {}, undefined, [60], {bearing: 30, projection}]),
-            ['fitted, standing on upright text on a line', {...upright, ...stand, ...fit, 'text-pitch-alignment': 'map'}, {}, undefined, [60], {bearing: 30}],
-            ['fitted, standing, icon-offset', {...ground, ...stand, ...fit, 'icon-offset': [20, 15]}, {}, undefined, [60], {bearing: 30}],
-            ['fitted, the icon turns', {...fit, 'icon-pitch-alignment': 'viewport', 'icon-rotation-alignment': 'map'}, {}, undefined, [0, 60], {bearing: 30}],
-            ['fitted, the text turns', {...fit, ...stand, 'text-pitch-alignment': 'viewport', 'text-rotation-alignment': 'map'}, {}, undefined, [0, 60], {bearing: 30}],
-            ['fitted, both turn, one-sided padding', {...ground, ...fit, 'text-anchor': 'center', 'icon-text-fit-padding': [0, 60, 0, 0], 'icon-rotate': 20}, {}, undefined, [0], {bearing: 30}],
-            ...['text-rotate', 'icon-rotate'].map(name => [`fitted, ${name}`, {...fit, 'text-anchor': 'center', [name]: 30, 'text-offset': [4, 0]}, {}, undefined, [0, 1, 50]])] : [['radial', {...line, 'text-anchor': 'top', 'text-radial-offset': 1.5}], ['radial, upright', {...upright, 'text-anchor': 'top-left', 'text-radial-offset': 1.5}],
-            ['anchors, upright', {...upright, 'text-variable-anchor': ['left'], 'text-radial-offset': 1, 'text-rotate': 30}], ['fitted', fit, {'text-translate': [30, 60]}],
-            ['two layers', {}, {'text-translate': [60, 70]}, {}], ['two layers, fitted', list, {'text-translate': [60, 70]}, {}], ['fitted, upright', {...upright, ...list}, {'icon-translate': [-40, 30]}, undefined, [0]],
-            ['fitted, far', fit, {'icon-translate': [-40, -200]}, undefined, [60]], ['fitted, far, anchors', list, {'icon-translate': [-40, -200]}, undefined, [60]],
-            ['fitted, text far', fit, {'text-translate': [40, -200]}, undefined, [60]],
-            ['icon-offset, text far', {'icon-image': 'blue', 'icon-offset': [0, 60]}, {'text-translate': [40, -200]}, undefined, [60]],
-            ['icon on a line, far', {...line, 'text-field': '', 'icon-image': 'blue', 'icon-size': 5, 'icon-pitch-alignment': 'viewport'}, {'icon-translate': [40, -200]}, undefined, [60]],
-            // (Text on one side of its anchor, on a line that is steep on the screen; text upright on the ground; and two rows on the ground.)
-            ['left, turned', {...line, 'text-anchor': 'left', 'text-pitch-alignment': 'viewport', 'icon-image': 'blue'}, {}, undefined, [60], {bearing: 50, line: long}],
-            // (Around text along a line the offset of the text turns with the icon: #5617, #5710.)
-            ['fitted, on a line', {...line, ...fit, 'text-offset': [0, 1], 'icon-pitch-alignment': 'viewport'}],
-            ...['mercator', 'globe'].flatMap(projection => [
-                // (On a line that runs to the left the text turns over, and its `text-offset` keeps its side: the icon stays around it.)
-                ...[[3, 0], [0, 1.5]].map(offset => [`fitted, on a turned line, ${offset}, ${projection}`, {...line, 'icon-image': 'blue', 'icon-text-fit': 'both', 'text-offset': offset}, {}, undefined, [0, 50], {projection, line: back}]),
-                // (A fitted icon that is aligned with the map lies on the ground: #5618, #5558.)
-                ...Object.entries({'at a point': {...ground, ...fit}, 'with anchors': {...ground, ...list, 'icon-rotate': 30}, 'icon-offset': {...ground, ...fit, 'icon-offset': [20, 15]}, 'without text': {...ground, ...fit, 'text-field': '', 'icon-size': 5},
-                    'on a line': {...line, ...fit}, 'two rows on a line': {...line, ...fit, 'text-field': 'TWO\nLINES', 'text-anchor': 'top', 'icon-text-fit-padding': [2, 20, 2, 0]}}).map(([name, layout]) => [`fitted, on the ground, ${name}, ${projection}`, layout, {}, undefined, [50], {bearing: 40, projection}]),
-                [`left, glyphs upright, ${projection}`, {...line, 'text-anchor': 'left', 'text-rotation-alignment': 'viewport-glyph'}, {}, undefined, [60], {bearing: 50, projection, line: long}],
-                [`glyphs upright on the ground, ${projection}`, {...line, 'text-rotation-alignment': 'viewport-glyph', 'text-pitch-alignment': 'map'}, {}, undefined, [60], {projection}],
-                [`two rows, ${projection}`, {...line, 'text-field': 'TWO\nLINES', 'text-anchor': 'top'}, {}, undefined, [60], {projection}]])]) for (const pitch of pitches) {
+        for (const [name, layout, paint = {}, below, pitches = [0, 60], view = {}] of cases) for (const pitch of pitches) {
             // (A screenshot can come before the frame that the map drew last is on the page: it is taken again until two are the same.)
             for (const lib of ['ml', mode]) {
                 await show(lib, layout, paint, pitch, below, view);
@@ -1623,11 +1593,56 @@ async function symbolOffsets(mode, standing = false) {
             }, mode);
         }
     } catch (e) { out.error = String(e.message).split('\n')[0]; } finally { await own.close(); }
-    // (A check of its own for the icons that face the screen, so that each check ends in time on a loaded runner.)
-    if (standing) check(`[${mode}] compat: a fitted icon that faces the screen, one whose text turns and it does not, and one with text-rotate or icon-rotate look as in MapLibre GL JS (#5639, #5649, #5778)`,
-        !out.error && Object.keys(out).length === 15 && Object.values(out).every(o => o.dark > 200 && o.off < o.dark * 0.1), JSON.stringify(out));
-    else check(`[${mode}] compat: text-radial-offset along a line, a list of anchors for upright text on a line, text-translate of a fitted icon, a label in two layers, a translate on a tilted map, text along a line of a turned and tilted map, and a fitted icon on the ground look as in MapLibre GL JS (#5583, #5584, #5585, #5586, #5638, #5660, #5661, #5664, #5645, #5676, #5587, #5617, #5618, #5558, #5710)`,
-        !out.error && Object.keys(out).length === 47 && Object.values(out).every(o => o.dark > 200 && o.off < o.dark * 0.1), JSON.stringify(out));
+    check(`[${mode}] compat: ${what} as in MapLibre GL JS`,
+        !out.error && Object.keys(out).length === count && Object.values(out).every(o => o.dark > 200 && o.off < o.dark * 0.1), JSON.stringify(out));
+}
+
+/**
+ * Text and fitted icons look as in MapLibre GL JS: with `text-radial-offset`, anchors and a translate (#5583 to #5664), along a
+ * line of a turned and tilted map (#5645, #5676, #5587), and fitted icons along a line (#5617, #5710), on the ground (#5618,
+ * #5558) and facing the screen (#5639, #5649, #5778). Each check draws at most 12 pictures, so that it ends in time on a loaded
+ * runner (#5810: a Windows runner drew 39 pictures in 120 s, so 12 take about 40 s there).
+ */
+async function symbolOffsets(mode) {
+    const long = [[15, 25], [45, 35]], back = [[36, 32], [24, 28]], line = {'symbol-placement': 'line-center'}, upright = {...line, 'text-rotation-alignment': 'viewport'}, fit = {'icon-image': 'blue', 'icon-text-fit': 'both', 'text-anchor': 'left'}, list = {...fit, 'text-variable-anchor': ['left']}, stand = {'icon-pitch-alignment': 'viewport', 'icon-rotation-alignment': 'viewport'}, ground = {'text-pitch-alignment': 'map', 'text-rotation-alignment': 'map', 'icon-pitch-alignment': 'map', 'icon-rotation-alignment': 'map'};
+    const projections = ['mercator', 'globe'];
+    await offsetPictures(mode, 'text-radial-offset and a list of anchors for upright text along a line, text-translate of a fitted icon and a label in two layers look (#5583, #5584, #5585, #5638)', 12, [
+        ['radial', {...line, 'text-anchor': 'top', 'text-radial-offset': 1.5}], ['radial, upright', {...upright, 'text-anchor': 'top-left', 'text-radial-offset': 1.5}],
+        ['anchors, upright', {...upright, 'text-variable-anchor': ['left'], 'text-radial-offset': 1, 'text-rotate': 30}], ['fitted', fit, {'text-translate': [30, 60]}],
+        ['two layers', {}, {'text-translate': [60, 70]}, {}], ['two layers, fitted', list, {'text-translate': [60, 70]}, {}]]);
+    await offsetPictures(mode, 'an icon-translate and a far translate on a tilted map look (#5586, #5660, #5661, #5664)', 6, [
+        ['fitted, upright', {...upright, ...list}, {'icon-translate': [-40, 30]}, undefined, [0]],
+        ['fitted, far', fit, {'icon-translate': [-40, -200]}, undefined, [60]], ['fitted, far, anchors', list, {'icon-translate': [-40, -200]}, undefined, [60]],
+        ['fitted, text far', fit, {'text-translate': [40, -200]}, undefined, [60]],
+        ['icon-offset, text far', {'icon-image': 'blue', 'icon-offset': [0, 60]}, {'text-translate': [40, -200]}, undefined, [60]],
+        ['icon on a line, far', {...line, 'text-field': '', 'icon-image': 'blue', 'icon-size': 5, 'icon-pitch-alignment': 'viewport'}, {'icon-translate': [40, -200]}, undefined, [60]]]);
+    // (Text on one side of its anchor, on a line that is steep on the screen; text upright on the ground; and two rows on the ground.)
+    await offsetPictures(mode, 'text along a line of a turned and tilted map looks (#5645, #5676, #5587)', 7, [
+        ['left, turned', {...line, 'text-anchor': 'left', 'text-pitch-alignment': 'viewport', 'icon-image': 'blue'}, {}, undefined, [60], {bearing: 50, line: long}],
+        ...projections.flatMap(projection => [
+            [`left, glyphs upright, ${projection}`, {...line, 'text-anchor': 'left', 'text-rotation-alignment': 'viewport-glyph'}, {}, undefined, [60], {bearing: 50, projection, line: long}],
+            [`glyphs upright on the ground, ${projection}`, {...line, 'text-rotation-alignment': 'viewport-glyph', 'text-pitch-alignment': 'map'}, {}, undefined, [60], {projection}],
+            [`two rows, ${projection}`, {...line, 'text-field': 'TWO\nLINES', 'text-anchor': 'top'}, {}, undefined, [60], {projection}]])]);
+    await offsetPictures(mode, 'a fitted icon on text along a line, also on a line that runs to the left, looks (#5617, #5710)', 10, [
+        // (Around text along a line the offset of the text turns with the icon: #5617, #5710.)
+        ['fitted, on a line', {...line, ...fit, 'text-offset': [0, 1], 'icon-pitch-alignment': 'viewport'}],
+        // (On a line that runs to the left the text turns over, and its `text-offset` keeps its side: the icon stays around it.)
+        ...projections.flatMap(projection => [[3, 0], [0, 1.5]].map(offset => [`fitted, on a turned line, ${offset}, ${projection}`, {...line, 'icon-image': 'blue', 'icon-text-fit': 'both', 'text-offset': offset}, {}, undefined, [0, 50], {projection, line: back}]))]);
+    // (A fitted icon that is aligned with the map lies on the ground.)
+    await offsetPictures(mode, 'a fitted icon on the ground looks (#5618, #5558)', 12,
+        projections.flatMap(projection => Object.entries({'at a point': {...ground, ...fit}, 'with anchors': {...ground, ...list, 'icon-rotate': 30}, 'icon-offset': {...ground, ...fit, 'icon-offset': [20, 15]}, 'without text': {...ground, ...fit, 'text-field': '', 'icon-size': 5},
+            'on a line': {...line, ...fit}, 'two rows on a line': {...line, ...fit, 'text-field': 'TWO\nLINES', 'text-anchor': 'top', 'icon-text-fit-padding': [2, 20, 2, 0]}}).map(([name, layout]) => [`fitted, on the ground, ${name}, ${projection}`, layout, {}, undefined, [50], {bearing: 40, projection}])));
+    // (A fitted icon that faces the screen has the size and the place of the layout, also around text on the ground, and turns with its own
+    // alignment: #5639, #5649. With `text-rotate` or `icon-rotate` it has one place on a flat and on a tilted map: #5778.)
+    await offsetPictures(mode, 'a fitted icon that faces the screen, and one whose alignment differs from that of its text, look (#5639, #5649)', 9, [
+        ...projections.map(projection => [`fitted, standing on text on the ground, ${projection}`, {...ground, ...stand, ...fit}, {}, undefined, [60], {bearing: 30, projection}]),
+        ['fitted, standing on upright text on a line', {...upright, ...stand, ...fit, 'text-pitch-alignment': 'map'}, {}, undefined, [60], {bearing: 30}],
+        ['fitted, standing, icon-offset', {...ground, ...stand, ...fit, 'icon-offset': [20, 15]}, {}, undefined, [60], {bearing: 30}],
+        ['fitted, the icon turns', {...fit, 'icon-pitch-alignment': 'viewport', 'icon-rotation-alignment': 'map'}, {}, undefined, [0, 60], {bearing: 30}],
+        ['fitted, the text turns', {...fit, ...stand, 'text-pitch-alignment': 'viewport', 'text-rotation-alignment': 'map'}, {}, undefined, [0, 60], {bearing: 30}],
+        ['fitted, both turn, one-sided padding', {...ground, ...fit, 'text-anchor': 'center', 'icon-text-fit-padding': [0, 60, 0, 0], 'icon-rotate': 20}, {}, undefined, [0], {bearing: 30}]]);
+    await offsetPictures(mode, 'a fitted icon with text-rotate or icon-rotate looks (#5778)', 6,
+        ['text-rotate', 'icon-rotate'].map(name => [`fitted, ${name}`, {...fit, 'text-anchor': 'center', [name]: 30, 'text-offset': [4, 0]}, {}, undefined, [0, 1, 50]]));
 }
 
 /**

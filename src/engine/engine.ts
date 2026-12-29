@@ -1418,11 +1418,11 @@ export class Engine {
         for (const list of Object.values(tile.labels ?? {})) for (const l of list) if (l.icon) this.icon(l.icon.name);
         for (const b of Object.values(tile.icons ?? {})) for (const name of b.names) this.icon(name);
     }
-    /** The names of the images that the tiles drawn in the frame `frameNo` and the patterns of the visible layers use (#2236). */
-    private usedImages(frameNo: number) {
+    /** The names of the images that the tiles of the frame `frameNo` and the patterns of the visible layers use (#2236). With `built`, not those of a tile that waits for its build: it has the names of the style before (#5822). */
+    private usedImages(frameNo: number, built = false) {
         const names = new Set<string>(), add = (n: unknown) => { if (n) names.add(pickImage(String(n), m => this.images.has(m))); };
-        for (const t of this.tiles.values()) {
-            if (t.used !== frameNo || !t.gl) continue;
+        for (const [key, t] of this.tiles) {
+            if (t.used !== frameNo || !t.gl || built && this.outdated(key, t)) continue;
             for (const list of Object.values(t.gl.labels)) for (const l of list) add(l.icon?.name);
             for (const b of Object.values(t.gl.icons ?? {})) b.src.names.forEach(add);
             for (const b of Object.values(t.gl.batches)) b.pats?.forEach(add);
@@ -3414,7 +3414,7 @@ export class Engine {
         if (this.oldImages.size && (complete && !hold && !behind && !fading && !this.placeDirty && !this.placeJob && this.iconsRev === this.iconsDone && !this.renderer.iconsBehind || performance.now() - this.oldSince >= 1e4)) {
             this.dropOld();
             // (A layer of the new style can name one of them: the page is asked for it before the map is idle.)
-            for (const name of this.usedImages(frameNo)) this.icon(name);
+            for (const name of this.usedImages(frameNo, true)) this.icon(name);
         }
         const labelWork = fading || this.placeDirty || !!this.placeJob;
         // (A map that only waits for elevation tiles is not idle, and it draws no frame for the wait: each tile that arrives or
@@ -3442,8 +3442,13 @@ export class Engine {
             this.pong(hold && !this.drew);
             // (The bitmap is copied when `convertToBlob` is called, before the drawing buffer goes to the page and is cleared.
             // WebKit gives blank pixels for the canvas of the page whose control went to a worker; #965.)
-            for (const c of this.shots.splice(0)) (this.canvas as OffscreenCanvas).convertToBlob({type: c.mime, quality: c.quality})
+            // (In Chromium the call waits until the GPU has done the work queued before, also that of other canvases, and the worker takes no
+            // message meanwhile. The page knows from `waiting` that the worker is not lost, #5797.)
+            const shots = this.shots.splice(0);
+            if (shots[0]) this.waiting?.(true);
+            for (const c of shots) (this.canvas as OffscreenCanvas).convertToBlob({type: c.mime, quality: c.quality})
                 .then(value => this.emit({type: 'result', id: c.id, value}), err => this.emit({type: 'result', id: c.id, error: '[map-jr-gl] E44 toBlob(): the browser could not encode the image as ' + c.mime + '. ' + err}));
+            if (shots[0]) this.waiting?.(false);
         }
         // In a worker, the frame of the `OffscreenCanvas` goes to the page at the end of this task, so `idle` goes in a task
         // after it (#555), or from the next frame that the engine asks for before that task. It does not wait for the next

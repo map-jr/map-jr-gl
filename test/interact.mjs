@@ -73,6 +73,9 @@ for (const mode of renderers) {
                 }
             } catch (err) {
                 // A browser that stops the area (a timeout, a feature that is not there) is reported as one failure.
+                // (An answer of the page brings the warnings that it printed before: a query fails just before the watch says that it
+                // moved the map, and that warning then counted against the first check of the next area, #5797.)
+                await Promise.race([page?.evaluate(() => 0).catch(() => {}), new Promise(r => setTimeout(r, 2000))]);
                 const before = shared.failed;
                 check(`[${mode}] the test run was completed`, false, `(area ${name}) ${message(err)}`);
                 failedAreas.add(name); owned += shared.failed - before;
