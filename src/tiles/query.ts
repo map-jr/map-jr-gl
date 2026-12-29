@@ -584,27 +584,30 @@ function groundIn(tr: Transform, [x0, y0, x1, y1]: number[]): number[][] {
  * The tiles of one source under a rectangle of the screen, each with the rectangle in its own units and the number of
  * tile units for one screen pixel. When the map is turned or tilted, the rectangle is the one around the four corners.
  * With 3D terrain, the tiles are those that the map draws there. `exact`: the caller tests each feature on the screen, so
- * the rectangle is then the one around all the ground that can be seen there.
+ * the rectangle is then the one around all the ground that can be seen there. `data`: a query of the data of the source
+ * (`querySourceFeatures`): on the globe its tiles are those that the map draws.
  */
-export function tilesUnderBox(tr: Transform, box: number[], src: {minzoom: number; maxzoom: number; tileSize?: number}, /** The tiles are chosen under the rectangle grown by this many pixels. */ pad = 0, exact = false, lod?: number[]) {
+export function tilesUnderBox(tr: Transform, box: number[], src: {minzoom: number; maxzoom: number; tileSize?: number}, /** The tiles are chosen under the rectangle grown by this many pixels. */ pad = 0, exact = false, lod?: number[], data = false) {
     const {minzoom, maxzoom} = src, terrain = tr.heightAt && !tr.globeness;
     const around = (c: number[][]) => { const b = boxOf(c.flat()); return [b[0], b[2], clamp(b[1], 0, 1), clamp(b[3], 0, 1)]; };
     const span = ([x0, y0, x1, y1]: number[]) => {
         // (On the globe a corner can be off the sphere, at the horizon, and the middle of a side can show a place past
         // the corners: the rectangle is the one around points along its sides, and a pole in it, as `bounds` gives it: #2446.)
         // (Points on the two sides of the meridian opposite the center leave a gap there: all longitudes count then.)
-        if (tr.globeness) { let [w, s, e, n] = tr.globe!.bounds(tr, [x0, y0, x1, y1]); if (e - w > 180) e = (w = tr.lng - 180) + 360; return [mercX(w), mercX(e), clamp(mercY(n), 0, 1), clamp(mercY(s), 0, 1)]; }
+        if (tr.globeness) { let [w, s, e, n] = tr.globe!.bounds(tr, [x0, y0, x1, y1], undefined, !!off); if (e - w > 180) e = (w = tr.lng - 180) + 360; return [mercX(w), mercX(e), clamp(mercY(n), 0, 1), clamp(mercY(s), 0, 1)]; }
         // (With 3D terrain, points inside the rectangle count too, about 100 pixels apart: the ground there can be farther than at the corners.)
         const c: number[][] = [], nx = terrain ? clamp(Math.ceil((x1 - x0) / 100), 1, 16) : 1, ny = terrain ? clamp(Math.ceil((y1 - y0) / 100), 1, 16) : 1;
         for (let i = 0; i <= nx; i++) for (let j = 0; j <= ny; j++) { const [lng, lat] = tr.unproject(x0 + (x1 - x0) * i / nx, y0 + (y1 - y0) * j / ny); c.push([tr.proj.x(lng, lat), tr.proj.y(lng, lat)]); }
         return around(c);
     };
     const tile = 512 * 2 ** (tr.zoom % 1), out: {z: number; x: number; y: number; box: [number, number, number, number]; scale: number}[] = [];
-    // (On the globe the points along the sides of a large rectangle are too far apart to bound the ground in it: the tiles are all those of the view.)
-    const off = exact && tr.globeness && Math.hypot(box[2] - box[0], box[3] - box[1]) > 512;
+    // (On the globe the points along the sides of a large rectangle are far apart. Its bounds have a slack for that, and the tiles are those of the view: #5784.
+    // One that goes more than 512 pixels out of the view, as the reach of a very large icon, takes all the ground.)
+    const off = exact && tr.globeness && Math.hypot(box[2] - box[0], box[3] - box[1]) > 512, vast = off && Math.max(-box[0], -box[1], box[2] - tr.width, box[3] - tr.height) > 512;
     // (On a map with a roll the corners of a rectangle over the horizon do not bound it: `exact` takes the ground in sight.)
-    const area = (b: number[]) => off ? [-9, 9, 0, 1] : exact && !tr.globeness ? around(groundIn(tr, b)) : span(b), [west, east, north, south] = area(box);
-    const add = (z: number, x: number, y: number, tx: number) => { const n = 2 ** z; out.push({z, x, y, scale: EXTENT / (512 * 2 ** (tr.zoom - z)), box: [(west * n - tx) * EXTENT, (north * n - y) * EXTENT, (east * n - tx) * EXTENT, (south * n - y) * EXTENT]}); };
+    const area = (b: number[]) => vast ? [-9, 9, 0, 1] : exact && !tr.globeness ? around(groundIn(tr, b)) : span(b), [west, east, north, south] = area(box);
+    /** `all`: the tile gives its features of all longitudes. */
+    const add = (z: number, x: number, y: number, tx: number, all?: boolean) => { const n = 2 ** z; out.push({z, x, y, scale: EXTENT / (512 * 2 ** (tr.zoom - z)), box: [all ? -EXTENT : (west * n - tx) * EXTENT, (north * n - y) * EXTENT, all ? 2 * EXTENT : (east * n - tx) * EXTENT, (south * n - y) * EXTENT]}); };
     // (A reach without a bound, as a query of all features has, chooses no more tiles. A pad is at most the canvas and
     // one tile, as in `pitchedCircles`, and at most one tile when the larger pad would choose too many tiles.)
     pad = pad < Infinity ? Math.min(pad, Math.max(tr.width, tr.height) + tile) : 0;
@@ -612,7 +615,9 @@ export function tilesUnderBox(tr: Transform, box: number[], src: {minzoom: numbe
     const z = clamp(Math.floor(tr.zoom), minzoom, maxzoom), n = 2 ** z;
     const range = (g: number[]) => [Math.floor(g[0] * n), Math.floor(g[1] * n), clamp(Math.floor(g[2] * n), 0, n - 1), clamp(Math.floor(g[3] * n), 0, n - 1)];
     const count = (r: number[]) => (r[1] - r[0] + 1) * (r[3] - r[2] + 1);
-    let r = terrain || off ? null : range(area(grown(pad)));
+    // (Below zoom 5 the globe draws tiles of a lower level than the zoom, and a query of the data requests no others: #5759.)
+    data &&= !!tr.globeness;
+    let r = terrain || off || data ? null : range(area(grown(pad)));
     if (r && pad > tile && count(r) > 256) r = range(area(grown(pad = tile)));
     // (A rectangle that reaches near the horizon of a tilted map, as a reach of labels or circles can make it, has more
     // ground than the map draws: the tiles are then those of the view that it touches, as with 3D terrain: #5723.)
@@ -620,8 +625,13 @@ export function tilesUnderBox(tr: Transform, box: number[], src: {minzoom: numbe
     if (r && count(r) <= 256) for (let tx = r[0]; tx <= r[1]; tx++) for (let ty = r[2]; ty <= r[3]; ty++) add(z, ((tx % n) + n) % n, ty, tx);
     else for (const {z, x, y, w} of tr.tileCover!(minzoom, maxzoom, src.tileSize, false, lod)) {
         const n = 2 ** z;
+        // (The tiles of the data on the globe: once for each turn around the world in which the rectangle reaches the tile.)
+        const k0 = Math.ceil(west - (x + 1) / n), k1 = Math.floor(east - x / n);
+        // (A tile that a large rectangle reaches in two turns is asked once, so that no feature comes twice.)
+        if (off) { if (k0 <= k1) add(z, x, y, x + k0 * n, k0 < k1); }
+        else if (data) for (let k = k0; k <= k1; k++) add(z, x, y, x + k * n);
         // (`groundIn` is for a flat map: on the globe all tiles of the view are asked.)
-        if (tr.globeness || meets(ground, [x / n + w, y / n, (x + 1) / n + w, (y + 1) / n])) add(z, x, y, x + w * n);
+        else if (tr.globeness || meets(ground, [x / n + w, y / n, (x + 1) / n + w, (y + 1) / n])) add(z, x, y, x + w * n);
     }
     if (!exact && out.length > 256) throw new Error('The query covers too many tiles');
     return out;

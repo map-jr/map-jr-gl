@@ -171,10 +171,22 @@ const noMissing = new WeakSet<object>();
  * The network data of the sources of the maps of the page, by source object, for as long as that object lives (a
  * WeakMap). A render of the server passes a map of its own to `resolveStyle`, so that its limits hold (#3219).
  */
-export type Fetched = WeakMap<object, {url: string; p: Promise<any>; v?: any; err?: any; told?: WeakSet<object>; late?: () => void; ac?: AbortController; maps?: Set<AbortSignal>}>;
+export type Fetched = WeakMap<object, {url: string; p: Promise<any>; v?: any; err?: any; /** The data from before a `setData` with this URL (see `share`). */ old?: any; told?: WeakSet<object>; late?: () => void; ac?: AbortController; maps?: Set<AbortSignal>}>;
 const fetched: Fetched = new WeakMap();
-/** Puts data that the map fetched itself (`setData` with a URL) in the place of the kept result of a source. */
-export function keep(raw: object, url: string, v: unknown) { fetched.set(raw, {url, p: Promise.resolve(v), v}); }
+/**
+ * Puts a request that the map makes itself (`setData` with a URL) in the place of the kept result of a source. `p` never rejects. Until
+ * it ends, a change of the style draws `old`, the data that the source had, and the map is not idle (#5745).
+ */
+export function share(raw: object, url: string, p: Promise<unknown>, old: unknown) {
+    const m: ReturnType<Fetched['get']> = {url, p, old};
+    fetched.set(raw, m);
+    p.then(v => { m.v = v; m.old = undefined; m.late?.(); });
+}
+/** What the map has for a source with this URL: its data or else the data from before, and the request of a style that is on its way. */
+export function before(raw: object, url: string): {old?: unknown; done?: boolean; p?: Promise<unknown>} {
+    const m = fetched.get(raw);
+    return m?.url === url ? {old: m.v ?? m.old, done: m.v !== undefined, p: m.ac && m.p} : {};
+}
 /** The kept result of a source for this URL, or undefined when the map has none (yet) or has it for another URL. */
 export function kept(raw: object, url: string): unknown { const m = fetched.get(raw); return m?.url === url ? m.v : undefined; }
 /** For a change of a style that is in use: a source whose data is not there yet is left out, and `late` is called when it is. */
@@ -205,7 +217,7 @@ function once(fetched: Fetched, raw: object, url: string, load: (signal: AbortSi
     const report = (f: (e: unknown) => void, e: unknown) => { const t = m!.told ??= new WeakSet(); if (!t.has(f)) { t.add(f); f(e); } return SKIP; };
     if (!partial) return fail ? m.p.catch(e => report(fail, e)) : m.p.catch(e => { fetched.delete(raw); throw e; });
     if (m.err) return report(partial.fail, m.err);
-    if (m.v === undefined) { m.late = partial.late; return SKIP; }
+    if (m.v === undefined) { m.late = partial.late; return m.old ?? SKIP; }
     return m.v;
 }
 
@@ -366,7 +378,7 @@ export async function resolveStyle(style: any, fetchFn: typeof fetch = (...a) =>
     // (A relative URL: joined by hand, because `{fontstack}` must stay as it is.)
     const g = style.glyphs, glyphs = typeof g !== 'string' ? undefined : /^[a-z][a-z0-9+.-]*:/i.test(g) || !base ? g : g.startsWith('//') ? new URL(base).protocol + g : g[0] === '/' ? new URL(base).origin + g : base.replace(/[?#].*$/, '').replace(/[^/]*$/, '') + g;
     const given = (style as any).metadata?.['map-jr:images'], own = given && typeof given === 'object' && !Array.isArray(given) ? Object.keys(given).slice(0, 500) : undefined;
-    return {layers, sources, unsupported: [...unsupported], sprite, own, glyphs, fonts, terrain, state, light: (style as any).light, sky: (style as any).sky, transition: (style as any).transition, projection: style.projection && {...style.projection, type: typeOf(style.projection)}, waiting: partial && Object.keys(style.sources ?? {}).some(id => !sources[id] && cache.get(style.sources[id]) && !cache.get(style.sources[id])!.err)};
+    return {layers, sources, unsupported: [...unsupported], sprite, own, glyphs, fonts, terrain, state, light: (style as any).light, sky: (style as any).sky, transition: (style as any).transition, projection: style.projection && {...style.projection, type: typeOf(style.projection)}, waiting: partial && Object.keys(style.sources ?? {}).some(id => { const m = cache.get(style.sources[id]); return m && (sources[id] ? m.old && m.late && m.v === undefined : !m.err); })};
 }
 
 /** `url` joined to `base`, or undefined when it is not a URL. */

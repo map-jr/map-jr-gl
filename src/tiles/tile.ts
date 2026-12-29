@@ -325,8 +325,11 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
     // lists, and its geometry is a range of them: two lists of its own for each feature were about a fourth of what the
     // line layers of a tile allocated (#3362).
     const geomCache = new Map<TileFeature, Geometry>(), allCoords: number[] = [], allEnds: number[] = [], search = {left: 3e7};
-    // The places of the labels of each feature, one for each outer ring: each layer has the same place, and the search is done once (#5550).
-    const poles = new Map<TileFeature, number[][]>();
+    // The work and the labels that the pieces of large polygons may take (see `piecePoles`). They are apart from `search`, so a
+    // polygon with one label has it at the same place whether or not others are cut.
+    const cut = {left: 2.5e6, labels: 4096};
+    // The places of the labels of each feature, a list for each outer ring: each layer has the same places, and the search is done once (#5550).
+    const poles = new Map<TileFeature, number[][][]>();
     const geometry = (f: TileFeature) => {
         let g = geomCache.get(f);
         if (!g) {
@@ -480,14 +483,21 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
                     if (sorted) keys.push(label.key = key);
                     continue;
                 }
-                let place = ring;
+                let places = [ring];
                 if (type === 3 && !along) {
                     let own = poles.get(all[base.at]);
                     if (!own) poles.set(all[base.at], own = []);
-                    place = own[nth] ??= pole(ring, ends, 8 / slices, search);
+                    // A polygon that is larger than about one screen (1024 x 768 pixels, of 8 / ov units) has a label for each piece (#5549).
+                    if (!own[nth]) {
+                        const [x0, y0, x1, y1] = boxOf(ring, 0, ends[0]);
+                        const large = slices > 1 && ((x1 - x0) * ov > EXTENT * 2 || (y1 - y0) * ov > EXTENT * 1.5);
+                        // (At most 16 by 16 squares, whatever the `maxzoom` of the source: past that, they are larger than those of MapLibre GL JS.)
+                        own[nth] = large && piecePoles(ring, ends, Math.min(slices, 16), cut) || [pole(ring, ends, 8 / slices, search)];
+                    }
+                    places = own[nth];
                 }
                 // (An icon alone at the middle of a line, `line-center`. A point label of a line sits at its first point, as in MapLibre GL JS.)
-                for (const a of along ? anchors(ring, 0) : [place]) {
+                for (const a of along ? anchors(ring, 0) : places) {
                     if (a[0] < 0 || a[0] >= EXTENT || a[1] < 0 || a[1] >= EXTENT) continue;
                     // Everything a feature's labels have in common lives on a shared object behind each label, so a
                     // road with twenty anchors does not carry twenty copies of its text, colors and fonts.
@@ -757,8 +767,10 @@ export function hypot(x: number, y: number) {
  * order of the queue there (`tinyqueue`), because a symmetrical polygon has several such points. The polygons of a tile share the
  * work of `tile.left` (steps times numbers of `c`), and a polygon has 16 steps when none is left (#5550). Labels on all
  * 1,611 polygons of `landcover` of a tile of OpenFreeMap (zoom 7, shown at 10) take 2.6e7.
+ * With `whole`, `tile.left` is also charged for the squares at the start, and the search ends when none is left: the result
+ * then has no meaning.
  */
-export function pole(c: number[], ends: number[], precision: number, tile = {left: 5e6}): number[] {
+export function pole(c: number[], ends: number[], precision: number, tile = {left: 5e6}, whole?: boolean): number[] {
     let a = 0, cx = 0, cy = 0;
     for (let i = 0, j = ends[0] - 1; i < ends[0]; j = i++) {
         const x = c[i * 2], y = c[i * 2 + 1], u = c[j * 2], v = c[j * 2 + 1], k = x * v - u * y;
@@ -776,6 +788,8 @@ export function pole(c: number[], ends: number[], precision: number, tile = {lef
         }
         d = Math.sqrt(d) * inside;
         const max = d + h * Math.SQRT2;
+        // (A step is 4 squares.)
+        if (whole) tile.left -= c.length / 4;
         for (let up; k && queue[up = k - 1 >> 1][4] < max; k = up) queue[k] = queue[up];
         return queue[k] = [x, y, h, d, max];
     };
@@ -786,8 +800,8 @@ export function pole(c: number[], ends: number[], precision: number, tile = {lef
     // (No point is farther from the rings than half the smaller side of the box: most convex polygons need no search. Tiles come from
     // other parties: about 256 squares at the start, and an end to the search of a polygon with very many points.)
     const step = Math.max(side, (x1 - x0 + y1 - y0) / 256);
-    if (!good(side / 2)) for (let x = x0; x < x1; x += step) for (let y = y0; y < y1; y += step) push(x + step / 2, y + step / 2, step / 2);
-    for (let left = Math.min(5e6, Math.max(tile.left, c.length * 16)) / c.length; queue.length && left > 0; left--, tile.left -= c.length) {
+    if (!good(side / 2)) for (let x = x0; x < x1; x += step) for (let y = y0; y < y1 && !(whole && tile.left < 0); y += step) push(x + step / 2, y + step / 2, step / 2);
+    for (let left = Math.min(5e6, Math.max(tile.left, c.length * 16)) / c.length; queue.length && left > 0 && !(whole && tile.left < 0); left--, tile.left -= whole ? 0 : c.length) {
         const [x, y, half, d, max] = queue[0], last = queue.pop()!, h = half / 2;
         if (d > best[3] || !best[3]) best = [x, y, h, d];
         const n = queue.length;
@@ -800,6 +814,63 @@ export function pole(c: number[], ends: number[], precision: number, tile = {lef
         if (max - best[3] > precision) for (const v of [-h, h]) for (const u of [-h, h]) push(x + u, y + v, h);
     }
     return good(best[3]) ? middle : best;
+}
+
+/**
+ * The part of a polygon (as for `pole`) with x (`axis` 0) or y (`axis` 1) up to `at` (`side` 1) or from it (`side` -1). A ring
+ * that has no area there is left out, and with the outer ring the holes go too.
+ */
+function sideOf(c: number[], ends: number[], axis: number, at: number, side: number): [number[], number[]] {
+    const out: number[] = [], to: number[] = [];
+    let i = 0;
+    for (const end of ends) {
+        const from = out.length;
+        for (let j = end - 1; i < end; j = i++) {
+            const a = c[j * 2 + axis], b = c[i * 2 + axis], o = c[j * 2 + 1 - axis], within = (b - at) * side <= 0;
+            if ((a - at) * side <= 0 !== within) { const v = o + (c[i * 2 + 1 - axis] - o) * (at - a) / (b - a); out.push(axis ? v : at, axis ? at : v); }
+            if (within) out.push(c[i * 2], c[i * 2 + 1]);
+        }
+        if (Math.abs(ringArea(out, from / 2, out.length / 2)) > 1) to.push(out.length / 2);
+        else if (from) out.length = from;
+        else break;
+    }
+    return [out, to];
+}
+
+/**
+ * The places of the labels of a polygon that MapLibre GL JS cuts into the k by k squares of a tile with 1/32 of a square around
+ * each (`sliceVectorTileLayer`): the `pole` of each piece, where it is inside the square of the piece. Tiles come from other
+ * parties: all the work and the labels of the polygons of a tile come out of `cut`. A polygon that does not fit into what is
+ * left, or that has no such place, gives nothing, and it then has its one label.
+ */
+function piecePoles(c: number[], ends: number[], k: number, cut: {left: number; labels: number}): number[][] | undefined {
+    // (Cutting reads each point about this often. A polygon with too many points takes nothing from the next one.)
+    if (c.length * 12 > cut.left) return;
+    const out: number[][] = [], least = EXTENT / k, pad = least / 32;
+    const side = (part: [number[], number[]], axis: number, at: number, to: number) => {
+        cut.left -= part[0].length;
+        return sideOf(...part, axis, at, to);
+    };
+    // (Halves of halves, so that a coast with many points is not read again for each square.)
+    const halve = (part: [number[], number[]], x: number, y: number, w: number, h: number) => {
+        if (!part[1].length || cut.left < 0 || out.length > cut.labels) return;
+        if (w > least) {
+            const axis = w > h ? 0 : 1, half = w / 2, at = (axis ? y : x) + half;
+            if (axis) h = half; else w = half;
+            halve(side(part, axis, at + pad, 1), x, y, w, h);
+            halve(side(part, axis, at - pad, -1), axis ? x : at, axis ? at : y, w, h);
+            return;
+        }
+        cut.left -= 500;
+        const p = pole(...part, least / 512, cut, true);
+        if (p[0] >= x && p[0] < x + w && p[1] >= y && p[1] < y + h) out.push(p);
+    };
+    let all: [number[], number[]] = [c, ends];
+    for (const axis of [0, 1]) for (const to of [1, -1]) all = side(all, axis, to > 0 ? EXTENT + pad : -pad, to);
+    halve(all, 0, 0, EXTENT, EXTENT);
+    if (cut.left < 0 || !out.length || out.length > cut.labels) return;
+    cut.labels -= out.length;
+    return out;
 }
 
 /**

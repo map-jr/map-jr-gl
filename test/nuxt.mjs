@@ -15,6 +15,7 @@ import path from 'node:path';
 import {Miniflare} from 'miniflare';
 import {PNG} from 'pngjs';
 import {launch} from './launch.mjs';
+import {npmInstall} from './npm-install.mjs';
 
 const root = path.resolve(import.meta.dirname, '..'), work = mkdtempSync(path.join(tmpdir(), 'map-jr-gl-nuxt-')), app = path.join(work, 'app');
 let failed = 0;
@@ -109,7 +110,7 @@ writeFileSync(path.join(app, '.npmrc'), 'fund=false\naudit=false\n');
 // vue and @nuxt/kit come with nuxt; they meet the peer dependencies of the package. The route /map.jpg of the fixture needs
 // @takumi-rs/core with the preset node-server; @takumi-rs/wasm is installed for the Cloudflare preset below.
 // @nuxt/fonts finds the files of "Noto Sans" in public/fonts for the images of the page /image-fonts (#3396).
-run('npm', ['install', '--no-package-lock', 'nuxt@^4', 'vue@^3', '@takumi-rs/core@^2.20.0', '@nuxt/fonts@^1.2.2', '@fontsource/noto-sans@^5.0.0', 'typescript@^5', 'vue-tsc@^3', '@types/node', tarball], app);
+await npmInstall(['nuxt@^4', 'vue@^3', '@takumi-rs/core@^2.20.0', '@nuxt/fonts@^1.2.2', '@fontsource/noto-sans@^5.0.0', 'typescript@^5', 'vue-tsc@^3', '@types/node', tarball], app);
 for (const weight of [400, 700]) cpSync(path.join(app, `node_modules/@fontsource/noto-sans/files/noto-sans-latin-${weight}-normal.woff2`), path.join(app, `public/fonts/noto-sans-${weight}.woff2`));
 {
     // The type check reads the route /map.jpg in the project of the application too, through the types of `$fetch` (#5370).
@@ -458,7 +459,7 @@ try {
     const missing = build(), out = missing.stdout + missing.stderr;
     check('cloudflare-module without @takumi-rs/wasm: the build fails with the message that names the package',
         missing.status !== 0 && /\[map-jr-gl\] E3392 .*@takumi-rs\/wasm/.test(out), (out.match(/.*E3392.*/) || [out.slice(-300)])[0]);
-    run('npm', ['install', '--no-package-lock', '@takumi-rs/wasm@^2.20.0'], app);
+    await npmInstall(['@takumi-rs/wasm@^2.20.0'], app);
     const built = build();
     if (built.status !== 0) throw new Error('nuxt build with cloudflare-module failed:\n' + (built.stdout + built.stderr).slice(-2000));
     // (Every module of the server, because the server imports some of them with a specifier that Miniflare cannot follow.)

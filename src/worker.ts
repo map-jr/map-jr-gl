@@ -175,8 +175,10 @@ scope.onmessage = e => {
         // in at most 3.5 ms in Chromium with the CPU of the page slowed eight times.) A busy page, or one whose listeners
         // take longer, could still be in a task when the next picture arrives, and then the engine holds the frame as before
         // (#4457, #4480). The `frame` of the new frame waits for the answer as usual (`frames`), so that the page never has
-        // more than one `frame` without an answer. The messages that wait (`wait`) start with a `frame`, and a timer whose
-        // list `ahead` has already posted posts nothing.
+        // more than one `frame` without an answer. It also draws when the task has already posted the `frame` and the answer
+        // is on its way: on the Galaxy S21 the `frame` was 0 to 3 ms old in such an animation frame and the answer came about
+        // 1 ms later, so that holding the frame lost a vsync (#4578). The messages that wait (`wait`) start with a `frame`,
+        // and a timer whose list `ahead` has already posted posts nothing.
         let engine: Engine, frames = 0, drawn = 0, wait: object[] = [], sent = 0, lag: number;
         const flush = (q = wait) => q == wait && (wait = [], sent = Date.now(), q.map(ev => scope.postMessage(ev)));
         const emit = (ev: {type: string}) => {
@@ -188,7 +190,7 @@ scope.onmessage = e => {
             if (ev.type == 'frame' && engine) engine.held = true;
         };
         const seen = () => { if (frames > 1) { frames = 0; emit({type: 'frame'}); } };
-        const ahead = (took: number) => lag < 4 && lag < took && Date.now() - sent < 100 && wait[0] && flush();
+        const ahead = (took: number) => lag < 4 && lag < took && Date.now() - sent < 100 && (wait[0] ? flush() : frames < 2);
         // (The code of a part that the page fetched still comes after the engine has started: #1849.)
         scope.onmessage = ev => {
             if (ev.data > 0) { lag = ev.data - sent; if (frames > 1) seen(); else { frames = 0; engine?.release(); } }

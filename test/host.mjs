@@ -12450,7 +12450,8 @@ for (const renderer of renderers) {
         const playing = await page.evaluate(async () => {
             const cv = Object.assign(document.createElement('canvas'), {width: 32, height: 32, id: 'shot-canvas'}), g = cv.getContext('2d'); document.body.append(cv);
             g.fillStyle = '#0f0'; g.fillRect(0, 0, 32, 32);
-            lib.addProtocol('slow-blue', async () => { await wait(300); const c = new OffscreenCanvas(256, 256), g = c.getContext('2d'); g.fillStyle = '#00f'; g.fillRect(0, 0, 256, 256); return {data: await (await c.convertToBlob()).arrayBuffer()}; });
+            // (A canvas of the page: WebKit on Windows has no OffscreenCanvas, #5596.)
+            lib.addProtocol('slow-blue', async () => { await wait(300); const c = Object.assign(document.createElement('canvas'), {width: 256, height: 256}), g = c.getContext('2d'); g.fillStyle = '#00f'; g.fillRect(0, 0, 256, 256); return {data: await (await new Promise(r => c.toBlob(r))).arrayBuffer()}; });
             const m = make({style: {version: 8, sources: {tiles: {type: 'raster', tiles: ['slow-blue://{z}/{x}/{y}'], tileSize: 256}, cv: {type: 'canvas', canvas: 'shot-canvas', animate: true, coordinates: [[-20, 20], [20, 20], [20, -20], [-20, -20]]}, p: {type: 'geojson', data: square}},
                 layers: [{id: 'tiles', type: 'raster', source: 'tiles'}, {id: 'cv', type: 'raster', source: 'cv'}, {id: 'p', type: 'fill', source: 'p', paint: {'fill-color': '#f00'}}]}});
             for (let n = 0, was = 0; n < 40; n++) { const blue = count(await shot(m), 0, 0, 255); if (blue && blue === was) break; was = blue; await wait(500); } // (the tiles come one after the other)
@@ -13027,7 +13028,8 @@ for (const renderer of ['worker', 'main']) {
             const stop = mapState(map).subscribe(s => seen.push(s.loaded));
             await new Promise(r => map.state.subscribe(s => s.loaded, v => v && r()));
             action.update({description: {...description, view: {center: [-74.0, 40.71], zoom: 13}}});
-            await wait(500);
+            // (The view changes with the next frames, which take longer than 500 ms on a slow runner, #5020.)
+            for (const t0 = performance.now(); map.state.get().view.zoom !== 13 && performance.now() - t0 < 8000;) await wait(20);
             const zoom = map.state.get().view.zoom;
             stop(); action.destroy();
             return {first: seen[0], later: seen.includes(true), zoom, canvas: !!el.querySelector('canvas')};
@@ -16618,6 +16620,8 @@ for (const renderer of renderers) for (const [kind, n, what] of [['tiles', 3, 't
     page.on('pageerror', e => logs.push(String(e)));
     try {
         await page.goto(`${origin}/bench`);
+        // Where no worker can draw (WebKit on Linux and Windows), the map with the worker renderer says E798 for its fallback (#5773).
+        const falls = renderer === 'worker' && !await workerRenders(page);
         logs.length = 0;
         await page.evaluate(async ([renderer, port, kind]) => {
             const lib = await import('/dist/map-jr-gl.js');
@@ -16637,7 +16641,7 @@ for (const renderer of renderers) for (const [kind, n, what] of [['tiles', 3, 't
         }, [renderer, server.address().port, kind]);
         const asked = await until(() => count('a') === n && count('b') === n);
         await page.evaluate(() => window.maps5742[0].destroy());
-        const left = await until(() => !count('a')), said = [...logs, ...await page.evaluate(() => window.said5742)];
+        const left = await until(() => !count('a')), said = [...logs.filter(l => !(falls && l.startsWith('[map-jr-gl] E798 '))), ...await page.evaluate(() => window.said5742)];
         check(`[${renderer}] destroy() ends the requests of the map for ${what} that have no answer, and another map of the page keeps its own (#5742, #5744)`,
             asked.a === n && asked.b === n && left.a === 0 && left.b === n && !said.length, JSON.stringify({asked, left, said}));
     } catch (e) { check(`[${renderer}] the check of the requests of a removed map for ${what} ran (#5742, #5744)`, false, String(e.message).split('\n')[0]); }

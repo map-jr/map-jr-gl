@@ -1546,7 +1546,7 @@ async function overzoomedVector(mode) {
 /**
  * Text and fitted icons look as in MapLibre GL JS with `text-radial-offset` along a line (#5583), with a list of anchors for upright
  * text on a line (#5584), with `text-translate` and `icon-text-fit` (#5585), and in two layers with the same layout (#5638), on a flat and on a tilted map,
- * and so does text along a line of a turned and tilted map (#5645, #5676, #5587). `off` is the number of
+ * and so do text along a line of a turned and tilted map (#5645, #5676, #5587) and a fitted icon on the ground (#5618). `off` is the number of
  * pixels that differ, and `dark` the number of dark pixels of MapLibre GL JS. (On a page of its own, because it takes screenshots.)
  */
 async function symbolOffsets(mode) {
@@ -1575,7 +1575,7 @@ async function symbolOffsets(mode) {
             const now = window[lib] = c.getImageData(0, 0, 400, 400).data.filter((_, i) => i % 2 === 0);
             return !!was && now.some(v => v < 128) && now.every((v, i) => v === was[i]);
         }, [lib, (await own.screenshot()).toString('base64')]);
-        const long = [[15, 25], [45, 35]], line = {'symbol-placement': 'line-center'}, upright = {...line, 'text-rotation-alignment': 'viewport'}, fit = {'icon-image': 'blue', 'icon-text-fit': 'both', 'text-anchor': 'left'}, list = {...fit, 'text-variable-anchor': ['left']};
+        const long = [[15, 25], [45, 35]], back = [[36, 32], [24, 28]], line = {'symbol-placement': 'line-center'}, upright = {...line, 'text-rotation-alignment': 'viewport'}, fit = {'icon-image': 'blue', 'icon-text-fit': 'both', 'text-anchor': 'left'}, list = {...fit, 'text-variable-anchor': ['left']}, ground = {'text-pitch-alignment': 'map', 'text-rotation-alignment': 'map', 'icon-pitch-alignment': 'map', 'icon-rotation-alignment': 'map'};
         for (const [name, layout, paint = {}, below, pitches = [0, 60], view = {}] of [['radial', {...line, 'text-anchor': 'top', 'text-radial-offset': 1.5}], ['radial, upright', {...upright, 'text-anchor': 'top-left', 'text-radial-offset': 1.5}],
             ['anchors, upright', {...upright, 'text-variable-anchor': ['left'], 'text-radial-offset': 1, 'text-rotate': 30}], ['fitted', fit, {'text-translate': [30, 60]}],
             ['two layers', {}, {'text-translate': [60, 70]}, {}], ['two layers, fitted', list, {'text-translate': [60, 70]}, {}], ['fitted, upright', {...upright, ...list}, {'icon-translate': [-40, 30]}, undefined, [0]],
@@ -1585,7 +1585,14 @@ async function symbolOffsets(mode) {
             ['icon on a line, far', {...line, 'text-field': '', 'icon-image': 'blue', 'icon-size': 5, 'icon-pitch-alignment': 'viewport'}, {'icon-translate': [40, -200]}, undefined, [60]],
             // (Text on one side of its anchor, on a line that is steep on the screen; text upright on the ground; and two rows on the ground.)
             ['left, turned', {...line, 'text-anchor': 'left', 'text-pitch-alignment': 'viewport', 'icon-image': 'blue'}, {}, undefined, [60], {bearing: 50, line: long}],
+            // (Around text along a line the offset of the text turns with the icon: #5617, #5710.)
+            ['fitted, on a line', {...line, ...fit, 'text-offset': [0, 1], 'icon-pitch-alignment': 'viewport'}],
             ...['mercator', 'globe'].flatMap(projection => [
+                // (On a line that runs to the left the text turns over, and its `text-offset` keeps its side: the icon stays around it.)
+                ...[[3, 0], [0, 1.5]].map(offset => [`fitted, on a turned line, ${offset}, ${projection}`, {...line, 'icon-image': 'blue', 'icon-text-fit': 'both', 'text-offset': offset}, {}, undefined, [0, 50], {projection, line: back}]),
+                // (A fitted icon that is aligned with the map lies on the ground: #5618, #5558.)
+                ...Object.entries({'at a point': {...ground, ...fit}, 'with anchors': {...ground, ...list, 'icon-rotate': 30}, 'icon-offset': {...ground, ...fit, 'icon-offset': [20, 15]}, 'without text': {...ground, ...fit, 'text-field': '', 'icon-size': 5},
+                    'on a line': {...line, ...fit}, 'two rows on a line': {...line, ...fit, 'text-field': 'TWO\nLINES', 'text-anchor': 'top', 'icon-text-fit-padding': [2, 20, 2, 0]}}).map(([name, layout]) => [`fitted, on the ground, ${name}, ${projection}`, layout, {}, undefined, [50], {bearing: 40, projection}]),
                 [`left, glyphs upright, ${projection}`, {...line, 'text-anchor': 'left', 'text-rotation-alignment': 'viewport-glyph'}, {}, undefined, [60], {bearing: 50, projection, line: long}],
                 [`glyphs upright on the ground, ${projection}`, {...line, 'text-rotation-alignment': 'viewport-glyph', 'text-pitch-alignment': 'map'}, {}, undefined, [60], {projection}],
                 [`two rows, ${projection}`, {...line, 'text-field': 'TWO\nLINES', 'text-anchor': 'top'}, {}, undefined, [60], {projection}]])]) for (const pitch of pitches) {
@@ -1606,8 +1613,8 @@ async function symbolOffsets(mode) {
             }, mode);
         }
     } catch (e) { out.error = String(e.message).split('\n')[0]; } finally { await own.close(); }
-    check(`[${mode}] compat: text-radial-offset along a line, a list of anchors for upright text on a line, text-translate of a fitted icon, a label in two layers, a translate on a tilted map, and text along a line of a turned and tilted map look as in MapLibre GL JS (#5583, #5584, #5585, #5586, #5638, #5660, #5661, #5664, #5645, #5676, #5587)`,
-        !out.error && Object.keys(out).length === 25 && Object.values(out).every(o => o.dark > 200 && o.off < o.dark * 0.1), JSON.stringify(out));
+    check(`[${mode}] compat: text-radial-offset along a line, a list of anchors for upright text on a line, text-translate of a fitted icon, a label in two layers, a translate on a tilted map, text along a line of a turned and tilted map, and a fitted icon on the ground look as in MapLibre GL JS (#5583, #5584, #5585, #5586, #5638, #5660, #5661, #5664, #5645, #5676, #5587, #5617, #5618, #5558, #5710)`,
+        !out.error && Object.keys(out).length === 47 && Object.values(out).every(o => o.dark > 200 && o.off < o.dark * 0.1), JSON.stringify(out));
 }
 
 /**
@@ -1763,23 +1770,29 @@ async function circlesOfNoSize(mode) {
  * centroid of a convex polygon, and one on each polygon of a MultiPolygon, for GeoJSON and for a vector tile, which zoom 7 shows over-zoomed.
  */
 async function polygonLabels(mode) {
-    const own = await browser.newPage({viewport: {width: 512, height: 512}}), out = {};
+    const own = await browser.newPage({viewport: {width: 1024, height: 1024}}), out = {};
     try {
         // (Points in units of the tile 4/8/7, which fills the page at zoom 4: 8 units are a pixel. Outer rings, then holes, in the turn of vector tiles.)
         const box = (x, y, x1, y1) => [[x, y], [x1, y], [x1, y1], [x, y1]], hole = (...b) => box(...b).reverse();
         const shapes = [[[box(100, 100, 1948, 1948), hole(300, 300, 1400, 1400)]], [[[[2200, 100], [2500, 100], [2500, 1300], [3400, 1300], [3400, 100], [3900, 100], [3900, 1948], [2200, 1948]]]],
             [[[[200, 2300], [1700, 2500], [1500, 3800], [400, 3600]]]], [[box(2700, 2700, 3200, 3900)], [box(3300, 2700, 3900, 3900), hole(3400, 2800, 3700, 3500)]], [[[[2100, 2100], [2200, 2100], [2200, 2380], [2500, 2380], [2500, 2500], [2100, 2500]]]]];
+        // (The tile 4/9/7: water over the whole tile with a small and a large island, and a building on the large one across an edge of the squares, #5549.)
+        const large = [[[box(-64, -64, 4160, 4160), hole(1180, 1230, 1290, 1330), hole(2400, 2400, 3700, 3700)]], [[box(2900, 2900, 3250, 3200)]]];
         const varint = n => { const b = []; while (n > 127) { b.push(n % 128 | 128); n = Math.floor(n / 128); } b.push(n); return b; };
         const field = (no, bytes) => [...varint(no << 3 | 2), ...varint(bytes.length), ...bytes];
         const geometry = rings => { let px = 0, py = 0; const to = ([x, y]) => { const d = [x - px, y - py].flatMap(v => varint(v < 0 ? -2 * v - 1 : 2 * v)); px = x; py = y; return d; }; return rings.flatMap(r => [9, ...to(r[0]), ...varint((r.length - 1) << 3 | 2), ...r.slice(1).flatMap(to), 15]); };
-        const tile = Buffer.from(field(3, [...field(1, [...Buffer.from('l')]), ...shapes.flatMap(polygons => field(2, [24, 3, ...field(4, geometry(polygons.flat()))])), ...varint(5 << 3), ...varint(4096), ...varint(15 << 3), 2]));
+        const tileOf = shapes => Buffer.from(field(3, [...field(1, [...Buffer.from('l')]), ...shapes.flatMap(polygons => field(2, [24, 3, ...field(4, geometry(polygons.flat()))])), ...varint(5 << 3), ...varint(4096), ...varint(15 << 3), 2]));
         const at = ([x, y]) => [(8 + x / 4096) / 16 * 360 - 180, Math.atan(Math.sinh(Math.PI * (1 - 2 * (7 + y / 4096) / 16))) * 180 / Math.PI];
         const data = {type: 'FeatureCollection', features: shapes.map(polygons => ({type: 'Feature', properties: {}, geometry: {type: 'MultiPolygon', coordinates: polygons.map(rings => rings.map(r => [...r, r[0]].map(at)))}}))};
-        await own.route('**/blank-5533.html', r => r.fulfill({contentType: 'text/html', body: '<!doctype html><body style="margin:0"><div id="m" style="width:512px;height:512px"></div></body>'}));
-        await own.route('**/tiles-5533/**', r => r.request().url().endsWith('/4/8/7') ? r.fulfill({contentType: 'application/x-protobuf', body: tile}) : r.fulfill({status: 204}));
-        for (const type of ['geojson', 'vector']) for (const [zoom, center] of [[4, at([2048, 2048])], [7, at([2300, 2300])]]) for (const lib of ['ours', 'ml']) {
+        await own.route('**/blank-5533.html', r => r.fulfill({contentType: 'text/html', body: '<!doctype html><body style="margin:0"><div id="m"></div></body>'}));
+        await own.route('**/tiles-5533/**', r => { const shown = r.request().url().endsWith('/4/8/7') ? shapes : r.request().url().endsWith('/4/9/7') && large; return shown ? r.fulfill({contentType: 'application/x-protobuf', body: tileOf(shown)}) : r.fulfill({status: 204}); });
+        const views = ['geojson', 'vector'].flatMap(type => [[`${type} 4`, type, 4, at([2048, 2048]), 512], [`${type} 7`, type, 7, at([2300, 2300]), 512]]);
+        // (Zoom 7 has 8 by 8 squares of 512 pixels: the page shows four of water, or the building.)
+        views.push(['water', 'vector', 7, at([4096 + 1024, 1024]), 1024], ['building', 'vector', 7, at([4096 + 3072, 3072]), 1024]);
+        for (const [name, type, zoom, center, size] of views) for (const lib of ['ours', 'ml']) {
             await own.goto(`${origin}/blank-5533.html`);
-            await own.evaluate(async ([lib, renderer, type, data, zoom, center]) => {
+            const features = await own.evaluate(async ([lib, renderer, type, data, zoom, center, size]) => {
+                Object.assign(document.getElementById('m').style, {width: size + 'px', height: size + 'px'});
                 const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
                 if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
                 const m = new mod.Map({container: 'm', ...lib === 'ours' && {renderer}, center, zoom, fadeDuration: 0, attributionControl: false, style: {version: 8,
@@ -1789,27 +1802,32 @@ async function polygonLabels(mode) {
                 m.addImage('dot', {width: 10, height: 10, data: new Uint8Array(400).fill(255)});
                 m.addLayer({id: 'i', type: 'symbol', source: 's', ...type === 'vector' && {'source-layer': 'l'}, layout: {'icon-image': 'dot', 'icon-allow-overlap': true}});
                 await idle();
-            }, [lib, mode, type, data, zoom, center]);
+                return (await m.queryRenderedFeatures({layers: ['i']})).length;
+            }, [lib, mode, type, data, zoom, center, size]);
             // MapLibre GL JS draws after its idle event too, so the screenshot waits for a frame.
             await own.waitForTimeout(300);
-            const shot = (await own.screenshot()).toString('base64');
+            const shot = (await own.screenshot({clip: {x: 0, y: 0, width: size, height: size}})).toString('base64');
             // The center of each dot, from the top.
-            (out[`${type} ${zoom}`] ??= {})[lib] = await own.evaluate(async png => {
-                const bmp = await createImageBitmap(await (await fetch('data:image/png;base64,' + png)).blob()), c = Object.assign(document.createElement('canvas'), {width: 512, height: 512}).getContext('2d');
+            if (lib === 'ours') (out.features ??= {})[name] = features;
+            (out[name] ??= {})[lib] = await own.evaluate(async ([png, size]) => {
+                const bmp = await createImageBitmap(await (await fetch('data:image/png;base64,' + png)).blob()), c = Object.assign(document.createElement('canvas'), {width: size, height: size}).getContext('2d');
                 c.drawImage(bmp, 0, 0);
-                const d = c.getImageData(0, 0, 512, 512).data, dots = [];
-                for (let y = 0; y < 512; y++) for (let x = 0; x < 512; x++) {
-                    const v = d[(y * 512 + x) * 4];
+                const d = c.getImageData(0, 0, size, size).data, dots = [];
+                for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+                    const v = d[(y * size + x) * 4];
                     if (!v) continue;
                     let dot = dots.find(o => Math.abs(o.x - x) < 14 && Math.abs(o.y - y) < 14);
                     if (!dot) dots.push(dot = {x, y, v: 0, sx: 0, sy: 0});
                     dot.v += v; dot.sx += v * x; dot.sy += v * y;
                 }
                 return dots.map(o => [o.sx / o.v, o.sy / o.v].map(n => Math.round(n * 10) / 10));
-            }, shot);
+            }, [shot, size]);
         }
     } catch (e) { out.error = String(e.message).split('\n')[0]; } finally { await own.close(); }
     const near = ({ours, ml}, n) => ours.length === n && ml.length === n && ml.every(p => ours.some(q => Math.hypot(p[0] - q[0], p[1] - q[1]) < 1));
     check(`[${mode}] the icon of a polygon with a hole, of a U, of a convex polygon and of each polygon of a MultiPolygon is at the place of MapLibre GL JS, for GeoJSON and a vector tile (#5533)`,
         !out.error && near(out['geojson 4'], 6) && near(out['vector 4'], 6) && near(out['geojson 7'], 1) && near(out['vector 7'], 1), JSON.stringify(out));
+    // (Only a polygon larger than about one screen has several icons: MapLibre GL JS also has two on the building.)
+    check(`[${mode}] on an over-zoomed vector tile, large water has an icon for each square, at the places of MapLibre GL JS, and is one feature of a query, and a building across an edge of the squares has one icon (#5549)`,
+        !out.error && near(out.water, 4) && out.features.water === 1 && out.building.ours.length === 1 && out.building.ml.length > 1, JSON.stringify([out.error, out.features, out.water, out.building]));
 }

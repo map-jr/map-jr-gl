@@ -139,15 +139,21 @@ export const hidden = (tr: Transform, mx: number, my: number, slack = 0, lift = 
  * edges of the screen (a point off the globe gives the nearest point of the horizon, so the visible edge of the globe
  * is in), measured from the center; a pole in view makes the bounds reach it, with all longitudes. With `box` (left,
  * top, right, bottom in pixels) the bounds are those of that rectangle of the screen, for the tiles of a query (#2446).
- * `metres` is the height of what is seen there.
+ * `metres` is the height of what is seen there. `slack`: each side goes out by the largest step between two neighbors of
+ * the points, so that all the ground in the rectangle is in the bounds, also between the points (#5784).
  */
-export function bounds(tr: Transform, [x0, y0, x1, y1] = [0, 0, tr.width, tr.height], metres?: number): [number, number, number, number] {
+export function bounds(tr: Transform, [x0, y0, x1, y1] = [0, 0, tr.width, tr.height], metres?: number, slack?: boolean): [number, number, number, number] {
     const f = frame(tr), w = tr.width, h = tr.height, N = 16;
-    let west = Infinity, east = -Infinity, south = 90, north = -90;
-    for (let i = 0; i <= N; i++) for (const [px, py] of [[x0 + (x1 - x0) * i / N, y0], [x0 + (x1 - x0) * i / N, y1], [x0, y0 + (y1 - y0) * i / N], [x1, y0 + (y1 - y0) * i / N]]) {
+    let west = Infinity, east = -Infinity, south = 90, north = -90, across = 0, along = 0;
+    /** The point before on each side. */
+    const last: number[][] = [];
+    for (let i = 0; i <= N; i++) for (const [k, [px, py]] of [[x0 + (x1 - x0) * i / N, y0], [x0 + (x1 - x0) * i / N, y1], [x0, y0 + (y1 - y0) * i / N], [x1, y0 + (y1 - y0) * i / N]].entries()) {
         const [mx, my] = toMerc(tr, px, py, metres), lat = latFromMerc(my), d = ((lngFromMerc(mx) - tr.lng) % 360 + 540) % 360 - 180;
         west = Math.min(west, d); east = Math.max(east, d); south = Math.min(south, lat); north = Math.max(north, lat);
+        if (slack && i) { across = Math.max(across, Math.abs(d - last[k][0])); along = Math.max(along, Math.abs(lat - last[k][1])); }
+        last[k] = [d, lat];
     }
+    west -= across; east += across; south -= along; north += along;
     for (const pole of [1, -1]) {
         const p = [0, pole, 0], c = clipOf(f, p);
         if (dot(p, f.horizon) + f.horizon[3] < 0 || c[2] <= 0) continue;
@@ -369,7 +375,7 @@ export function drag(tr: Transform, x0: number, y0: number, x1: number, y1: numb
  * sample points are behind the horizon (with the bulge of a large tile), or outside the view, or when a hull around it
  * is more than 60 pixels outside one edge of the view, as MapLibre GL JS 6.17 culls a volume around the tile (#1922).
  * The level that a tile gets falls with the distance from the camera to its nearest sample point, as with 3D terrain
- * (geo.ts). Below zoom 5 it is often lower than in MapLibre GL JS 6.17, on purpose (#1828, #2061). Measured at latitude 0
+ * (geo.ts). Below zoom 5 it is often lower than in MapLibre GL JS 6.17, on purpose (#1828, #2061), less so from zoom 3 to 4 (#5758). Measured at latitude 0
  * and pitch 0 on a map of 497x509 pixels, with the same result at DPR 1 and 2: a vector source (512 px, `round` false)
  * gets the level of MapLibre GL JS at zoom 0.5, 1 and 1.5 and one level lower at zoom 2.5 (z1 for z2). A raster source
  * (256 px, `round` true) gets one level lower at zoom 0.5, 1 and 2.5 (z1 for z2, z3 for z4) and two levels lower at
@@ -415,7 +421,13 @@ export function covering(tr: Transform, minzoom: number, maxzoom: number, tileSi
     // (Where it is more than a third of the way up, a height between is needed too: the places move far from one to the next.)
     const rise = Math.max(0, (cl - 1) * EARTH - g), top = Math.max(0, Math.min(hi - g, rise * 0.7)), heights = [...new Set([lo, g, g + (top > rise / 3 ? top / 2 : 0), g + top])];
     // The point of the sphere under the camera, in Mercator units: the nearest point of a tile is its point nearest to this one.
-    const under = [mercX(Math.atan2(f.cam[0], f.cam[2]) / RAD), mercY(clamp(Math.asin(f.cam[1] / cl) / RAD, -85.051129, 85.051129))];
+    const under = (cam: number[]) => [mercX(Math.atan2(cam[0], cam[2]) / RAD), mercY(clamp(Math.asin(cam[1] / Math.hypot(...cam)) / RAD, -85.051129, 85.051129))];
+    // From zoom 3 to 4 a tile takes at least the level that it has at zoom 4, up to that of the zoom of the map and up to 4, because
+    // most cities were missing in lower levels (#5758). So no tile goes to a lower level while the map zooms in. `cams` has the camera, and
+    // from zoom 3 to 4 also the camera of the same view at zoom 4. A tile farther from that one than `past`, which is just past its horizon, is out of view there.
+    const at = [Math.sin(tr.lng * RAD) * Math.cos(tr.lat * RAD), Math.sin(tr.lat * RAD), Math.cos(tr.lng * RAD) * Math.cos(tr.lat * RAD)].map(v => v * (1 + tr.elevation / EARTH));
+    const cams = (tr.zoom >= 3 && tr.zoom < 4 ? [f.cam, at.map((v, i) => v + (f.cam[i] - v) * 2 ** (tr.zoom - 4))] : [f.cam]).map(cam => [cam, under(cam)]);
+    const last = cams[cams.length - 1][0], past = Math.sqrt(dot(last, last) - 1) + 0.03;
     // The places under nine points of the screen: a tile that has one of them is in view, however large it is.
     const seen: number[][] = [];
     for (const sx of [0, 0.5, 1]) for (const sy of [0, 0.5, 1]) for (const h of heights) seen.push(toMerc(tr, sx * tr.width, sy * tr.height, h));
@@ -462,28 +474,39 @@ export function covering(tr: Transform, minzoom: number, maxzoom: number, tileSi
         // terrain, and these points at the highest ground, lifted above the bulge of the sphere between them.
         const lifts = [lo / EARTH, (1 + hi / EARTH) / Math.cos(PI / 2 ** (z + 1)) - 1], hull = [...pts, ...[0, 1, 2, 3, 4].map(i => sphere((x + i / 4) / n, (y < n / 2 ? y + 1 + 1 / 16 : y - 1 / 16) / n))];
         if (z > 1 && [0, 1, 2, 3].some(k => hull.every(p => lifts.every(l => { const c = clipOf(f, p, l); return (k & 2 ? c[k & 1] : -c[k & 1]) > c[2] * edge[k & 1]; }))) || !inView && !crosses(x, y, n)) return;
-        const ux = under[0] - Math.floor(under[0] - x / n + 0.5 - 0.5 / n), nearest = sphere(clamp(ux, x / n, (x + 1) / n), clamp(under[1], y / n, (y + 1) / n));
         // (To the ground at the height near the center, not to the center, which can have a height of its own: at 3,000 m a camera at zoom 18 is much closer to it than to the sea, and
         // the tiles were several levels too low, #5301.)
-        const near = Math.min(...[...pts, nearest].map(p => Math.hypot(p[0] * up - f.cam[0], p[1] * up - f.cam[1], p[2] * up - f.cam[2])));
+        const [near, later] = cams.map(([cam, under]) => {
+            const ux = under[0] - Math.floor(under[0] - x / n + 0.5 - 0.5 / n), nearest = sphere(clamp(ux, x / n, (x + 1) / n), clamp(under[1], y / n, (y + 1) / n));
+            return Math.min(...[...pts, nearest].map(p => Math.hypot(p[0] * up - cam[0], p[1] * up - cam[1], p[2] * up - cam[2])));
+        });
         // A tile far from the latitude of the center has other pixels on the sphere: Mercator tiles get smaller toward
         // the poles, by the cosine of the latitude (pts[12] is the middle of the tile).
         const cos = Math.max(1e-3, Math.sqrt(1 - pts[12][1] ** 2)) / Math.cos(Math.min(Math.abs(tr.lat), 85.051129) * RAD);
-        const want = exact + Math.log2(unit / Math.max(near, 1e-9) * cos), wanted = Math.min(maxzoom, level(want));
+        const wantAt = (near: number) => exact + Math.log2(unit / Math.max(near, 1e-9) * cos), want = Math.max(wantAt(near), later === undefined ? -Infinity : Math.min(exact, 4, later > past ? 4 : wantAt(later))), wanted = Math.min(maxzoom, level(want));
         if (z >= maxzoom || z >= wanted) { if (z >= minzoom) out.push({z, x, y, w: 0, key: `${z}/${x}/${y}`, near, want}); return; }
         for (let i = 0; i < 4; i++) visit(z + 1, x * 2 + (i & 1), y * 2 + (i >> 1));
     };
     visit(0, 0, 0);
     // A view that needs more than `cap` tiles takes lower levels, the lower the farther a tile is from the camera, so that
     // the ground at the horizon keeps its tiles (#5266). (Three times the tiles of a flat view, as in the rule of MapLibre GL JS.)
-    for (let k = 0.25, all = out; out.length > cap && k < 20; k *= 1.4) {
-        const kept = new Map<string, typeof out[0]>();
+    // The tiles come nearest first, and one does not take a level at which it contains a nearer one: so the ground at the camera keeps its level (#5791).
+    const all = out.sort((a, b) => a.near - b.near);
+    for (let k = 0.25; out.length > cap && k < 20; k *= 1.4) {
+        // (A number for each tile, and an end as soon as there are too many: this runs in each frame of a pan. `above` has the tiles that contain one of `kept`.)
+        const kept = new Set<number>(), above = new Set<number>();
+        out = [];
         for (const t of all) {
-            const z = clamp(level(t.want - k * Math.max(0, exact - t.want) - Math.max(0, k - 2)), Math.min(minzoom, t.z), t.z), x = t.x >> t.z - z, y = t.y >> t.z - z, key = `${z}/${x}/${y}`, same = kept.get(key);
-            if (same) same.near = Math.min(same.near, t.near); else kept.set(key, {...t, z, x, y, key});
+            const at = (z: number) => 4 ** z + (t.y >> t.z - z) * 2 ** z + (t.x >> t.z - z);
+            let z = clamp(level(t.want - k * Math.max(0, exact - t.want) - Math.max(0, k - 2)), Math.min(minzoom, t.z), t.z), d;
+            while (z < t.z && above.has(at(z))) z++;
+            for (d = z; d >= 0 && !kept.has(at(d)) && !above.has(at(d));) d--;
+            if (d >= 0 && kept.has(at(d))) continue; // (It is in a tile that is kept.)
+            kept.add(at(z));
+            for (d = z - 1; d >= 0 && !above.has(at(d)); d--) above.add(at(d));
+            const x = t.x >> t.z - z, y = t.y >> t.z - z;
+            if (out.push({...t, z, x, y, key: `${z}/${x}/${y}`}) > cap) break;
         }
-        // (A tile inside a lower one that is kept is not needed.)
-        out = [...kept.values()].filter(t => { for (let d = 1; d <= t.z; d++) if (kept.has(`${t.z - d}/${t.x >> d}/${t.y >> d}`)) return false; return true; });
     }
     // The zoom whose layers a tile has (`TileID.at`): that of the map, and from level 5 the zoom that MapLibre GL JS wants there, which
     // falls with the distance from the camera (the distances on the flat map, with a turn around the world).
@@ -495,7 +518,7 @@ export function covering(tr: Transform, minzoom: number, maxzoom: number, tileSi
     // (In the change to Mercator a tile is on the copy of the world nearest to the center, because the shader mixes in its
     // place on the flat map: next to the antimeridian the tiles of the other side were a world away, #5306.)
     const copy = (t: TileID) => tr.globeness < 1 ? Math.round(tr.mx - (t.x + 0.5) / 2 ** t.z) : 0;
-    return out.sort((a, b) => a.near - b.near).slice(0, cap).map(({near: _, want: __, ...t}) => ({...t, w: copy(t), at: shownAt(t)}));
+    return out.slice(0, cap).map(({near: _, want: __, ...t}) => ({...t, w: copy(t), at: shownAt(t)}));
 }
 
 /**
@@ -946,7 +969,8 @@ export function groundCorners(tr: EngineTransform, p: Placed, depth: number, t: 
     // (As in MapLibre GL JS, `icon-translate` moves the anchor on the ground before the corners are projected: the icon
     // is at the anchor translated by `t`, the `icon-translate` of this frame, and takes the perspective there (#4653).)
     const tt = t ?? i.tt, q = tt ? translatedTile(tr, p.tile, p.src, tt) : null, tx = q ? (p.tile.x + q[0] / EXTENT) / n : ax, ty = q ? (p.tile.y + q[1] / EXTENT) / n : ay;
-    const di = q && i.depth !== undefined ? tr.projectTile(p.tile, q[0], q[1], liftOf(tr, p.tile, p.src))[2] : depth, pi = i.depth ?? p.depth;
+    // (An icon that moves with its text has no translate of its own, `i.tt`: `t` is that of the text then.)
+    const di = q && i.tt && i.depth !== undefined ? tr.projectTile(p.tile, q[0], q[1], liftOf(tr, p.tile, p.src))[2] : depth, pi = i.tt && i.depth || p.depth;
     const k = i.fixedSize ? 1 : flatSize(tr, di) / flatSize(tr, pi), cx = tx + (m[0] - m[6]) * k, cy = ty + (m[1] - m[7]) * k, out: number[] = [];
     // (The corners take the height of the anchor, as the points of `groundFrame` do.)
     const h = liftOf(tr, p.tile, p.src) ?? tr.heightAt?.(ax, ay), hz = tr.globe!.frame(tr).horizon, side = tr.globe!.side;

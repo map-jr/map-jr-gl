@@ -432,6 +432,42 @@ export default async function globe({page, mode, workerCan}) {
         }, mode);
         check(`[${mode}] the globe: queryRenderedFeatures of a rectangle finds the circles, lines and fills that are drawn in it and no other, and a point in a circle finds it near the horizon (#5501)`,
             Object.values(sight).every(r => r.drawn > 40 && !r.missed && !r.now && !r.wrong && r.beside === r.of), JSON.stringify(sight));
+        // #5759: at zoom 2 the globe draws tiles of zoom 1, and a query of the data of a source read and requested tiles of
+        // zoom 2. Each tile has one polygon, named after the tile. The center is on the antimeridian, so a rectangle there has
+        // a tile on each side.
+        {
+            const v = n => { const o = []; while (n > 127) { o.push(n & 127 | 128); n >>>= 7; } o.push(n); return o; };
+            const zz = n => (n << 1) ^ (n >> 31), len = a => [...v(a.length), ...a], text = s => [...s].map(c => c.charCodeAt(0));
+            const square = [0x12, ...len([0, 0]), 0x18, 3, 0x22, ...len([9, ...v(zz(0)), ...v(zz(0)), 26, ...v(zz(4096)), ...v(zz(0)), ...v(zz(0)), ...v(zz(4096)), ...v(zz(-4096)), ...v(zz(0)), 15])];
+            const path = `/globe5759-${mode}/`, requests = [];
+            await page.route(u => u.pathname.startsWith(path), r => {
+                const name = r.request().url().split(path)[1].replace('.pbf', '');
+                requests.push(name);
+                return r.fulfill({status: 200, contentType: 'application/x-protobuf', body: Buffer.from([0x1a, ...len([0x78, 2, 0x0a, 1, 0x61, 0x12, ...len(square), 0x1a, 1, 0x74, 0x22, ...len([0x0a, ...len(text(name))]), 0x28, 0x80, 0x20])])});
+            });
+            await page.evaluate(async ([path, renderer]) => {
+                const {Map} = await import('/dist/map-jr-gl-maplibre-compat.js');
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:400px;height:300px'}));
+                const m = window.map5759 = new Map({container: el, renderer, center: [180, 0], zoom: 2, attributionControl: false, style: {version: 8, projection: {type: 'globe'},
+                    sources: {v: {type: 'vector', tiles: [location.origin + path + '{z}/{x}/{y}.pbf']}, g: {type: 'geojson', data: {type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: [0, 0]}}}}, layers: [{id: 'f', type: 'fill', source: 'v', 'source-layer': 'a'}]}});
+                await new Promise((r, j) => { m.once('idle', r); setTimeout(() => j(new Error('no idle within 30 s before the check "the globe: a query of the data of a source reads the tiles that the map draws"')), 30000); });
+            }, [path, mode]);
+            const drawn = [...requests];
+            const got = await page.evaluate(async () => {
+                const m = window.map5759, names = found => [...new Set(found.map(f => f.properties.t))].sort();
+                const out = {all: names(await m.querySourceFeatures('v', {sourceLayer: 'a'})), data: names(await m.querySource('v', {sourceLayers: ['a']})),
+                    middle: names(await m.querySource('v', [{x: 190, y: 140}, {x: 210, y: 160}], {sourceLayers: ['a']}))};
+                // (The point of the GeoJSON source is behind the globe, in a tile of zoom 1 that the map draws: at once and awaited.)
+                const now = m.querySourceFeatures('g'), atOnce = now.length;
+                out.geojson = [atOnce, (await now).length];
+                m.remove(); m.getContainer().remove(); delete window.map5759;
+                return out;
+            });
+            // (The map can ask for tile 0/0/0 on its own.)
+            const beyond = requests.slice(drawn.length).filter(t => !drawn.includes(t) && t !== '0/0/0');
+            check(`[${mode}] the globe: querySourceFeatures and querySource at zoom 2 read the tiles that the map draws and request no other (#5759)`,
+                !beyond.length && [got.all, got.data].every(a => a.length >= 4 && a.every(t => drawn.includes(t))) && got.middle.join() === '1/0/0,1/0/1,1/1/0,1/1/1' && got.geojson.join() === '1,1', JSON.stringify({drawn, beyond, got}));
+        }
         // #5566: on the globe, a query at a point finds the round end and the round corner of a line, at once on the page and from the tiles, and a flat end stays exact.
         const capped = await page.evaluate(async renderer => {
             const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), out = {};

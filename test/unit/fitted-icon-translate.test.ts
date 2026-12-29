@@ -27,6 +27,8 @@ function place(layout: Record<string, unknown>, paint: Record<string, unknown> =
     const b = p.iconBox;
     return {tr, p, x: p.icon.x - p.x, y: p.icon.y - p.y, bx: (b[0] + b[2]) / 2 - p.x, by: (b[1] + b[3]) / 2 - p.y};
 }
+/** The width of an icon on the screen: that of an icon on the ground goes through its frame. */
+const wide = (i: any) => i.w * (i.frame ? Math.hypot(i.frame[0], i.frame[1]) : 1);
 const near = (a: number, b: number, what: string) => assert.ok(Math.abs(a - b) < 0.6, `${what}: ${a}, expected ${b}`);
 
 for (const pitch of [0, 60]) test(`at pitch ${pitch}, icon-translate moves the box of a fitted icon and not the icon with a variable anchor (#5547)`, () => {
@@ -64,7 +66,7 @@ test('on a tilted map, a fitted icon that icon-translate moves and its box have 
         const what = JSON.stringify(layout), still = place(layout, {}, 60), {tr, p, ...l} = place(layout, paint, 60), icon = p.icon!;
         const k = perspective(tr, icon.depth!) / perspective(tr, p.depth), size = (b: any) => [b[2] - b[0], b[3] - b[1]];
         assert.ok(icon.depth! > p.depth * 1.1 && k < 0.97, `${what}: the translated anchor is farther away: ${k}`);
-        near(icon.w, still.p.icon!.w * k, `${what}: the width`); near(icon.h, still.p.icon!.h * k, `${what}: the height`);
+        near(wide(icon), wide(still.p.icon) * k, `${what}: the width`); if (!icon.frame) near(icon.h, still.p.icon!.h * k, `${what}: the height`);
         // (The sides of a box are cut to whole tile units, 1/16 pixel here.)
         const [w, h] = size(p.iconBox), [w0, h0] = size(still.p.iconBox);
         near(w, w0 * k, `${what}: the width of the box`);
@@ -141,8 +143,8 @@ test('a translate that is set on a tilted map gives the label the size of its tr
     for (const layout of [{'text-anchor': 'left'}, list, {'symbol-placement': 'line-center'}, {'text-anchor': 'left', 'icon-text-fit': 'none'}, ground]) {
         const what = JSON.stringify(layout), {p, tr} = place(layout, {}, 60), {p: next} = place(layout, paint, 60), d = {...p, icon: {...p.icon!}};
         moveLabel(tr, p, d, p.ax, p.ay, p.depth, 0, false, [[paint['text-translate'], 'map'], [paint['icon-translate'], 'map']]);
-        near(d.icon.w, next.icon!.w, `${what}: the width of the icon`);
-        if (layout !== ground) { near(d.icon.x, next.icon!.x, `${what}: the icon, x`); near(d.icon.y, next.icon!.y, `${what}: the icon, y`); near(d.icon.h, next.icon!.h, `${what}: the height of the icon`); near(d.size, next.size, `${what}: the size of the text`); }
+        near(wide(d.icon), wide(next.icon), `${what}: the width of the icon`);
+        if (layout !== ground) { near(d.icon.x, next.icon!.x, `${what}: the icon, x`); near(d.icon.y, next.icon!.y, `${what}: the icon, y`); if (!next.icon!.frame) near(d.icon.h, next.icon!.h, `${what}: the height of the icon`); near(d.size, next.size, `${what}: the size of the text`); }
     }
 });
 
@@ -218,4 +220,29 @@ test('a symbol whose translated anchor is behind the camera is not placed or dra
         moveLabel(tr, p, d, ax, ay, depth, 0, false, [[still, 'map'], [still, 'map']]);
         assert.ok(d.size > 0 && d.icon.w > 0, `${what}: back in front of the camera`);
     }
+});
+
+test('on a tilted map, a fitted icon that is aligned with the map lies on the ground around its text (#5618)', () => {
+    const map = {'icon-pitch-alignment': 'map', 'icon-rotation-alignment': 'map', 'text-pitch-alignment': 'map', 'text-rotation-alignment': 'map'};
+    for (const layout of [{}, {'text-anchor': 'left'}, {'text-offset': [1, 2]}, list, {'text-anchor': 'left', 'icon-text-fit-padding': [4, 8, 4, 8]}]) for (const bearing of [0, 40]) {
+        const what = `${JSON.stringify(layout)}, bearing ${bearing}`, {p, x, y} = place({...map, ...layout}, {}, 60, bearing), f = p.icon!.frame!;
+        near(x, 0, `${what}: the icon from the text, x`); near(y, 0, `${what}: the icon from the text, y`);
+        for (let i = 0; i < 4; i++) assert.ok(Math.abs(f[i] - p.frame![i]) < 1e-3, `${what}: the frame: ${f.slice(0, 4)}, expected ${p.frame!.slice(0, 4)}`);
+    }
+    // Along a line the offset of the text turns with the line, and it goes through the ground.
+    for (const pitch of [0, 60]) {
+        const line = {...map, 'symbol-placement': 'line-center'}, {p} = place({...line, 'text-offset': [0, 2]}, {}, pitch, 40), {p: still} = place(line, {}, pitch, 40), f = still.icon!.frame ?? [1, 0, -Math.sin(-40 * Math.PI / 180), Math.cos(40 * Math.PI / 180)];
+        near(still.icon!.x, still.ax, `pitch ${pitch}: without an offset, x`); near(still.icon!.y, still.ay, `pitch ${pitch}: without an offset, y`);
+        for (const [i, k] of [[2, 'x'], [3, 'y']] as const) assert.ok(Math.abs(p.icon![k] - still.icon![k] - 32 * f[i]) < 2, `pitch ${pitch}: the offset, ${k}: ${p.icon![k] - still.icon![k]}, expected ${32 * f[i]}`);
+    }
+    // With a list the box of the icon is around the box of the text, also when `icon-rotate` turns the icon.
+    const {p} = place({...map, ...list, 'icon-rotate': 60, 'icon-padding': 0, 'text-padding': 0}, {}, 60), t = p.boxes![0], b = p.iconBox!;
+    assert.ok(Math.abs(t[0] + t[2] - b[0] - b[2]) < 4, `the center of the box, x: ${(b[0] + b[2]) / 2}, expected ${(t[0] + t[2]) / 2}`);
+});
+
+test('on a tilted map, a fitted icon of a feature without text lies on the ground, as another icon does (#5618)', () => {
+    const at = (fit: string) => place({'text-field': '', 'icon-text-fit': fit, 'icon-pitch-alignment': 'map', 'icon-offset': [0, 10]}, {}, 60).p.icon!;
+    const {gx, gy, ...fitted} = at('both'), {gx: _, gy: __, ...plain} = at('none');
+    assert.ok(fitted.frame);
+    assert.deepEqual(fitted, plain);
 });

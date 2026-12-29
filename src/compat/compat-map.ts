@@ -837,7 +837,7 @@ export class Map extends CoreMap {
         if (typeof type == 'object') { data = type as Record<string, unknown>; type = type.type; }
         const r = this.dispatch(type, data), p = this.parent, up = () => { if (p && (p[0].listens?.(type as string) ?? true)) p[0].fire({...data, ...(typeof p[1] == 'function' ? p[1]() : p[1]), type, target: this}); };
         // (A click waits for its features: the parent gets it after the listeners of the map.)
-        return r ? r.then(up) : up();
+        return r ? r.then(() => this.removed || up()) : up();
     }
 
     /**
@@ -2052,7 +2052,10 @@ export class Map extends CoreMap {
      * (`click`, `dblclick` and `contextmenu` must have the features at their place when a listener reads
      * `queryRenderedFeatures(e.point)` at once. The map asks the engine at `mousedown` and `touchstart`, which come
      * before these events, and where a pointer rests. An event fires at once when the answer is there, and else waits
-     * for it for at most 300 ms. Listeners for a layer get their features from the core map.)
+     * for it for at most 1.1 s: a worker of WebKit that rested for 2 s sometimes takes no message for one second (#5059).
+     * It waits for at most 300 ms while tiles load, because the answer then waits for the tiles, and so does `dblclick`,
+     * because it holds the zoom. The events keep their order (see `lateClicks`).
+     * Listeners for a layer get their features from the core map.)
      */
     private zoomErrors?: Set<string>;
     /** The sources whose new data (`setData`, `updateData`) has not loaded yet. */
@@ -2122,9 +2125,18 @@ export class Map extends CoreMap {
         const pending = warm();
         // (The descriptors are copied, so that the getter `defaultPrevented` stays live.)
         const send = () => { this.clicked = point; try { return this.fireWithLayers(type, Object.defineProperties({asked: true}, Object.getOwnPropertyDescriptors(data))); } finally { this.clicked = undefined; } };
-        if (!pending) return send();
-        return Promise.race([pending, new Promise(r => setTimeout(r, 300))]).then(send);
+        if (!pending && !this.lateClicks.length) return send();
+        return new Promise(done => {
+            const mine = {ready: !pending, go: () => done(this.removed ? undefined : send())}, q = this.lateClicks;
+            // (The end of the time of an event also sends those before it.)
+            const next = (all?: boolean) => { while (q[0]?.ready || all && q.includes(mine)) q.shift()!.go(); };
+            q.push(mine);
+            pending?.then(() => { mine.ready = true; next(); });
+            setTimeout(next, type !== 'dblclick' && this.areTilesLoaded() ? 1100 : 300, true);
+        });
     }
+    /** The clicks that wait for their features, in their order: a later click whose answer is there does not go before them. */
+    private lateClicks: {ready: boolean; go(): void}[] = [];
     /** False on a map of the main API with plugins, which does not throw for a source of the terrain that is missing and keeps the camera in the URL. */
     protected forMapLibre = true;
     /** Whether `points` and `lngLats` of `touchend` have only the finger that lifted, and `point` is the center of `points`, as in MapLibre GL JS. (A map of the main API with plugins has the events of one without plugins.) */
