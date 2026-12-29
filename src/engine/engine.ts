@@ -3442,8 +3442,13 @@ export class Engine {
             this.pong(hold && !this.drew);
             // (The bitmap is copied when `convertToBlob` is called, before the drawing buffer goes to the page and is cleared.
             // WebKit gives blank pixels for the canvas of the page whose control went to a worker; #965.)
-            for (const c of this.shots.splice(0)) (this.canvas as OffscreenCanvas).convertToBlob({type: c.mime, quality: c.quality})
+            // (In Chromium the call waits until the GPU has done the work queued before, also that of other canvases, and the worker takes no
+            // message meanwhile. The page knows from `waiting` that the worker is not lost, #5797.)
+            const shots = this.shots.splice(0);
+            if (shots[0]) this.waiting?.(true);
+            for (const c of shots) (this.canvas as OffscreenCanvas).convertToBlob({type: c.mime, quality: c.quality})
                 .then(value => this.emit({type: 'result', id: c.id, value}), err => this.emit({type: 'result', id: c.id, error: '[map-jr-gl] E44 toBlob(): the browser could not encode the image as ' + c.mime + '. ' + err}));
+            if (shots[0]) this.waiting?.(false);
         }
         // In a worker, the frame of the `OffscreenCanvas` goes to the page at the end of this task, so `idle` goes in a task
         // after it (#555), or from the next frame that the engine asks for before that task. It does not wait for the next
