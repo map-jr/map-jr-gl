@@ -2,7 +2,7 @@
 // dblclick, taps, the time of a click. test/interact.mjs runs them in each renderer, on the page of the demo (see
 // docs/development.md).
 import {check, skip, settle, idle} from './setup.mjs';
-import {noWorkerRender} from '../launch.mjs';
+import {browserName, noWorkerRender} from '../launch.mjs';
 
 export default async function events({page, mode, workerCan}) {
     // DOM marker and popup with MapLibre's API.
@@ -728,17 +728,20 @@ export default async function events({page, mode, workerCan}) {
     // 300 ms after it, when the same event reaches `window` (bubbling), so that the library's timer fires first in any
     // load: a loaded machine delays both timers and a single wait for the features is not counted as late (#2486). A
     // listener that runs after the page's timer has waited for longer than 300 ms.
-    await page.evaluate(() => {
+    // (In WebKit the limit is that of the library, 1.1 s: a worker that rested for 2 s sometimes takes no message for one
+    // second, and the click waits for its features (#5059).)
+    const limit = browserName === 'webkit' ? 1100 : 300;
+    await page.evaluate(limit => {
         window.late = {};
         for (const [dom, ev] of [['pointerup', 'click'], ['contextmenu', 'contextmenu']]) {
-            window.addEventListener(dom, () => { setTimeout(() => { window.late[ev + 'Ref'] = performance.now(); }, 300); }, {once: true});
+            window.addEventListener(dom, () => { setTimeout(() => { window.late[ev + 'Ref'] = performance.now(); }, limit); }, {once: true});
             window.map.once(ev, () => { window.late[ev] = performance.now(); });
         }
-    });
+    }, limit);
     await page.mouse.click(500, 350); await page.mouse.click(500, 350, {button: 'right'});
     await page.waitForFunction(() => ['click', 'contextmenu'].every(ev => window.late[ev + 'Ref'] > 0), null, {timeout: 10000}).catch(() => {});
     const lateness = await page.evaluate(() => { const l = window.late; return {click: l.click, clickRef: l.clickRef, contextmenu: l.contextmenu, contextmenuRef: l.contextmenuRef}; });
-    check(`[${mode}] click and contextmenu: a map listener runs within 300 ms of the pointer event`,
+    check(`[${mode}] click and contextmenu: a map listener runs within ${limit} ms of the pointer event`,
         ['click', 'contextmenu'].every(ev => lateness[ev] !== undefined && lateness[ev + 'Ref'] > 0 && lateness[ev] <= lateness[ev + 'Ref']), JSON.stringify(lateness));
     await settle(page);
     // The same check with every tile answered 2 s late: `click` must not wait for the tiles (#718). A second check: a `click`
