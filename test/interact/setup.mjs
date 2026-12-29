@@ -13,14 +13,14 @@ if (process.env.DIAG) { // DIAGNOSTIC of #5797, not for a merge
     const np = browser.newPage.bind(browser); let k = 0;
     const stamp = () => new Date().toISOString().slice(14, 23);
     const inWorker = `if (typeof OffscreenCanvas !== 'undefined') { const born = Math.round(performance.timeOrigin % 1e7), say = (...a) => console.log('NOTE W' + born, Math.round(performance.now()), ...a);
-        let engine = false;
+        let engine = false, beat = 0;
         const P = WebGL2RenderingContext.prototype;
         for (const name of Object.getOwnPropertyNames(P)) { const d = Object.getOwnPropertyDescriptor(P, name); if (typeof d.value !== 'function') continue; const f = d.value;
             P[name] = function (...a) { const t = performance.now(), r = f.apply(this, a), took = performance.now() - t; if (took > 150) say('slow', name, Math.round(took)); return r; }; }
-        for (const name of ['getContext', 'convertToBlob']) { const f = OffscreenCanvas.prototype[name]; OffscreenCanvas.prototype[name] = function (...a) { engine = true; const t = performance.now(), r = f.apply(this, a), took = performance.now() - t; if (took > 50 || name === 'convertToBlob') say('call', name, Math.round(took)); if (r?.then) r.then(() => say('done', name, Math.round(performance.now() - t))); return r; }; }
+        for (const name of ['getContext', 'convertToBlob']) { const f = OffscreenCanvas.prototype[name]; OffscreenCanvas.prototype[name] = function (...a) { engine = true; if (name === 'convertToBlob') say('start', name); const t = performance.now(), r = f.apply(this, a), took = performance.now() - t; if (took > 50 || name === 'convertToBlob') say('call', name, Math.round(took)); if (r?.then) r.then(() => say('done', name, Math.round(performance.now() - t))); return r; }; }
         const raf = self.requestAnimationFrame; let asked = 0;
         if (raf) self.requestAnimationFrame = f => { const t = performance.now(); return raf(at => { const w = performance.now() - t; if (w > 150) say('raf late', Math.round(w)); f(at); }); };
-        let last = performance.now(); setInterval(() => { const n = performance.now(); if (engine && n - last > 600) say('timer late', Math.round(n - last)); last = n; }, 250); }`;
+        let last = performance.now(); setInterval(() => { const n = performance.now(); if (engine && n - last > 600) say('timer late', Math.round(n - last)); last = n; if (engine && ++beat % 8 === 0) say('beat'); }, 250); }`;
     browser.newPage = async (...a) => { const page = await np(...a), id = ++k;
         page.on('console', m => { const t = m.text(); if (t.startsWith('NOTE')) console.log(`NOTE ${stamp()} p${id}${t.slice(4, 200)}`); else if (/E798|E10022/.test(t)) console.log(`NOTE ${stamp()} p${id} ${t.slice(0, 160)}`); });
         await patchWorkersOn(page, inWorker);
