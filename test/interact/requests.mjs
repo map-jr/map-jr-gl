@@ -454,10 +454,11 @@ export default async function requests({page, mode}) {
             await source.setData('slow://b');
             await old;
             const name = (await source.getData()).features[0]?.properties.name;
-            // (3) updateData on a URL source, then a newer setData that drops its diff.
+            // (3) updateData while a URL loads (it shares the request, #5766), then a newer setData that drops its diff.
+            source.setData('slow://d');
             const diff = source.updateData({add: [point('diff')]});
             await new Promise(r => setTimeout(r, 50));
-            const diffSignal = signals['slow://b'];
+            const diffSignal = signals['slow://d'];
             source.setData({type: 'FeatureCollection', features: [point('newer')]});
             await diff;
             // (1) A request that runs when the map is removed.

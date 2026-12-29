@@ -2621,17 +2621,18 @@ export class Map {
      * feature, or the property that `promoteId` names). The new data replaces the old in one step.
      */
     private updateGeoJSON(id: string, diff: GeoJSONDiff): Promise<void> {
-        const raw = this.rawStyle.sources[id], data = raw.data, call = this.dataCalls.get(id) ?? 0;
+        const raw = this.rawStyle.sources[id], url = typeof raw.data === 'string' ? absolute(raw.data, baseOf(raw, this.styleBase)) : '', call = this.dataCalls.get(id) ?? 0;
+        // (A URL that has answered: its data, or the data from before when it failed, with no second request, #5762.)
+        const data = url ? kept(raw, url) : raw.data;
         // (Without an id, a feature cannot be told from the others: the diff would remove every feature that has no id too.)
         const key = typeof raw.promoteId === 'string' ? raw.promoteId : raw.promoteId?._geojsonTileLayer, bad = diff.add?.findIndex((f: any) => (key ? f?.properties?.[key] : f?.id) == null);
         if (bad !== undefined && bad >= 0) return Promise.reject(new Error(`[map-jr-gl] E4263 updateData("${id}"): the added feature ${bad} has no id, so nothing was changed. Give each added feature an "id", or the property that the promoteId of the source names.`));
-        if (typeof data !== 'string') return this.setGeoJSON(id, applyDiff(data, diff, raw.promoteId));
+        if (!url || data) return this.setGeoJSON(id, applyDiff(data, diff, raw.promoteId));
         // (A URL: the diffs that arrive while it loads are applied in order to the one answer. A newer `setData`, or
         // the removal of the source, drops them.)
         const queued = this.diffQueues.get(id);
         if (queued?.call === call && queued.raw === raw) { queued.diffs.push(diff); return queued.p; }
         const q = {call, raw, diffs: [diff], p: undefined as unknown as Promise<void>, ac: new AbortController()};
-        const url = absolute(data, baseOf(raw, this.styleBase));
         q.p = this.geoJSONOf(url, q.ac.signal).then(d => {
             if (this.diffQueues.get(id) === q) this.diffQueues.delete(id);
             if (this.rawStyle?.sources[id] !== raw || this.dataCalls.get(id) !== call) return;

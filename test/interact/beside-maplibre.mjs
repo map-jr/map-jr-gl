@@ -287,6 +287,53 @@ export default async function besideMapLibre({page, mode}) {
         await page.unroute(answers);
     }
 
+    // updateData() on a source whose data is a URL. Each URL answers one time and then with 404, so that a second request for it shows.
+    {
+        const answers = `${origin}/no-such-diff-*`, asked = {};
+        await page.route(answers, async route => {
+            const [, name, count, ms] = /diff-(\w+?)(\d)-(\d+)/.exec(route.request().url()), again = asked[name];
+            asked[name] = (again ?? 0) + 1;
+            await new Promise(r => setTimeout(r, +ms));
+            const features = Array.from({length: +count}, (_, i) => ({type: 'Feature', id: i + 1, properties: {name: `url${i + 1}`}, geometry: {type: 'Point', coordinates: [0, 0]}}));
+            const cors = {'access-control-allow-origin': '*'};
+            await route.fulfill(again || count === '0' ? {status: 404, body: 'none', headers: cors} : {status: 200, contentType: 'application/json', body: JSON.stringify({type: 'FeatureCollection', features}), headers: cors}).catch(() => {}); // (the page aborts the request of an older call)
+        });
+        // Runs each case `[first data, calls, the names drawn at the end, options]` and gives the names and the number of errors.
+        const diffs = cases => beside(page, mode, `async ({lib, ready, wait}) => {
+            const cases = (${cases})({
+                url: name => location.origin + '/no-such-diff-' + (lib === 'ml' ? 'ml' : 'our') + name, wait,
+                dot: (id, name = 'new' + id) => ({type: 'Feature', id, properties: {name}, geometry: {type: 'Point', coordinates: [0, 0]}}),
+                all: (...features) => ({type: 'FeatureCollection', features}),
+            }), layer = {id: 'p', type: 'circle', source: 'p', paint: {'circle-radius': 9}}, out = {};
+            for (const [name, [data, calls, want, {early, ...more} = {}]] of Object.entries(cases)) {
+                let errors = 0, ran;
+                const start = async m => { while (!m.getSource('p')) await wait(5); await calls(m.getSource('p'), m); };
+                const m = await ready({style: {version: 8, sources: {p: {type: 'geojson', data, ...more}}, layers: [layer]}}, m => { m.on('error', () => errors++); if (early) ran = start(m); });
+                await (ran ?? start(m));
+                let drawn;
+                for (let i = 0; i < 100 && drawn !== want; i++) { await wait(50); drawn = (await m.queryRenderedFeatures([200, 150], {layers: ['p']})).map(f => f.properties.point_count ?? f.properties.name).sort().join(); }
+                out[name] = [drawn, errors];
+                if (drawn !== want) out[name].push('not ' + want);
+                m.remove();
+            }
+            return out;
+        }`);
+        const once = r => JSON.stringify({...r, asked}), single = () => Object.values(asked).every(n => n === 1);
+
+        // #5762: after a URL that failed, the diff applies to the data that the source still has.
+        const failed = await diffs(({url, wait, dot, all}) => {
+            const old = all(dot(1, 'old1'), dot(2, 'old2'));
+            return {
+                failed: [old, async s => { await s.setData(url('A0-20')); await s.updateData({add: [dot(8)], remove: [1]}); await s.updateData({add: [dot(9)]}); }, 'new8,new9,old2'],
+                cluster: [old, async s => { await s.setData(url('B0-20')); await s.updateData({add: [dot(9)]}); }, '3', {cluster: true}],
+                loaded: [url('C2-20'), async s => { await s.updateData({add: [dot(9)]}); }, 'new9,url1,url2'],
+            };
+        });
+        check(`[${mode}] maplibre-compat: updateData() after a setData() with a URL that failed changes the data that the source has, with no second request (#5762)`,
+            same(failed, failed.maplibre.failed?.join() === 'new8,new9,old2,1') && single(), once(failed));
+        await page.unroute(answers);
+    }
+
     // #5492: with `offset` and no center, the place at that distance from the center of the view stays there.
     {
         const r = await beside(page, mode, async ({ready}) => {
