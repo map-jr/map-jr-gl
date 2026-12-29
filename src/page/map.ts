@@ -288,7 +288,7 @@ export class Map {
     protected listeners: Record<string, Listener[]> = {};
     private send: (c: Command, transfer?: Transferable[]) => void = () => {};
     private queue: [Command, Transferable[]?][] = [];
-    /** The commands of one pointer event of a pinch, which go to the engine in one message (see `many`, #3942). */
+    /** The commands that go to the engine in one message: those of one pointer event of a pinch (#3942), or an ease and those of the listeners of its start events (#5747). See `hold`. */
     private batched?: Command[];
     private workers: Worker[] = [];
     protected resolved!: ResolvedStyle;
@@ -890,7 +890,7 @@ export class Map {
             const options = toWorker ?? forWorker();
             try { w.postMessage({role: 'engine', canvas: off, options, ports, parts, coming, ref: pageReferrer()}, [off, ...ports]); }
             catch { w.postMessage({role: 'engine', canvas: off, options: plain(options), ports, parts, coming, ref: pageReferrer()}, [off, ...ports]); }
-            this.send = (c, transfer) => { w.postMessage(c, transfer ?? []); if (c.type === 'stop' || c.type === 'jump' && !c.on && !c.fov && c.wheel === undefined) early = early?.filter(([e]) => e.type !== 'wheel'); if (c.type === 'resize' || c.type === 'wheel' || c.type === 'live' && c.ask == null) early?.push([c]); };
+            this.send = (c, transfer) => { w.postMessage(c, transfer ?? []); if (early) for (const x of c.type === 'many' ? c.list : [c]) { if (x.type === 'stop' || x.type === 'jump' && !x.on && !x.fov && x.wheel === undefined) early = early.filter(([e]) => e.type !== 'wheel'); if (x.type === 'resize' || x.type === 'wheel' || x.type === 'live' && x.ask == null) early.push([x]); } };
             this.renderer = 'worker';
         } else {
             // (Both files load at the same time; usually `preload` has asked for them.)
@@ -1136,7 +1136,19 @@ export class Map {
         } else this.pass(c, transfer);
     }
     private pass(c: Command, transfer?: Transferable[]) {
-        if (!this.ready) this.queue.push([c, transfer]); else if (this.batched) this.batched.push(c); else this.deliver(c, transfer);
+        if (!this.ready) this.queue.push([c, transfer]); else if (this.batched) this.batched.push(c.type === 'ease' ? {...c, at: Date.now()} : c); else this.deliver(c, transfer);
+    }
+    /**
+     * Collects the commands from now on, until the call of the function that it returns, which sends them in one message (`many`): a worker
+     * draws no frame between them. Inside another `hold` it does nothing. (No command of a synchronous call has data to transfer.)
+     */
+    private hold() {
+        if (this.batched) return () => {};
+        const list: Command[] = this.batched = [];
+        return () => {
+            this.batched = undefined;
+            if (list.length && !this.removed) this.deliver(list.length > 1 ? {type: 'many', list} : list[0]);
+        };
     }
     /** The changes of feature state of this task that are not sent yet, one command for each source (#5381). */
     private heldStates = new globalThis.Map<string, Extract<Command, {type: 'featureState'}>>();
@@ -1149,9 +1161,9 @@ export class Map {
     /** Sends a command. A value that structured clone refuses (a Vue reactive proxy, #242) is sent as a JSON copy. */
     private deliver(c: Command, transfer?: Transferable[]) {
         // (An ease starts at the time of this call, as on the main thread, where the engine handles it at once. A command that waited for the engine to load starts when it is delivered, #4765.)
-        if (c.type === 'ease') c = {...c, at: Date.now()};
+        if (c.type === 'ease') c = {at: Date.now(), ...c};
         try { this.send(c, transfer); } catch (e) {
-            try { if ((e as Error).name !== 'DataCloneError') throw e; this.send(plain(c), transfer); }
+            try { if ((e as Error).name !== 'DataCloneError') throw e; if (c.type === 'many') for (const x of c.list) this.deliver(x); else this.send(plain(c), transfer); }
             catch (error) {
                 // (One state that cannot be copied does not take the other states of its task with it.)
                 const keys = c.type === 'featureState' ? Object.keys(c.states) : [];
@@ -1818,9 +1830,14 @@ export class Map {
         const keep = !chase && !!this.followed && !center && !around || undefined;
         const c: Command = {type: 'ease', duration, zoomBy: o.zoomBy, center: center && toLngLat(center), zoom, bearing, pitch, roll, around, padding, easing, fly: jump ? undefined : fly, wait, chase, keep};
         if (padding) this.inset = undefined;
-        this.post(c);
-        this.eased = {c, at: performance.now()};
-        this.easeStarted(c);
+        // (A listener of the start events can replace or stop this ease. A worker gets the ease with the commands of those listeners, else it
+        // moved the camera before it had them, #5747. The ease still starts at the time of this call.)
+        const send = this.renderer === 'worker' && this.hold();
+        try {
+            this.post(c);
+            this.eased = {c, at: performance.now()};
+            this.easeStarted(c);
+        } finally { if (send) send(); }
         return this;
     }
     /** @internal Called when `easeTo` has sent an animation (not a jump). The compat entry starts the movement here. */
@@ -3689,7 +3706,7 @@ export class Map {
                     // (The pan, the zoom and the turn of one pointer event go to the engine in one message: with the worker renderer a
                     // frame of the engine could come between two messages, and its report would fire the `move` of the pan before the
                     // `zoomstart` of the zoom, where MapLibre GL JS fires the start of each axis before the first `move`; #3942.)
-                    this.batched = [];
+                    const send = this.hold();
                     // (A throw before the delivery still sends what was collected, and the commands after it are not held.)
                     try {
                         g.sum.x += f.mid.x - g.mid.x; g.sum.y += f.mid.y - g.mid.y;
@@ -3718,10 +3735,7 @@ export class Map {
                         // (A' = k·A and B' = mid + k·(B + pan − mid), with k the zoom and the turn of this event as a complex factor.)
                         const s = 2 ** (pinchZ - zoomed), kr = s * Math.cos(turn), ki = s * Math.sin(turn), bx = t[2] + dx - f.mid.x, by = t[3] + dy - f.mid.y;
                         [t[0], t[1], t[2], t[3]] = [kr * t[0] - ki * t[1], ki * t[0] + kr * t[1], f.mid.x + kr * bx - ki * by, f.mid.y + ki * bx + kr * by];
-                    } finally {
-                        const steps = this.batched; this.batched = undefined;
-                        if (steps?.length) this.deliver(steps.length > 1 ? {type: 'many', list: steps} : steps[0]);
-                    }
+                    } finally { send(); }
                 }
                 // Until the gesture is decided, keep measuring from where it began so no movement is lost.
                 if (g.mode !== 'undecided') { g.dist = f.dist; g.angle = f.angle; g.mid = f.mid; }
