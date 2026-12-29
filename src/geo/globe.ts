@@ -448,7 +448,13 @@ export function covering(tr: Transform, minzoom: number, maxzoom: number, tileSi
         return !(t < Infinity) ? [] : [t, -t].map(t => p.map((v, i) => v + t * (a[(i + 1) % 3] * b[(i + 2) % 3] - a[(i + 2) % 3] * b[(i + 1) % 3])))
             .filter(p => planes.every(e => dot(p, e) + e[3] > -1e-9)).map(p => [mercX(Math.atan2(p[0], p[2]) / RAD), clamp(mercY(Math.asin(clamp(p[1], -1, 1)) / RAD), 0, 1)]);
     };
+    const nine = seen.length;
     for (const planes of cuts) for (const e of planes.slice(1)) seen.push(...meet(planes, e, planes[0]));
+    // How far from the camera the ground in view goes. In a steep view that ends just before the horizon, the 60 pixels past the upper edge
+    // (see below) are all the ground up to the horizon, and most tiles were there (#5568). So a tile that starts more than 1.5 times as far is left out.
+    // With the horizon in view, the ground in view goes on to the farthest mountain that can show above it.
+    const from = (p: number[]) => Math.hypot(p[0] * up - f.cam[0], p[1] * up - f.cam[1], p[2] * up - f.cam[2]),
+        far = Math.max(...seen.map(p => 1.5 * from(sphere(p[0], p[1]))), seen.length > nine ? Math.sqrt(cl * cl - 1) + Math.sqrt(Math.max(0, (1 + hi / EARTH) ** 2 - 1)) : 0);
     // Whether a side of the tile crosses the edge of the part in view. (A side at the edge of the world is no side: the tile goes on to the pole.)
     const crosses = (x: number, y: number, n: number) => [0, 1, 2, 3].some(k => {
         if (k > 1 && (y + k - 2) % n === 0) return false;
@@ -480,6 +486,7 @@ export function covering(tr: Transform, minzoom: number, maxzoom: number, tileSi
             const ux = under[0] - Math.floor(under[0] - x / n + 0.5 - 0.5 / n), nearest = sphere(clamp(ux, x / n, (x + 1) / n), clamp(under[1], y / n, (y + 1) / n));
             return Math.min(...[...pts, nearest].map(p => Math.hypot(p[0] * up - cam[0], p[1] * up - cam[1], p[2] * up - cam[2])));
         });
+        if (near > far) return;
         // A tile far from the latitude of the center has other pixels on the sphere: Mercator tiles get smaller toward
         // the poles, by the cosine of the latitude (pts[12] is the middle of the tile).
         const cos = Math.max(1e-3, Math.sqrt(1 - pts[12][1] ** 2)) / Math.cos(Math.min(Math.abs(tr.lat), 85.051129) * RAD);

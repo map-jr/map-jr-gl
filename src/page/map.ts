@@ -5,7 +5,7 @@ import {LngLat, LngLatBounds, lngLat, boundsOf, type LngLatBoundsInput} from '..
 import type {FilterSpecification} from '../compat/compat-types.ts';
 import {projectionWait} from './projection-stubs.ts';
 import {MAX_PITCH, aboveSeaLevel, MERCATOR, Transform, bezier, fitBox, addTurnSample, turnInertia, flatName, flats, globeStops, typeOf, groundHeight, inertiaSpan, pinchInertia, heightsChanged, mercX, mercY, projectionOf, sides, toLngLat, type HeightGrid, type LngLatLike} from '../geo/geo.ts';
-import {DEFAULT_FONT, absolute, baseOf, before, fromApp, fromPage, derefLayers, fontFaces, kept, share, resolveStyle, type FontFaces, type ResolvedStyle} from '../style/resolve.ts';
+import {DEFAULT_FONT, absolute, asked, baseOf, before, fromApp, fromPage, derefLayers, failed, fontFaces, kept, share, resolveStyle, type FontFaces, type ResolvedStyle} from '../style/resolve.ts';
 import {layerRules} from '../engine/rules.ts';
 import {canvasDistorted} from '../tiles/distorted.ts';
 import type {CameraOptions, Command, EngineEvent, FontSource} from '../engine/engine.ts';
@@ -765,7 +765,10 @@ export class Map {
         this.starting = false;
         // (The map can be removed during each `await` of this method. What this start acquired is then given back.)
         if (this.removed) { giveBack(); return; }
+        const was = this.restarting && this.rawStyle?.sources;
         this.rawStyle = deref(this.transformed(this.firstChange, undefined, raw));
+        // (A restart keeps a GeoJSON source that has a URL: its data, or its request with the diffs that wait for it, #5766. A source whose request failed is asked for again.)
+        if (was) for (const id in was) if (typeof was[id].data === 'string' && !failed(was[id]) && equal(was[id], this.rawStyle.sources?.[id])) this.rawStyle.sources[id] = was[id];
         // (A restart of the engine starts from the style as it is then, and keeps the fades of its sources.)
         this.sourceFade ??= this.loadedFades(this.rawStyle);
         // The parts of the worker that the style needs load now, while the worker file loads (#79).
@@ -2621,27 +2624,38 @@ export class Map {
      * feature, or the property that `promoteId` names). The new data replaces the old in one step.
      */
     private updateGeoJSON(id: string, diff: GeoJSONDiff): Promise<void> {
-        const raw = this.rawStyle.sources[id], data = raw.data, call = this.dataCalls.get(id) ?? 0;
+        const raw = this.rawStyle.sources[id], url = typeof raw.data === 'string' ? absolute(raw.data, baseOf(raw, this.styleBase)) : '', call = this.dataCalls.get(id) ?? 0;
+        // (A URL that has answered: its data, or the data from before when it failed, with no second request, #5762.)
+        const data = url ? kept(raw, url) : raw.data;
         // (Without an id, a feature cannot be told from the others: the diff would remove every feature that has no id too.)
         const key = typeof raw.promoteId === 'string' ? raw.promoteId : raw.promoteId?._geojsonTileLayer, bad = diff.add?.findIndex((f: any) => (key ? f?.properties?.[key] : f?.id) == null);
         if (bad !== undefined && bad >= 0) return Promise.reject(new Error(`[map-jr-gl] E4263 updateData("${id}"): the added feature ${bad} has no id, so nothing was changed. Give each added feature an "id", or the property that the promoteId of the source names.`));
-        if (typeof data !== 'string') return this.setGeoJSON(id, applyDiff(data, diff, raw.promoteId));
+        if (!url || data) return this.setGeoJSON(id, applyDiff(data, diff, raw.promoteId));
         // (A URL: the diffs that arrive while it loads are applied in order to the one answer. A newer `setData`, or
         // the removal of the source, drops them.)
         const queued = this.diffQueues.get(id);
         if (queued?.call === call && queued.raw === raw) { queued.diffs.push(diff); return queued.p; }
-        const q = {call, raw, diffs: [diff], p: undefined as unknown as Promise<void>, ac: new AbortController()};
-        const url = absolute(data, baseOf(raw, this.styleBase));
-        q.p = this.geoJSONOf(url, q.ac.signal).then(d => {
+        const q = {call, raw, diffs: [diff], p: undefined as unknown as Promise<void>, drop: () => {}};
+        const apply = (d?: unknown) => {
             if (this.diffQueues.get(id) === q) this.diffQueues.delete(id);
-            if (this.rawStyle?.sources[id] !== raw || this.dataCalls.get(id) !== call) return;
+            if (this.removed || this.rawStyle?.sources[id] !== raw || (this.dataCalls.get(id) ?? 0) !== call) return;
             return this.setGeoJSON(id, q.diffs.reduce((d, f) => applyDiff(d, f, raw.promoteId), d));
-        }, error => { if (!q.ac.signal.aborted && !this.removed) this.fire('error', {error, sourceId: id}); });
+        };
+        // (A newer `setData` calls `drop`: the promise resolves then, also when the request of the style goes on.)
+        q.p = Promise.race([new Promise<void>(done => { q.drop = done; }), (async () => {
+            // (The style asks for a new source in a microtask, or after the code of its projection has loaded. These two waits come after that, also for a call from a listener of `sourcedataloading`.)
+            await null;
+            await projectionWait(this.projectionType);
+            // (The request of `setData` or of the style: the diffs are in the data that it draws, #5766. Its owner reports
+            // a failure, and the diffs then apply to a source without data. The source has no request only when the style
+            // could not be resolved.)
+            return asked(raw, url)?.then(apply, () => apply());
+        })()]);
         this.diffQueues.set(id, q);
         return q.p;
     }
     /** The diffs of `updateData` that wait for the URL of a GeoJSON source, with the call number they started from. */
-    private diffQueues = new globalThis.Map<string, {call: number, raw: object, diffs: GeoJSONDiff[], p: Promise<void>, ac: AbortController}>();
+    private diffQueues = new globalThis.Map<string, {call: number, raw: object, diffs: GeoJSONDiff[], p: Promise<void>, drop: () => void}>();
     /** The number of the newest call that set the data of each GeoJSON source: an answer for an older call is dropped. */
     private dataCalls = new globalThis.Map<string, number>();
     /** The request of the newest `setData` with a URL of each GeoJSON source, while it loads. */
@@ -2666,8 +2680,8 @@ export class Map {
     }
     private async setGeoJSON(id: string, data: unknown) {
         this.dataCalls.set(id, (this.dataCalls.get(id) ?? 0) + 1);
-        // (The fetch of `updateData` for an older call is dropped too. Its promise resolves without a change.)
-        this.diffQueues.get(id)?.ac.abort();
+        // (The diffs of `updateData` that wait for an older call are dropped. Their promise resolves without a change.)
+        this.diffQueues.get(id)?.drop();
         this.diffQueues.delete(id);
         this.uncoverSoon();
         // (A copy: the source object can be the application's own, from the description, and the map does not change it (#857).)
