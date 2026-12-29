@@ -3987,7 +3987,8 @@ export class Map {
         };
         for (const type of ['touchstart', 'touchend', 'touchcancel'] as const) listen(type, count, {passive: true});
         this.inputCleanup.push(() => clearTimeout(recount));
-        const blur = () => { for (const id of [...pointers.keys()]) up({pointerId: id, type: 'blur'} as PointerEvent); };
+        // (In turn: a press that waits in the line has its pointer only after its turn, and the pointer ends there.)
+        const blur = (e: Event) => inTurn(e as MouseEvent, () => { for (const id of [...pointers.keys()]) up({pointerId: id, type: 'blur'} as PointerEvent); });
         window.addEventListener('blur', blur);
         this.inputCleanup.push(() => window.removeEventListener('blur', blur));
         listen('wheel', e => {

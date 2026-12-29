@@ -4827,6 +4827,29 @@ for (const renderer of renderers) {
             }, renderer);
             check(`[${renderer}] a press on a draggable feature drags it, also when a click before it still waits for its features (#5770)`, drag.phases[0] === 'start1' && drag.phases.at(-1) === 'end1' && Math.abs(drag.center[0]) < 1e-6, JSON.stringify(drag));
         }
+        // A press that still waits when the window loses the focus ends in its turn: the next finger pans, and does not pinch with it (#5770).
+        {
+            const blurred = await page.evaluate(async renderer => {
+                const t = window.t, wait = ms => new Promise(r => setTimeout(r, ms)), el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:600px;height:400px;z-index:1000'}));
+                const m = t.lib.createMap(el, {renderer, attribution: false, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}, initialView: {center: [0, 0], zoom: 3},
+                    sources: {d: {type: 'geojson'}}, data: {d: {type: 'Feature', id: 1, properties: {}, geometry: {type: 'Point', coordinates: [0, 0]}}},
+                    layers: [{id: 'dot', type: 'circle', source: 'd', paint: {'circle-radius': 20}}], interactiveLayers: ['dot']});
+                m.listen('touchstart', () => {});
+                await t.idle(m);
+                const kept = [MessagePort, Worker].map(C => [C, C.prototype.postMessage]), c = el.querySelector('canvas');
+                for (const [C, post] of kept) C.prototype.postMessage = function (d, ...rest) { if (d?.type === 'query' || d?.type === 'queryRendered') setTimeout(() => post.call(this, d, ...rest), 250); else post.call(this, d, ...rest); };
+                const touch = (type, id, x, y) => c.dispatchEvent(new PointerEvent(type, {pointerId: id, pointerType: 'touch', isPrimary: true, clientX: x, clientY: y, buttons: type === 'pointerup' ? 0 : 1, bubbles: true, cancelable: true}));
+                // (All in one task, so that the press of 32 waits for the release of 31 also on a slow machine.)
+                touch('pointerdown', 31, 100, 100); touch('pointerup', 31, 100, 100);
+                touch('pointerdown', 32, 300, 100); window.dispatchEvent(new Event('blur')); await wait(1000);
+                touch('pointerdown', 33, 400, 300); for (let i = 1; i <= 5; i++) { touch('pointermove', 33, 400 - i * 20, 300); await wait(30); }
+                await wait(600); touch('pointerup', 33, 300, 300); await wait(1500);
+                const view = m.state.get().view, out = {zoom: Math.round(view.zoom * 100) / 100, lng: Math.round(view.center[0] * 100) / 100};
+                for (const [C, post] of kept) C.prototype.postMessage = post;
+                m.destroy(); el.remove(); return out;
+            }, renderer);
+            check(`[${renderer}] a press that waits when the window loses the focus leaves no pointer behind: the next finger pans (#5770)`, blurred.zoom === 3 && blurred.lng > 0, JSON.stringify(blurred));
+        }
         // A draggable entry of `interactiveLayers` lets the user drag its features with a mouse and with a finger (#4875): `onFeatureDrag`
         // has `start`, `move` and `end` with the id, the source, the layer and the new position, the application moves the point with
         // `patch`, and the map does not pan. A press without a move is a click, and the cursor is `grab` over the feature.
