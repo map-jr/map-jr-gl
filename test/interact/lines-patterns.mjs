@@ -1086,8 +1086,8 @@ export default async function linesPatterns({page, mode, canWorker}) {
             fill('#0f0');
             await new Promise(res => setTimeout(res, 500));
             // (A toBlob() that takes more than 5 s under CPU throttling reads "none", which is no reading: read again, #4717.)
-            let paused = colour(await centre());
-            for (let i = 0; i < 3 && paused === 'none'; i++) paused = colour(await centre());
+            const read = async () => { let got = colour(await centre()); for (let i = 0; i < 3 && got === 'none'; i++) got = colour(await centre()); return got; };
+            const paused = await read();
             // animate: false copies the canvas once.
             m.removeLayer('c'); m.removeSource('c');
             m.addSource('s', {type: 'canvas', canvas: paint, animate: false, coordinates});
@@ -1095,7 +1095,7 @@ export default async function linesPatterns({page, mode, canWorker}) {
             const still = await until('green');
             fill('#f00');
             await new Promise(res => setTimeout(res, 500));
-            const stillAfter = colour(await centre());
+            const stillAfter = await read();
             m.addSource('x', {type: 'canvas', canvas: 'no-such-canvas', coordinates});
             await new Promise(res => setTimeout(res, 300));
             m.remove(); el.remove(); paint.remove();
