@@ -259,6 +259,11 @@ A heatmap is drawn over an opaque fill or background layer above it, as in MapLi
 - **MapLibre GL JS:** A label is placed when its box reaches into the view grown by 100 pixels on each side, wherever its anchor is.
 - **This library (both entries):** The same rule applies to a label at a point whose anchor is at most 300 pixels outside the view. A label at a point whose anchor is further out is not placed, even when a large `text-offset` or `icon-offset` would bring its box into the view. A label along a line is placed only when its anchor is at most 100 pixels outside the view.
 
+### Labels of polygons past the `maxzoom` of a source
+
+- **MapLibre GL JS:** Past the `maxzoom` of a vector source, a tile is cut into squares, and each polygon has a label at a point for each square that it reaches into. A building across an edge of the squares has two or more. `queryRenderedFeatures` returns the polygon once for each of these labels.
+- **This library (both entries):** Only a polygon that is wider than 1024 pixels or taller than 768 pixels has a label for each square, at the same places. A smaller polygon has one label. A query returns the polygon once.
+
 ### Labels along a slanted line on the globe
 
 - **MapLibre GL JS:** On the globe, the line of a label (`symbol-placement: line`) is divided into small cells before `text-max-angle` is tested, and the points are rounded to whole tile units. Where a slanted line crosses a row and a column of cells one unit apart, the rounded line turns by about 25° one way and back, and a label over that place fails the default `text-max-angle` of 45°. A long, straight, slanted line can lose some or all of its labels at low zoom: the line from (-60, 20) to (60, 60) at zoom 1.6 has no label with the text "Slanted line label" (MapLibre GL JS 6.21).

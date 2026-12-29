@@ -325,8 +325,8 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
     // lists, and its geometry is a range of them: two lists of its own for each feature were about a fourth of what the
     // line layers of a tile allocated (#3362).
     const geomCache = new Map<TileFeature, Geometry>(), allCoords: number[] = [], allEnds: number[] = [], search = {left: 3e7};
-    // The places of the labels of each feature, one for each outer ring: each layer has the same place, and the search is done once (#5550).
-    const poles = new Map<TileFeature, number[][]>();
+    // The places of the labels of each feature, a list for each outer ring: each layer has the same places, and the search is done once (#5550).
+    const poles = new Map<TileFeature, number[][][]>();
     const geometry = (f: TileFeature) => {
         let g = geomCache.get(f);
         if (!g) {
@@ -480,14 +480,19 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
                     if (sorted) keys.push(label.key = key);
                     continue;
                 }
-                let place = ring;
+                let places = [ring];
                 if (type === 3 && !along) {
                     let own = poles.get(all[base.at]);
                     if (!own) poles.set(all[base.at], own = []);
-                    place = own[nth] ??= pole(ring, ends, 8 / slices, search);
+                    // A polygon that is larger than about one screen (1024 x 768 pixels, of 8 / ov units) has a label for each piece (#5549).
+                    if (!own[nth]) {
+                        const [x0, y0, x1, y1] = boxOf(ring, 0, ends[0]);
+                        own[nth] = slices > 1 && search.left > 0 && ((x1 - x0) * ov > EXTENT * 2 || (y1 - y0) * ov > EXTENT * 1.5) ? piecePoles(ring, ends, slices, search) : [pole(ring, ends, 8 / slices, search)];
+                    }
+                    places = own[nth];
                 }
                 // (An icon alone at the middle of a line, `line-center`. A point label of a line sits at its first point, as in MapLibre GL JS.)
-                for (const a of along ? anchors(ring, 0) : [place]) {
+                for (const a of along ? anchors(ring, 0) : places) {
                     if (a[0] < 0 || a[0] >= EXTENT || a[1] < 0 || a[1] >= EXTENT) continue;
                     // Everything a feature's labels have in common lives on a shared object behind each label, so a
                     // road with twenty anchors does not carry twenty copies of its text, colors and fonts.
@@ -800,6 +805,54 @@ export function pole(c: number[], ends: number[], precision: number, tile = {lef
         if (max - best[3] > precision) for (const v of [-h, h]) for (const u of [-h, h]) push(x + u, y + v, h);
     }
     return good(best[3]) ? middle : best;
+}
+
+/**
+ * The part of a polygon (as for `pole`) with x (`axis` 0) or y (`axis` 1) up to `at` (`side` 1) or from it (`side` -1). A ring
+ * that has no area there is left out, and with the outer ring the holes go too.
+ */
+function sideOf(c: number[], ends: number[], axis: number, at: number, side: number): [number[], number[]] {
+    const out: number[] = [], to: number[] = [];
+    let i = 0;
+    for (const end of ends) {
+        const from = out.length;
+        for (let j = end - 1; i < end; j = i++) {
+            const a = c[j * 2 + axis], b = c[i * 2 + axis], o = c[j * 2 + 1 - axis], within = (b - at) * side <= 0;
+            if ((a - at) * side <= 0 !== within) { const v = o + (c[i * 2 + 1 - axis] - o) * (at - a) / (b - a); out.push(axis ? v : at, axis ? at : v); }
+            if (within) out.push(c[i * 2], c[i * 2 + 1]);
+        }
+        if (Math.abs(ringArea(out, from / 2, out.length / 2)) > 1) to.push(out.length / 2);
+        else if (from) out.length = from;
+        else break;
+    }
+    return [out, to];
+}
+
+/**
+ * The places of the labels of a polygon that MapLibre GL JS cuts into the k by k squares of a tile with 1/32 of a square around
+ * each (`sliceVectorTileLayer`): the `pole` of each piece, where it is inside the square of the piece.
+ */
+function piecePoles(c: number[], ends: number[], k: number, search: {left: number}): number[][] {
+    const out: number[][] = [], least = EXTENT / k, pad = least / 32;
+    // (Halves of halves, so that a coast with many points is not read again for each square.)
+    const halve = ([c, ends]: [number[], number[]], x: number, y: number, w: number, h: number) => {
+        if (!ends.length) return;
+        if (w > least) {
+            const axis = w > h ? 0 : 1, half = w / 2, at = (axis ? y : x) + half;
+            if (axis) h = half; else w = half;
+            halve(sideOf(c, ends, axis, at + pad, 1), x, y, w, h);
+            halve(sideOf(c, ends, axis, at - pad, -1), axis ? x : at, axis ? at : y, w, h);
+            return;
+        }
+        // (Tiles come from other parties: each piece takes a part of the work of the tile, and when none is left the next polygon is not cut.)
+        search.left -= 500;
+        const p = pole(c, ends, least / 512, search);
+        if (p[0] >= x && p[0] < x + w && p[1] >= y && p[1] < y + h) out.push(p);
+    };
+    let all: [number[], number[]] = [c, ends];
+    for (const axis of [0, 1]) for (const side of [1, -1]) all = sideOf(...all, axis, side > 0 ? EXTENT + pad : -pad, side);
+    halve(all, 0, 0, EXTENT, EXTENT);
+    return out;
 }
 
 /**
