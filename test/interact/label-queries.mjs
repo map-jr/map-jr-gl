@@ -191,6 +191,7 @@ export default async function labelQueries({page, mode, workerCan}) {
     await polygonLabels(mode);
     await circlesOfNoSize(mode);
     await symbolOffsets(mode);
+    await iconsInOrder(mode);
     await symbolUnits(mode);
     await emptyText(mode);
     if (mode === 'main') {
@@ -1643,6 +1644,43 @@ async function symbolOffsets(mode) {
         ['fitted, both turn, one-sided padding', {...ground, ...fit, 'text-anchor': 'center', 'icon-text-fit-padding': [0, 60, 0, 0], 'icon-rotate': 20}, {}, undefined, [0], {bearing: 30}]]);
     await offsetPictures(mode, 'a fitted icon with text-rotate or icon-rotate looks (#5778)', 6,
         ['text-rotate', 'icon-rotate'].map(name => [`fitted, ${name}`, {...fit, 'text-anchor': 'center', [name]: 30, 'text-offset': [4, 0]}, {}, undefined, [0, 1, 50]]));
+}
+
+/**
+ * An icon without text of a layer with `icon-allow-overlap` takes its space in the order of the features, as in MapLibre GL JS (#5719):
+ * the name of a feature before it shows, and that of a feature after it does not. A query finds the same names. (On a page of its own.)
+ */
+async function iconsInOrder(mode) {
+    const own = await browser.newPage({viewport: {width: 300, height: 300}}), out = {}, errors = [];
+    own.on('pageerror', e => errors.push(String(e)));
+    try {
+        await own.route(/\/test-glyphs-5719\//, route => route.fulfill({status: 200, contentType: 'application/x-protobuf', body: readFileSync(new URL('../fixtures/glyphs/open-sans-semibold-0-255.pbf', import.meta.url))}));
+        await own.route(/\/blank-5719$/, route => route.fulfill({status: 200, contentType: 'text/html', body: '<!doctype html><body style="margin:0"></body>'}));
+        await own.goto(`${origin}/blank-5719`);
+        // (The points of `many` are in several tiles, and about one of three has a name.)
+        const two = [[30, 30, 'One'], [30, 30]], near = [[30, 30, 'One'], [30.7, 30.2]], many = Array.from({length: 90}, (_, i) => [22 + i * 7.3 % 16, 24 + i * 4.7 % 12, ...i % 3 ? [] : ['N' + i]]);
+        const cases = {'one point': [two], 'one point, the icon first': [[...two].reverse()], near: [near], 'near, the icon first': [[...near].reverse()], many: [many],
+            'many, viewport-y': [many, {'symbol-z-order': 'viewport-y'}, {bearing: 40}], 'many, tilted globe': [many, {}, {pitch: 60}, 'globe'], 'many, tilted': [many, {}, {pitch: 60}]};
+        for (const [name, [points, layout = {}, view = {}, projection = 'mercator']] of Object.entries(cases)) {
+            const names = {};
+            for (const lib of ['ml', mode]) names[lib] = await own.evaluate(async ([lib, points, layout, view, projection]) => {
+                const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
+                if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:0;top:0;width:300px;height:300px'}));
+                const m = new mod.Map({container: el, ...lib === 'ml' ? {} : {renderer: lib}, center: [30, 30], zoom: 4.3, ...view, attributionControl: false, fadeDuration: 0, pixelRatio: 1, style: {version: 8, projection: {type: projection}, glyphs: location.origin + '/test-glyphs-5719/{fontstack}/{range}.pbf',
+                    sources: {s: {type: 'geojson', data: {type: 'FeatureCollection', features: points.map(([x, y, n]) => ({type: 'Feature', properties: n ? {n} : {}, geometry: {type: 'Point', coordinates: [x, y]}}))}}},
+                    layers: [{id: 's', type: 'symbol', source: 's', layout: {'text-field': ['get', 'n'], 'text-size': 14, 'text-font': ['Open Sans Semibold'], 'icon-image': 'blue', 'icon-size': 1.5, 'icon-allow-overlap': true, ...layout}}]}});
+                try {
+                    m.once('style.load', () => m.addImage('blue', {width: 10, height: 10, data: new Uint8Array(400).map((_, i) => i % 4 > 1 ? 255 : 0)}));
+                    await new Promise((r, no) => { m.once('idle', r); setTimeout(() => no(new Error(`no idle of ${lib} in 30 s`)), 30000); });
+                    return [...new Set([...await m.queryRenderedFeatures({layers: ['s']})].map(f => f.properties.n).filter(Boolean))].sort().join();
+                } finally { m.remove(); el.remove(); }
+            }, [lib, points, layout, view, projection]);
+            out[name] = [names.ml, names[mode]];
+        }
+    } catch (e) { errors.push(String(e.message).split('\n')[0]); } finally { await own.close(); }
+    check(`[${mode}] compat: an icon without text that may overlap takes its space in the order of the features, and hides the names that it hides in MapLibre GL JS (#5719)`,
+        !errors.length && Object.keys(out).length === 8 && out['one point'][0] === 'One' && out['one point, the icon first'][0] === '' && Object.values(out).every(([ml, ours]) => ml === ours), JSON.stringify({errors, out}));
 }
 
 /**

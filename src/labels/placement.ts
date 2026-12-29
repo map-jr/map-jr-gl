@@ -1161,8 +1161,12 @@ export function placeLabels(...args: Parameters<typeof placing>): Placed[] {
 export function* placing(
     tr: Transform, items: RenderItem<{labels: Record<string, LabelSrc[]>; icons?: Record<string, unknown>; z?: number; cut?: true}>[], layers: CompiledLayer[], shaper: Shaper, shared: CollisionGrid,
     icons?: IconLookup,
-    /** Called when the placement comes to a symbol layer, before its labels: for what takes space with that layer and is not placed here, in `grid`. */
-    before?: (layer: CompiledLayer, grid: CollisionGrid) => void,
+    /**
+     * Called when the placement comes to a symbol layer, for what takes space in `grid` with that layer and is not placed here. The
+     * function that it returns is called before each label with its tile, and at the end of the layer without arguments: it
+     * gives their space to all that comes before that label (#5719).
+     */
+    before?: (layer: CompiledLayer, grid: CollisionGrid) => ((it?: RenderItem<any>, l?: LabelSrc) => void) | undefined,
     /** The anchor of `text-variable-anchor` that a label (by its key) had in the previous placement, if it was shown. */
     prev?: (key: string) => string | undefined,
     /** The labels of each source collide only with labels of the same source (`crossSourceCollisions: false` of the compat entry): `shared` is not used. */
@@ -1220,8 +1224,8 @@ export function* placing(
         // (The icons of the layer that the tiles have in buffers are drawn and keep their space while its labels wait. The other layers of
         // a unit can have icons in buffers that the lowest has among its labels, so each of them keeps its space then.)
         const wait = waits(L, tr.zoom, low);
-        if (!lead || wait) before?.(L, grid);
-        if (wait) continue;
+        const room = !lead || wait ? before?.(L, grid) : undefined;
+        if (wait) { room?.(); continue; }
         // The same text is a duplicate only in its own layer (the same feature from two tiles, or a road name that
         // repeats). Two layers can show the same text at one point, as in MapLibre.
         seen.clear();
@@ -1295,6 +1299,7 @@ export function* placing(
             for (let ln = 0; ln < labels.length; ln++) {
                 const l = labels[ln];
                 if (pause && ++count % PAUSE_EVERY === 0 && pause()) yield;
+                room?.(it, l);
                 // (An icon that the lowest layer has in the buffers of the tile always shows and has its space already.)
                 const mate = of?.[ln], twin = mate && twins!.get(mate);
                 if (of && !twin && (mate || l.text)) continue;
@@ -1668,6 +1673,7 @@ export function* placing(
                 out.push({x: tx, y: ty, angle: textAngle, frame, size, shaped: textBox ? shaped : null, src: l, icon, key: same ? key + '#' + same : key, layer: L.id, tile: it.id, ax, ay, depth, tdepth: tq && textBox ? td : undefined, line: line ? lineAngle : undefined, east: !line && (textBox && turns || ic && !ic.upright && !iflat && (!textBox || l.upright)) ? turns && !tq ? east : eastAngle(tr, it.id, l.x, l.y, lift) : undefined, opacity: 1, justify, alpha, anchor, fixedSize: fixed || undefined, tt: textBox ? tt : undefined, move: textBox ? m : undefined, boxes: textBox ? [textBox] : undefined, iconBox: iconBox ?? undefined});
             }
         }
+        room?.();
         if (drawByY && out.length - first > 1) {
             const mine = out.splice(first).sort((a, b) => byY(a.src, b.src));
             for (const p of mine) out.push(p);
