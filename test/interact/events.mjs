@@ -2,7 +2,7 @@
 // dblclick, taps, the time of a click. test/interact.mjs runs them in each renderer, on the page of the demo (see
 // docs/development.md).
 import {check, skip, settle, idle} from './setup.mjs';
-import {noWorkerRender} from '../launch.mjs';
+import {browserName, noWorkerRender} from '../launch.mjs';
 
 export default async function events({page, mode, workerCan}) {
     // DOM marker and popup with MapLibre's API.
@@ -632,6 +632,40 @@ export default async function events({page, mode, workerCan}) {
         window.popup?.remove(); return r;
     });
     check(`[${mode}] a touch tap with no hover: a click listener reads the features of tiles at once`, tap.found > 0, JSON.stringify(tap));
+    // #5059: a worker of WebKit that rested sometimes takes no message for one second. Here each question goes out 700 ms late.
+    const lateTap = await page.evaluate(async () => {
+        const m = window.map, c = m.getCanvas(), r = {}, kept = [MessagePort, Worker].map(C => [C, C.prototype.postMessage]);
+        // (A place with a feature of a tile, next to the one that the map was asked about: its own answer is not there yet.)
+        let x, y; for (x = 200; x < c.clientWidth - 200; x += 40) { y = 200 + x % 170; if ((await m.queryRenderedFeatures([x, y])).some(f => f.sourceLayer && f.geometry.type.endsWith('Polygon'))) break; } x += 2;
+        for (const [C, post] of kept) C.prototype.postMessage = function (d, ...rest) { if (d?.type === 'query' || d?.type === 'queryRendered') setTimeout(() => post.call(this, d, ...rest), 700); else post.call(this, d, ...rest); };
+        const clicked = new Promise(f => m.once('click', e => { r.ms = Math.round(performance.now() - t0); r.found = [...m.queryRenderedFeatures(e.point)].filter(f => f.sourceLayer).length; f(); })), t0 = performance.now();
+        window.touch('pointerdown', 11, x, y); await new Promise(f => setTimeout(f, 80)); window.touch('pointerup', 11, x, y); await clicked;
+        for (const [C, post] of kept) C.prototype.postMessage = post;
+        await new Promise(f => setTimeout(f, 1000)); window.popup?.remove(); return r;
+    });
+    check(`[${mode}] a tap whose features come after 700 ms: the click waits for them (#5059)`, lateTap.ms > 600 && lateTap.found > 0, JSON.stringify(lateTap));
+    // (No question gets an answer until `release`. The first click asks about a new place, and the answer for the place of the second
+    // one is there. A timer of 1 s that starts with the double click says whether its wait is the short one, also on a slow machine.)
+    const lateOrder = await page.evaluate(async () => {
+        const m = window.map, c = m.getCanvas(), r = {order: []}, w = c.clientWidth, h = c.clientHeight, held = [], kept = [MessagePort, Worker].map(C => [C, C.prototype.postMessage]);
+        const send = (type, x, y) => c.dispatchEvent(type.startsWith('pointer') ? new PointerEvent(type, {pointerId: 1, pointerType: 'mouse', isPrimary: true, clientX: x, clientY: y, buttons: type === 'pointerup' ? 0 : 1, bubbles: true}) : new MouseEvent(type, {clientX: x, clientY: y, bubbles: true, cancelable: true}));
+        const click = (x, y) => { for (const type of ['pointerdown', 'pointerup', 'click']) send(type, x, y); };
+        const next = (type, n = 1) => new Promise(f => { const on = () => { if (!--n) { m.off(type, on); f(true); } }; m.on(type, on); setTimeout(f, 20000, false); });
+        const release = () => { for (const go of held.splice(0)) go(); };
+        let done = next('click'); click(w * 0.7, h * 0.6); await done;
+        for (const [C, post] of kept) C.prototype.postMessage = function (d, ...rest) { if (d?.type === 'query' || d?.type === 'queryRendered') held.push(() => post.call(this, d, ...rest)); else post.call(this, d, ...rest); };
+        let over = false; const seen = e => { r.order.push(e.type + (e.point.x < w / 2 ? ' first' : ' second')); if (e.type === 'dblclick') r.short = !over; };
+        m.on('click', seen); m.on('dblclick', seen);
+        done = next('click', 2); click(w * 0.31, h * 0.37); click(w * 0.7, h * 0.6); setTimeout(release, 200); r.clicks = await done;
+        done = next('zoomstart'); click(w * 0.33, h * 0.41); click(w * 0.33, h * 0.41); send('dblclick', w * 0.33, h * 0.41); setTimeout(() => over = true, 1000);
+        r.zoom = await done; r.held = held.length > 0;
+        m.off('click', seen); m.off('dblclick', seen);
+        for (const [C, post] of kept) C.prototype.postMessage = post;
+        release(); window.popup?.remove(); m.jumpTo({center: [-74.0065, 40.7085], zoom: 14}); return r;
+    });
+    await settle(page);
+    check(`[${mode}] clicks whose features come late keep their order, and a double click zooms after the short wait (#5059)`,
+        lateOrder.order.join() === 'click first,click second,click first,click first,dblclick first' && lateOrder.clicks && lateOrder.zoom && lateOrder.held && lateOrder.short, JSON.stringify(lateOrder));
     // #5444: a listener that reads the features of a box around the click at once, as maplibre-gl-inspect does. The map learns the
     // box from the first click (whose array can be incomplete), and the later clicks, at other places, have all its features.
     const boxed = await page.evaluate(async () => {
@@ -671,17 +705,20 @@ export default async function events({page, mode, workerCan}) {
     // 300 ms after it, when the same event reaches `window` (bubbling), so that the library's timer fires first in any
     // load: a loaded machine delays both timers and a single wait for the features is not counted as late (#2486). A
     // listener that runs after the page's timer has waited for longer than 300 ms.
-    await page.evaluate(() => {
+    // (In WebKit the limit is that of the library, 1.1 s: a worker that rested for 2 s sometimes takes no message for one
+    // second, and the click waits for its features (#5059).)
+    const limit = browserName === 'webkit' ? 1100 : 300;
+    await page.evaluate(limit => {
         window.late = {};
         for (const [dom, ev] of [['pointerup', 'click'], ['contextmenu', 'contextmenu']]) {
-            window.addEventListener(dom, () => { setTimeout(() => { window.late[ev + 'Ref'] = performance.now(); }, 300); }, {once: true});
+            window.addEventListener(dom, () => { setTimeout(() => { window.late[ev + 'Ref'] = performance.now(); }, limit); }, {once: true});
             window.map.once(ev, () => { window.late[ev] = performance.now(); });
         }
-    });
+    }, limit);
     await page.mouse.click(500, 350); await page.mouse.click(500, 350, {button: 'right'});
     await page.waitForFunction(() => ['click', 'contextmenu'].every(ev => window.late[ev + 'Ref'] > 0), null, {timeout: 10000}).catch(() => {});
     const lateness = await page.evaluate(() => { const l = window.late; return {click: l.click, clickRef: l.clickRef, contextmenu: l.contextmenu, contextmenuRef: l.contextmenuRef}; });
-    check(`[${mode}] click and contextmenu: a map listener runs within 300 ms of the pointer event`,
+    check(`[${mode}] click and contextmenu: a map listener runs within ${limit} ms of the pointer event`,
         ['click', 'contextmenu'].every(ev => lateness[ev] !== undefined && lateness[ev + 'Ref'] > 0 && lateness[ev] <= lateness[ev + 'Ref']), JSON.stringify(lateness));
     await settle(page);
     // The same check with every tile answered 2 s late: `click` must not wait for the tiles (#718). A second check: a `click`
@@ -692,13 +729,15 @@ export default async function events({page, mode, workerCan}) {
     // are in flight or sent later (a removed map's tiles) reach the server, which answers 404 and gives a page error in WebKit (#3916).
     let slow718 = true;
     await page.route('**/slow-718/**', async r => { if (slow718) await new Promise(t => setTimeout(t, 2000)); await r.fulfill({status: 200, contentType: 'image/png', body: slowPng}).catch(() => {}); });
+    // (A vector source too: a question about its tiles waits for them, and a raster source has no question, #5059.)
+    await page.route('**/slow-718v/**', async r => { if (slow718) await new Promise(t => setTimeout(t, 2000)); await r.fulfill({status: 200, contentType: 'application/x-protobuf', body: ''}).catch(() => {}); });
     const make = () => page.evaluate(async renderer => {
         const {Map} = await import('/dist/map-jr-gl-maplibre-compat.js');
         const el = Object.assign(document.createElement('div'), {id: 'map718'});
         el.style.cssText = 'position:fixed;left:0;top:0;width:400px;height:300px;z-index:99999';
         document.body.appendChild(el);
         window.m718 = new Map({container: el, renderer, center: [0, 0], zoom: 2, fadeDuration: 0, attributionControl: false, style: {version: 8,
-            sources: {r: {type: 'raster', tiles: [location.origin + '/slow-718/{z}/{x}/{y}.png'], tileSize: 256}}, layers: [{id: 'r', type: 'raster', source: 'r'}]}});
+            sources: {r: {type: 'raster', tiles: [location.origin + '/slow-718/{z}/{x}/{y}.png'], tileSize: 256}, v: {type: 'vector', tiles: [location.origin + '/slow-718v/{z}/{x}/{y}.pbf'], maxzoom: 14}}, layers: [{id: 'r', type: 'raster', source: 'r'}, {id: 'v', type: 'line', source: 'v', 'source-layer': 'v'}]}});
         await new Promise(r => m718.once('style.load', r));
         window.s718 = {errors: [], click: undefined, ref: undefined, clicks: 0};
         window.addEventListener('error', e => window.s718.errors.push(e.message));

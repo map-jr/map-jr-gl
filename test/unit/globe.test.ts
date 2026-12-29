@@ -249,6 +249,25 @@ test('globe: the ground in view of a very large map has tiles, of a lower zoom f
     }
 });
 
+test('globe: with more tiles than the cap at a high pitch, the ground near the camera keeps the level of the camera, and the tiles do not overlap (#5791)', () => {
+    let over = 0;
+    for (const zoom of [10, 11, 14, 16]) for (const pitch of [70, 72, 80]) for (let bearing = 0; bearing < 360; bearing += 15) {
+        const tr = make([-74.0065, 40.7085], 0), view = `zoom ${zoom}, pitch ${pitch}, bearing ${bearing}`;
+        tr.width = 1000; tr.height = 600; tr.maxPitch = 85;
+        tr.set([-74.0065, 40.7085], zoom, bearing, pitch);
+        const tiles = tr.tileCover(0, 19, 256, true), keys = new Set(tiles.map(t => t.key));
+        assert.ok(tiles.length <= 160, `${view}: ${tiles.length} tiles`);
+        // (Before the fix this was one tile of level 6 at zoom 16, pitch 72 and bearing 250.)
+        for (const [x, y] of [[100, 595], [500, 595], [900, 595], [500, 300]]) {
+            const [lng, lat] = tr.unproject(x, y), t = tiles.find(t => Math.floor(mercX(lng) * 2 ** t.z) === t.x && Math.floor(mercY(lat) * 2 ** t.z) === t.y);
+            assert.ok(t && t.z >= zoom, `${view}: ${t?.key} at ${x}, ${y}`);
+        }
+        for (const t of tiles) for (let d = 1; d <= t.z; d++) assert.ok(!keys.has(`${t.z - d}/${t.x >> d}/${t.y >> d}`), `${view}: ${t.key} is in another tile`);
+        if (tiles.length > 100) over++;
+    }
+    assert.ok(over > 50, `${over} views`);
+});
+
 test('globe: each place of the ground in view has a tile, in wide and tall views at any camera (#5265), also with ground far below or above the center (#5267)', () => {
     // The view of the issue: the tile 3/4/2 was missing.
     const wide = make([38.6, 37.6], 4.98, 309);
