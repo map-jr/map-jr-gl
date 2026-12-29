@@ -30,6 +30,11 @@ than before. A map downloads between 2 and 3 KB more.
 - Both entries, queries on the globe: `querySourceFeatures`, and `querySource` without a place, read the tiles that the
   map draws. Before, a query below zoom 5 loaded other tiles and left out data that was on the map. Below the `minzoom`
   of the source, they now return nothing ([#5771]).
+- Both entries, queries: the queries of the features on the map and of the data in the view read the tiles that the map
+  draws, also on a flat and on a tilted map. On a tilted map and on the globe, they find features that they missed, and
+  they no longer return many features that are far outside the view. Below the `minzoom` of a source, they return
+  nothing. A query with a `radius` near the edge of the view can return fewer features. To find data outside the view,
+  call `querySource` with a position ([#5799]).
 - Both entries, queries: on a tilted map and on a tilted globe, a query at a point is faster when a layer has icons that
   turn with the map. In one test at a pitch of 60, it takes 2 ms, where it took 64. On a map with a roll, a query also
   finds icons near the horizon that it missed ([#5749]).
@@ -85,6 +90,7 @@ than before. A map downloads between 2 and 3 KB more.
 [#5776]: https://github.com/map-jr/map-jr-gl/pull/5776
 [#5792]: https://github.com/map-jr/map-jr-gl/pull/5792
 [#5794]: https://github.com/map-jr/map-jr-gl/pull/5794
+[#5799]: https://github.com/map-jr/map-jr-gl/pull/5799
 [#5803]: https://github.com/map-jr/map-jr-gl/pull/5803
 [#5805]: https://github.com/map-jr/map-jr-gl/pull/5805
 
