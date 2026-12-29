@@ -871,7 +871,7 @@ export class Map {
                 const asked = [...this.pending.values()];
                 this.ready = false;
                 if (early) this.queue = early;
-                this.engineImages.clear();
+                this.engineImages.clear(); this._held.clear();
                 this.watchTurn++; // (the watch of the worker must not count while the code loads; #146)
                 loadMainEngine();
                 engineChange().then(m => m.leaveWorker.call(this, w, e.data.message, engineOptions, asked)).catch(error => this.fire('error', {error}));
@@ -933,7 +933,7 @@ export class Map {
     private drawnAll = false;
     /** A restart for a lost context ran: the next loss before a first frame is an error. A move for a custom layer does not count (#1993). */
     private retried = false;
-    private restarting = false;
+    protected restarting = false;
     /** The restart moves the engine to this thread for a custom layer (see `toMainThread`). */
     private movingToMain = false;
     /** What addImage was given, by name: a restart sends the images again. */
@@ -942,7 +942,7 @@ export class Map {
      * The images of the page that still load, which `imageInputs` gets after that (for `_now`, #5511). The third value:
      * the image replaced one that still loaded.
      */
-    private imagesComing = new globalThis.Map<string, [Parameters<Map['addImage']>[1], ImageOptions, boolean?]>();
+    protected imagesComing = new globalThis.Map<string, [Parameters<Map['addImage']>[1], ImageOptions, boolean?]>();
     /** The URLs of images whose file was an SVG: such an image is drawn for the ratio of the canvas, as an SVG given as text is. */
     private svgURLs = new Set<unknown>();
     /** The images that `imagesAgain` gave, without those that failed. */
@@ -2250,12 +2250,13 @@ export class Map {
             const preload = this.keepLayers(style);
             const json = this.renderer === 'worker' ? geoText(data) : undefined;
             this.post({type: 'style', style: {...style, sources, ...this.fades(), preload, flat: flatSpec(style.projection?.type)}, reload, versions, data, json, instant: this.newStyle && this.instant, turn});
+            this.sendRetired();
             this.sendGeo();
             // (Reset first: a listener of `style.load` can set another style.)
             const whole = this.newStyle;
             this.newStyle = false;
             this.styleEvents(whole);
-        }, err => { this.fire('error', {error: err}); if (turn === this.restyles) { this.reloadPending = false; this.restyled = turn; this.sendGeo(); this.post({type: 'repaint'}); } });
+        }, err => { this.sendRetired(); this.fire('error', {error: err}); if (turn === this.restyles) { this.reloadPending = false; this.restyled = turn; this.sendGeo(); this.post({type: 'repaint'}); } });
     }
     /** The style resolved for the engine. A projection of `addProjection` comes first: its code loads on demand (projection-stubs.ts). */
     private resolveNow(partial?: Parameters<typeof resolveStyle>[3]) {
@@ -2557,7 +2558,7 @@ export class Map {
         // (A style that cannot be loaded is an `error` event, as a failure of the first style is. The map keeps its style.)
         let next: any;
         this.styleLoading = true;
-        try { next = options?.now && typeof style !== 'string' ? this.ownStyle(style) : await this.loadStyle(style); } catch (error) { if (turn === this.styleTurn) { this.styleLoading = false; this.styleFailed = true; this.fire('error', {error}); this.post({type: 'repaint'}); } return; }
+        try { next = options?.now && typeof style !== 'string' ? this.ownStyle(style) : await this.loadStyle(style); } catch (error) { if (turn === this.styleTurn) { this.styleLoading = false; this.styleFailed = true; this.sendRetired(); this.fire('error', {error}); this.post({type: 'repaint'}); } return; }
         // (A style that was asked for later has replaced this one.)
         if (turn !== this.styleTurn) return;
         // (An `idle` of the engine was dropped while the style loaded, and a style that changes nothing below sends no command: a repaint brings `idle` again.)
@@ -2568,7 +2569,7 @@ export class Map {
         next = deref(this.transformed(options?.transformStyle, {...this.rawStyle, sources: {...this.rawStyle.sources}}, next));
         // (With `diff`, as in MapLibre GL JS 6.17: a style that differs from this one only in the camera changes nothing
         // and fires no event. Any other style fires `style.load`.)
-        if (options?.diff && sameStyle(this.rawStyle, next)) return;
+        if (options?.diff && sameStyle(this.rawStyle, next)) return this.sendRetired();
         // (With `diff`, a source that is equal to the one before keeps its object, so that its data, or the failure of its
         // request, is not fetched again, as in MapLibre (#809).)
         if (options?.diff) for (const [id, src] of Object.entries<any>(next.sources ?? {})) { const old = this.rawStyle.sources?.[id]; if (old && equal(old, src) && fromApp.has(old) === fromApp.has(src as object)) next.sources[id] = old; }
@@ -2883,7 +2884,7 @@ export class Map {
         // (So does the image that replaces it while it loads. An image that is replaced two times in a row before one of them
         // has loaded holds no more, so that an image that changes all the time does not hold `idle`, #4980.)
         const before = this.imagesComing.get(name);
-        const waits = this.firstDrawings.get(name), changed = !again && this.imageNames.has(name) && (!this.engineImages.has(name) || !!waits && !(isSVG(source) && isSVG(waits.source)));
+        const waits = this.firstDrawings.get(name), changed = !again && (this._held.has(name) || this.imageNames.has(name) && (!this.engineImages.has(name) || !!waits && !(isSVG(source) && isSVG(waits.source))));
         const first = again || changed || !this.engineImages.has(name) || waits?.source === source && waits.turn === this.imageTurns.get(name);
         const put = this.loadImageOf(name, source, options, variant, update, again);
         this.engineImages.add(name);
@@ -2912,6 +2913,7 @@ export class Map {
         if (!variant) {
             const slots = isSVG(source) ? templateSlots(source) : [], before = this.templates.get(name);
             if (slots.length) {
+                this._held.delete(name); this.retired.delete(name);
                 this.templates.set(name, {svg: source as string, options, slots, count: 0});
                 this.imageNames.add(name);
                 this.imageInputs.set(name, [source, options]);
@@ -3002,7 +3004,7 @@ export class Map {
         }
         // Stretch ranges and the content box are given in the source image's pixels; the stored copy may be another size.
         const k = sourceWidth ? w / sourceWidth : 1, scale = (v?: number[]) => v?.map(n => n * k);
-        if (added) { this.imageNames.add(name); this.imageInputs.set(name, [source, options]); }
+        if (added) { this.imageNames.add(name); this.imageInputs.set(name, [source, options]); this._held.delete(name); this.retired.delete(name); }
         this.post({type: 'image', name, w, h, width, height, data, stretchX: options.stretchX?.map(r => scale(r) as [number, number]), stretchY: options.stretchY?.map(r => scale(r) as [number, number]),
             content: scale(options.content) as [number, number, number, number] | undefined, textFitWidth: options.textFitWidth, textFitHeight: options.textFitHeight, sdf: options.sdf, update, fromRender: this.fromRender || undefined}, [data.buffer]);
         // (The icons of a template stay until the image that replaces it is here. It goes first: tiles that are built before it have no icon, #5532.)
@@ -3011,11 +3013,40 @@ export class Map {
     }
     /** Removes an image that `addImage` added. */
     removeImage(name: string) {
-        this.sendUpdates();
-        this.imageTurn(name); this.givenAgain.delete(name); this.imageNames.delete(name); this.imageInputs.delete(name); this.imagesComing.delete(name);
+        this.unlistImage(name);
+        this._held.delete(name); this.retired.delete(name);
         if (this.templates.delete(name)) this.sendTemplates(name, true);
         this.post({type: 'removeImage', name});
         return this;
+    }
+    private unlistImage(name: string) {
+        this.sendUpdates();
+        this.imageTurn(name); this.givenAgain.delete(name); this.imageNames.delete(name); this.imageInputs.delete(name); this.imagesComing.delete(name);
+    }
+    // A new style takes its images from the page at once, and from the picture later (#5718). `_held`: the names that the new style has
+    // too, with what the page gave: the engine keeps their pixels. `_retired`: the others, which the engine gets with the new style.
+    /** @internal */ _held = new globalThis.Map<string, [Parameters<Map['addImage']>[1], ImageOptions]>();
+    private retired = new Set<string>();
+    /** @internal */
+    _forgetImage(name: string, again?: boolean) {
+        const given = again ? this.imageInputs.get(name) ?? this._held.get(name) : undefined;
+        this.unlistImage(name);
+        if (given) { this._held.set(name, given); this.retired.delete(name); } else { this._held.delete(name); this.retired.add(name); }
+    }
+    /** @internal Gives the page an image of `_held` back, when the new style has it with the same picture: nothing is loaded or sent. */
+    _restoreImage(name: string, source: unknown, options: object) {
+        const old = this._held.get(name);
+        if (!old || old[0] !== source || JSON.stringify(old[1]) !== JSON.stringify(options)) return false;
+        this._held.delete(name); this.imageNames.add(name); this.imageInputs.set(name, old);
+        return true;
+    }
+    /** The engine draws each of these images until the tiles of the style that it has now are built. */
+    private sendRetired() {
+        for (const name of this.retired) {
+            if (this.templates.delete(name)) this.sendTemplates(name, true);
+            this.post({type: 'removeImage', name, later: true});
+        }
+        this.retired.clear();
     }
     /** The sources that `updateImage` got in this task, by image name (see `updateImage`). */
     protected updates = new globalThis.Map<string, Parameters<Map['addImage']>[1]>();

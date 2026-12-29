@@ -1163,6 +1163,71 @@ export default async function compatApi({page, mode, errors, canWorker, workerCa
     }, mode).catch(e => ({error: String(e)}));
     check(`[${mode}] compat: a new style that waits for a source leaves the old one its images until it is drawn, and removes them then (#5718)`,
         JSON.stringify(swaps) === '{"next":"#ff0000 false #0000ff true false","old":"#ff0000 false #0000ff true true"}', JSON.stringify(swaps));
+    // (For the page the images of the old style are gone at once, so its own image of the name wins, whenever it adds it.)
+    // Then the limit of 10 s: the tiles of the new style never come, so the map is at rest, and in the second run a filter changes every 2 s.
+    await page.route('**/test-5718/hang/**', () => {});
+    const own = await page.evaluate(async mode => {
+        const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), wait = ms => new Promise(res => setTimeout(res, ms)), icon = c => `<svg xmlns="http://www.w3.org/2000/svg" width="60" height="60"><rect width="60" height="60" fill="${c}"/></svg>`, out = {};
+        const style = (color, images, more = []) => ({version: 8, ...images && {metadata: {'map-jr:images': images}}, sources: {spot: {type: 'geojson', data: {type: 'Point', coordinates: [0, 0]}}, ...more.length && {hang: {type: 'vector', tiles: [location.origin + '/test-5718/hang/{z}/{x}/{y}.pbf']}}},
+            layers: [{id: 'bg', type: 'background', paint: {'background-color': color, 'background-color-transition': {duration: 0}}}, ...more, {id: 'spot', type: 'symbol', source: 'spot', layout: {'icon-image': 'pin', 'icon-allow-overlap': true}}]});
+        const make = async () => {
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:200px;height:150px;z-index:100'}));
+            const m = new mod.Map({container: el, renderer: mode, attributionControl: false, center: [0, 0], zoom: 1, style: style('#ffffff', {pin: icon('#ff0000')})});
+            const g = Object.assign(document.createElement('canvas'), {width: 1, height: 1}).getContext('2d', {willReadFrequently: true}), c = m.getCanvas();
+            const read = () => { g.clearRect(0, 0, 1, 1); g.drawImage(c, c.width >> 1, c.height >> 1, 1, 1, 0, 0, 1, 1); return '#' + [...g.getImageData(0, 0, 1, 1).data.slice(0, 3)].map(n => n.toString(16).padStart(2, '0')).join(''); };
+            // (The main thread clears its drawing buffer after a frame, so the color is read in the `render` event there. No frame is asked for.)
+            let last = '';
+            m.on('render', () => { if (m.renderer !== 'worker') last = read(); });
+            const color = () => m.renderer === 'worker' ? read() : last;
+            await m.once('idle');
+            const until = async (v, n = 100) => { for (let i = 0; i < n && color() !== v; i++) await wait(100); return color(); };
+            return {m, color, until, end: () => { m.remove(); el.remove(); }};
+        };
+        const add = m => { if (!m.hasImage('pin')) m.addImage('pin', {width: 60, height: 60, data: new Uint8Array(Array.from({length: 3600}, () => [0, 255, 0, 255]).flat())}); };
+        for (const when of ['task', 'styledata', 'style.load']) {
+            const t = await make();
+            if (when !== 'task') t.m.once(when, () => add(t.m));
+            t.m.setStyle(style('#dddddd'));
+            if (when === 'task') add(t.m);
+            await t.m.once('idle');
+            out[when] = await t.until('#00ff00');
+            t.end();
+        }
+        const run = async filters => {
+            const t = await make(), layer = {id: 'h', type: 'fill', source: 'hang', 'source-layer': 'x'};
+            const t0 = performance.now();
+            t.m.setStyle(style('#dddddd', null, [layer]));
+            let gone = 0;
+            for (let i = 0; i < 250 && !gone; i++) { await wait(100); if (t.color() === '#dddddd') gone = performance.now() - t0; if (filters && i % 20 === 19) t.m.setFilter('h', ['==', ['get', 'a'], i]); }
+            const result = gone > 9000;
+            t.end();
+            return result;
+        };
+        out.rest = await run(false);
+        out.filters = await run(true);
+        // (A removal by the page does not wait for the tiles of a new layer: a map at rest would keep the image.)
+        const t = await make();
+        t.m.addSource('hang', {type: 'vector', tiles: [location.origin + '/test-5718/hang/{z}/{x}/{y}.pbf']});
+        t.m.addLayer({id: 'h', type: 'fill', source: 'hang', 'source-layer': 'x'}, 'spot');
+        await wait(1000);
+        t.m.removeImage('pin');
+        out.page = await t.until('#ffffff', 40);
+        t.end();
+        // (A custom layer moves a map of the worker renderer to the main thread: the new engine gets the images of the style.)
+        const moved = await make();
+        moved.m.addLayer({id: 'c', type: 'custom', render() {}});
+        await wait(3000);
+        moved.m.triggerRepaint();
+        await wait(500);
+        out.moved = moved.color();
+        moved.end();
+        return out;
+    }, mode).catch(e => ({error: String(e)}));
+    check(`[${mode}] compat: hasImage() is false for an image of the old style at once, so that the image that the page then adds is drawn, in the same task, in styledata and in style.load (#5718)`,
+        ['task', 'styledata', 'style.load'].every(k => own[k] === '#00ff00'), JSON.stringify(own));
+    check(`[${mode}] compat: an image of the old style goes after 10 s when the tiles of the new style do not come, on a map at rest and with a filter that changes every 2 s, and removeImage() of the page does not wait (#5718)`,
+        own.rest === true && own.filters === true && own.page === '#ffffff', JSON.stringify(own));
+    check(`[${mode}] compat: the images in metadata["map-jr:images"] stay when a custom layer moves the map to the main thread (#5718)`, own.moved === '#ff0000', JSON.stringify(own));
     // #4073: a picture that a template takes in through a slot (`<image href="{{u}}">`, the URL from a feature) is fetched
     // through transformRequest with the kind `Image`, as the other images of the map are.
     {

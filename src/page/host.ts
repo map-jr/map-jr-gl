@@ -1339,10 +1339,8 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
     // does not keep the page busy before the first tiles are requested (#628). `styleCode` is the load of the code.
     let fromStyle: Record<string, ImageInput> = {}, wantedImages = spec.images, styleTurn = 0, asked = new Set<string>(), styleCode: Promise<unknown> | undefined;
     const adding = new globalThis.Map<string, Promise<unknown>>();
-    // The map draws the old style until the engine has the new one, which waits for its sources. `coming`: until then the images of the
-    // old style stay as they are. `spare`: the images of the description that go with the old style (#5718).
-    let coming = false;
-    const spare = new Set<string>();
+    // The images that both the old style and the new one have, until the engine has the new style: the map draws the old one until then (#5718).
+    let again: string[] | undefined;
     let drawing = 0; // the images that are loaded or drawn now
     const absolute = (faces: FontFaces | undefined) => { const out: FontFaces = {}; for (const f of fontFaces(faces, document.baseURI)) ((out[f.name!] ??= []) as {url: string; 'unicode-range'?: string[]}[]).push({url: f.src, ...(f.unicodeRange ? {'unicode-range': f.unicodeRange.split(', ')} : {})}); return out; };
     /** An error of the map, which `onError` gets. (After `destroy()` nothing hears it.) */
@@ -1368,7 +1366,14 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         fromStyle = {};
         asked = new Set();
         adding.clear();
-        coming = true;
+        // (The images of the style before that the new one does not have go. The engine draws them until the new style is drawn, #5718.
+        // Those that both have, and that the map has, stay until the engine has the new style, and get its pictures then.)
+        again = [];
+        for (const name of [...images.keys()]) {
+            if (Object.hasOwn(wantedImages ?? {}, name)) continue;
+            if (given != null && Object.hasOwn(given as object, name) && map.hasImage(name)) again.push(name);
+            else { images.delete(name); map._forgetImage(name); }
+        }
         styleCode = given == null ? undefined : import('../style/style-images.ts').then(m => {
             if (!alive || turn !== styleTurn) return;
             fromStyle = m.styleImages(style, message => fail(new Error(message)), asked, map.styleBase);
@@ -1674,7 +1679,7 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
     };
     map.on('styledata', giveData);
     // (A map with plugins fires no `styledata` for a new style that changes nothing: there `idle` comes alone.)
-    for (const type of ['styledata', 'idle']) map.on(type, () => { if (coming) swapImages(); });
+    for (const type of ['styledata', 'idle']) map.on(type, () => { if (again) addAgain(); });
     // (The geolocate control of the main API follows a live point of its own, #4364: its end is not the end of `follow`.
     // A new `follow` of the description that replaces the old one is not an end either: `own` is set while it is sent.)
     let own = false;
@@ -1796,13 +1801,13 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         const wanted: Record<string, ImageInput> = {};
         for (const name of asked) if (Object.hasOwn(fromStyle, name)) wanted[name] = fromStyle[name];
         Object.assign(wanted, wantedImages);
-        for (const name of images.keys()) if (!coming && !spare.has(name) && !Object.hasOwn(wanted, name)) { images.delete(name); map.removeImage(name); }
+        for (const name of images.keys()) if (!Object.hasOwn(wanted, name) && !again?.includes(name)) { images.delete(name); map.removeImage(name); }
         for (const name in wanted) {
             const v = wanted[name], key = imageKey(v);
             if (images.has(name) && images.get(name) === key) continue;
             // (The map keeps the old image until the new one is there, and `idle` waits for the new one: a frame that came before that had no icon and ended in `idle`, #5520.)
             const had = images.has(name);
-            if (had && coming && !Object.hasOwn(wantedImages ?? {}, name)) continue;
+            if (had && again && !Object.hasOwn(wantedImages ?? {}, name)) continue;
             if (had) map._redraw(name);
             images.set(name, key);
             const spec = v && typeof v === 'object' && 'image' in v ? v : null;
@@ -1821,16 +1826,13 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         }
         return only && adding.get(only);
     };
-    // The engine has the new style: its images replace those of the old one, and the engine draws an image that goes until the new style is drawn.
-    const swapImages = () => {
+    // The engine has the new style: the images that both styles have get the pictures of the new one.
+    const addAgain = () => {
         const turn = styleTurn;
         void Promise.resolve(styleCode).then(() => {
-            if (!alive || !coming || turn !== styleTurn) return;
-            coming = false;
-            // (Another style can be on its way already: the images of the description wait for that one.)
-            if (styled) spare.clear();
-            // (The engine does not ask for an image that it has. One that did not load, or not yet, is asked for again by the layers of the new style.)
-            for (const name of images.keys()) if (!Object.hasOwn(wantedImages ?? {}, name) && !spare.has(name)) { if (map.hasImage(name)) asked.add(name); else { images.delete(name); map.removeImage(name); } }
+            if (!alive || !again || turn !== styleTurn) return;
+            for (const name of again) asked.add(name);
+            again = undefined;
             putImages();
         });
     };
@@ -1857,7 +1859,12 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         }
         // (After a new style the data waits for the `styledata` event: the engine must have the new style first.)
         const restyled = !!before && (map.styleFailed && !styled || differ(next.style, before.style) && !(styled && editStyle(next.style, before.style, before, differ)) || (['sources', 'layers', 'terrain'] as const).some(k => differ(next[k], before[k])) && !(styled && edit(parts(next), parts(before), differ)) || differ(next.sprite, before.sprite) && !styled);
-        if (restyled) { for (const name in before.images) spare.add(name); state.set({idle: false}); sent.clear(); restyle(next); }
+        if (restyled) {
+            // (An image of the description that goes with a new style stays in the picture until that style is drawn, #5718. An
+            // update() that keeps a style that is on its way or has failed takes it out at once.)
+            if (styled || differ(next.style, before.style)) for (const name in before.images) if (!Object.hasOwn(next.images ?? {}, name) && images.delete(name)) map._forgetImage(name);
+            state.set({idle: false}); sent.clear(); restyle(next);
+        }
         else {
             // (A changed `sky`, `light` or `transition` goes to the style that the map has, without a new style. Before the
             // style has loaded, `restyle` puts the field of the last description into it; #4136.)

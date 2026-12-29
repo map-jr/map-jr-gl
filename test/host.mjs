@@ -7256,6 +7256,21 @@ for (const renderer of renderers) {
         }, renderer).catch(e => ({error: String(e)}));
         check(`[${renderer}] a new style that waits for a source leaves the old one its images until it is drawn, and removes them then (#5718)`,
             Object.keys(swaps).length === 5 && Object.entries(swaps).every(([name, v]) => v === `#ff0000 false #0000ff load true ${name === 'same name'}`), JSON.stringify(swaps));
+        // (A new style that fails keeps no image of the description that the same or a later update() takes out.)
+        const failed = await page.evaluate(async renderer => {
+            const t = window.t, wait = ms => new Promise(r => setTimeout(r, ms)), icon = '<svg xmlns="http://www.w3.org/2000/svg" width="60" height="60"><rect width="60" height="60" fill="#ff0000"/></svg>', out = {};
+            const style = {version: 8, sources: {spot: {type: 'geojson', data: {type: 'Point', coordinates: [0, 0]}}}, layers: [{id: 'spot', type: 'symbol', source: 'spot', layout: {'icon-image': 'old', 'icon-allow-overlap': true}}]};
+            for (const [name, ...updates] of [['later', {old: icon}, {}], ['same', {}]]) {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:200px;height:150px'}));
+                const base = {renderer, attribution: false, initialView: {center: [0, 0], zoom: 1}, onError: () => {}}, h = t.lib.createMap(el, {...base, style, images: {old: icon}});
+                await t.idle(h, 20000);
+                for (const images of updates) { h.update({...base, style: '/test-5718/no-such-style.json', images}); await wait(500); }
+                out[name] = [h._map.hasImage('old'), (await h.queryFeatures({layers: ['spot']})).length].join(' ');
+                h.destroy(); el.remove();
+            }
+            return out;
+        }, renderer).catch(e => ({error: String(e)}));
+        check(`[${renderer}] after a new style that fails, an image that update() took out of images is gone (#5718)`, failed.later === 'false 0' && failed.same === 'false 0', JSON.stringify(failed));
         // #3109: the template is drawn while the image of the style is held back. The image is released after the template
         // shows, and the icon must change to it (an icon buffer that drew a later name of a `coalesce` waits for the earlier ones).
         let release;
