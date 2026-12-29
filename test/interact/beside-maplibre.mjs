@@ -211,6 +211,82 @@ export default async function besideMapLibre({page, mode}) {
         await page.unroute(missing);
     }
 
+    // #5745: a URL that fails leaves the source with the data that it had: while the first style still loads, right after `addSource`, with a change of
+    // the style before the answer, and when the data before it is a URL that has not answered yet.
+    {
+        const answers = `${origin}/no-such-5745-*`, cors = {'access-control-allow-origin': '*'}, asked = {};
+        await page.route(answers, async route => {
+            const [, name, ms] = /5745-(\w+)-(\d+)/.exec(route.request().url());
+            asked[name] = (asked[name] ?? 0) + 1;
+            await new Promise(r => setTimeout(r, +ms));
+            const features = Array.from({length: +name.slice(2) || 0}, () => ({type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: [0, 0]}}));
+            await route.fulfill(name.startsWith('bad') ? {status: 404, body: 'none', headers: cors} : {status: 200, contentType: 'application/json', body: JSON.stringify({type: 'FeatureCollection', features}), headers: cors}).catch(() => {}); // (the page aborts the request of an older call)
+        });
+        const r = await beside(page, mode, async ({ready, wait}) => {
+            const url = name => `${location.origin}/no-such-5745-${name}`, one = {type: 'FeatureCollection', features: [{type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: [0, 0]}}]};
+            const layer = {id: 'p', type: 'circle', source: 'p', paint: {'circle-radius': 9}}, bg = {id: 'bg', type: 'background'}, out = {};
+            const run = async (name, first, calls, how, more) => {
+                const p = {type: 'geojson', data: first, ...more}, set = m => { for (const c of calls) m.getSource('p').setData(url(c)); };
+                let loads = 0, failed = 0;
+                const watch = m => { m.on('load', () => loads++); m.on('error', () => failed++); };
+                let m;
+                if (how === 'early') m = await ready({style: {version: 8, sources: {p, slow: {type: 'geojson', data: url('ok1-500')}}, layers: [bg, layer]}}, async m => { watch(m); while (!m.getSource('p')) await wait(5); set(m); });
+                else {
+                    m = await ready({}, watch); m.addSource('p', p); m.addLayer(layer);
+                    if (how !== 'added') await new Promise(r => m.once('idle', r));
+                    // (A listener of `error` sets a URL that fails too.)
+                    if (how === 'fallback') m.once('error', () => m.getSource('p').setData(url('bad2-20')));
+                    set(m);
+                    // (The source is removed and added again while its requests are on the way: nothing of the source before is left.)
+                    if (how === 'removed') { m.removeLayer('p'); m.removeSource('p'); m.addSource('p', {type: 'geojson', data: url(calls.at(-1))}); m.addLayer(layer); m.getSource('p').setData(url(calls.at(-1))); }
+                    if (how === 'layer') m.addLayer({...layer, id: 'q'});
+                }
+                for (let i = 0; i < 200 && !failed; i++) await wait(50);
+                for (let i = 0; i < 200 && !m.loaded(); i++) await wait(50);
+                const count = async id => { const f = await m.queryRenderedFeatures([200, 150], {layers: [id]}); return f[0]?.properties.point_count ?? f.length; }, had = await count('p');
+                // (A change of the style sends the data of the source again.)
+                m.addLayer({...layer, id: 'z'});
+                await new Promise(r => m.once('idle', r));
+                out[name] = [had, await count('z'), loads, failed, m.loaded()];
+            };
+            const two = {type: 'FeatureCollection', features: [one.features[0], one.features[0]]};
+            await run('early, object', one, ['bad-50'], 'early');
+            await run('early, URL', url('ok1-200'), ['bad-20'], 'early');
+            await run('early, cluster', two, ['bad-50'], 'early', {cluster: true});
+            await run('added, object', one, ['bad-50'], 'added');
+            await run('added, URL', url('ok1-200'), ['bad-20'], 'added');
+            await run('loaded, new layer', one, ['bad-200'], 'layer');
+            await run('loaded, the second fails', one, ['ok2-100', 'bad-20'], 'loaded');
+            await run('loaded, the fallback fails too', one, ['bad1-20'], 'fallback');
+            await run('removed and added again', one, ['ok3-2000', 'bad3-300'], 'removed');
+            return out;
+        });
+        // (MapLibre GL JS clusters two points into one circle: `point_count`.)
+        const want = {'early, object': 1, 'early, URL': 1, 'early, cluster': 2, 'added, object': 1, 'added, URL': 1, 'loaded, new layer': 1, 'loaded, the second fails': 2, 'loaded, the fallback fails too': 1, 'removed and added again': 0};
+        // (Each URL that fails is one error and one request: `bad1` is asked once by each library.)
+        const ok = out => Object.entries(want).every(([name, n]) => String(out?.[name]) === String([n, n, 1, name === 'loaded, the fallback fails too' ? 2 : 1, true])) && asked.bad1 === 2;
+        // (Only the data: the first `idle` of MapLibre GL JS after `addLayer` can come before the new layer has its tiles.)
+        const reference = Object.entries(want).every(([name, n]) => r.maplibre?.[name]?.[0] === n);
+        check(`[${mode}] maplibre-compat: setData() with a URL that fails leaves the source with its data, before and after load (#5745)`, ok(r.compat) && reference, JSON.stringify({...r, asked}));
+        // The main API: `data` changes to a URL that fails before the style has loaded, together with a new layer.
+        const main = await page.evaluate(async renderer => {
+            const {createMap} = await import('/dist/map-jr-gl.js'), errors = [], el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px'}));
+            const url = name => `${location.origin}/no-such-5745-${name}`, p = {type: 'geojson', data: {type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: [0, 0]}}};
+            const layer = {id: 'p', type: 'circle', source: 'p', paint: {'circle-radius': 9}}, style = {version: 8, sources: {p, slow: {type: 'geojson', data: url('ok1-500')}}, layers: [layer]};
+            const d = {renderer, initialView: {center: [0, 0], zoom: 3}, onError: e => errors.push(e.message ?? e.error?.message), style}, map = createMap(el, d);
+            const settled = async n => { for (let i = 0; i < 200 && !(errors.length >= n && map.state.get().idle); i++) await new Promise(r => setTimeout(r, 50)); return (await map.queryFeatures({x: 200, y: 150}, {layers: ['p']})).length; };
+            await new Promise(r => setTimeout(r, 50));
+            map.update({...d, data: {p: url('bad-50')}});
+            const early = await settled(1);
+            map.update({...d, data: {p: url('bad-60')}, style: {...style, layers: [layer, {...layer, id: 'q'}]}});
+            const late = await settled(2), idle = map.state.get().idle;
+            map.destroy(); el.remove();
+            return {early, late, idle, errors};
+        }, mode).catch(e => ({errors: [e.message]}));
+        check(`[${mode}] main API: a URL in data that fails leaves the source with its data, before and after load (#5745)`, main.early === 1 && main.late === 1 && main.idle && main.errors.every(e => e.includes('HTTP 404')), JSON.stringify(main));
+        await page.unroute(answers);
+    }
+
     // #5492: with `offset` and no center, the place at that distance from the center of the view stays there.
     {
         const r = await beside(page, mode, async ({ready}) => {
