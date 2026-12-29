@@ -2740,6 +2740,7 @@ export class Map {
         // (Data that comes before the engine is there waits: `start` sets `resolved` once its URLs have answered, and a worker that cannot draw loses what it got, #5818.)
         if (!this.ready) return;
         const sent = this.geoSent ??= geoOf(this.resolved);
+        let left = false;
         // (Data from `setData` is always sent, also the same object again: it can have changed in place.)
         // One update of each source is on its way to the tile workers at a time, and a newer one replaces the one that
         // waits, as in MapLibre GL JS. Without this, a page that sets data in each frame fills the queue of a worker
@@ -2748,6 +2749,8 @@ export class Map {
             if (this.geoBusy.has(source)) continue;
             this.geoPending.delete(source);
             if (!this.rawStyle?.sources[source]) continue;
+            // (The engine does not have a source whose first URL failed, nor its layers: a change of the style brings both, with this data, #5795.)
+            if (!this.resolved?.sources[source]) { left = true; continue; }
             this.geoBusy.add(source);
             // (An engine in a worker gets the data as JSON text and passes it on to the tile workers. A
             // structured clone of the objects would be read in the engine and written as text there again; #2981.
@@ -2763,6 +2766,7 @@ export class Map {
             // (A new engine, after a fall back or a restart, starts with `resolved`: it must have this data; #852.)
             if (src?.type === 'geojson') this.resolved.sources[source] = {...src, data: d};
         }
+        if (left) this.restyle(true);
     }
     /**
      * The data of each GeoJSON source that the engine has, and its options as text. `undefined`: as in `resolved` (the
