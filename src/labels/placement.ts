@@ -914,6 +914,8 @@ class IconInput {
     gpad: number | readonly number[] | undefined = undefined;
     /** The pixels of a tile unit at the size of the layout (see `Cut`). */
     unit = 0;
+    /** The place of the icon in the last collision box of `screenBox`. */
+    spot!: IconSpot;
 }
 /** Where the icon of a label goes and its size (see `iconAt`). */
 interface IconSpot { ix: number; iy: number; iw: number; ih: number; gx?: number[]; gy?: number[] }
@@ -1074,7 +1076,7 @@ function laidOut(S: IconInput, fit: string, back: number, cx: number, cy: number
  * columns of vertical text (`up`) are fitted before they turn a quarter clockwise, and the icon turns with them. `k`: the pixels of a tile unit (see `Cut`).
  */
 function screenBox(S: IconInput, fit: string, up: boolean, cx: number, cy: number, sx: number, sy: number, w: number, h: number, turn: number, pad: number | readonly number[], k: number): Box {
-    const q = up ? Math.PI / 2 : 0, f = laidOut(S, fit, q, cx, cy, up ? h : w, up ? w : h), a = S.l.icon!.rotate * Math.PI / 180 + q + turn, c = Math.cos(a), s = Math.sin(a);
+    const q = up ? Math.PI / 2 : 0, f = S.spot = laidOut(S, fit, q, cx, cy, up ? h : w, up ? w : h), a = S.l.icon!.rotate * Math.PI / 180 + q + turn, c = Math.cos(a), s = Math.sin(a);
     const X = S.ax + S.move[0], Y = S.ay + S.move[1], x = f.ix - X, y = f.iy - Y;
     return boxAround(X + sx + x * c - y * s, Y + sy + x * s + y * c, f.iw, f.ih, a, pad, turn, undefined, [X + sx, Y + sy, k]);
 }
@@ -1580,7 +1582,8 @@ export function* placing(
                     const onLine = line && !ic.upright && !(fitted && l.upright);
                     const angle = (ic.upright ? 0 : !line ? turnOfMap : onLine ? along : ic.flat ? north : 0) + rot, ga = angle - (onLine ? lineAngle - l.angle! : turnOfMap);
                     let spot!: IconSpot, drawn!: ReturnType<typeof turnTo>, box: Box;
-                    if (fitted) box = flat && textBox || around && l.flat ? fittedBox(S, fit, ip, (textBox ? ux : fx * K) * fgk, (textBox ? uy : fy * K) * fgk, w * K * fgk, h * K * fgk)
+                    const onGround = flat && !!textBox || around && l.flat;
+                    if (fitted) box = onGround ? fittedBox(S, fit, ip, (textBox ? ux : fx * K) * fgk, (textBox ? uy : fy * K) * fgk, w * K * fgk, h * K * fgk)
                         : list ? screenBox(S, fit, up, 0, 0, ((tx - ax - m[0]) * K + vx) * fk, ((ty - ay - m[1]) * K + vy) * fk, w * K * fk, h * K * fk, bt, ipad!, unit * ip)
                         : screenBox(S, fit, up, fx * K * fk, fy * K * fk, 0, 0, w * K * fk, h * K * fk, bt, ipad!, unit * ip);
                     else {
@@ -1633,7 +1636,8 @@ export function* placing(
                                 v = follows && iflat ? ratio / tk : 0; back = ga - l.rotate - (l.upright ? -north : 0);
                                 if (follows) { S.q = tq; S.move = m; if (!iflat) { S.ax = tx; S.ay = ty; S.move = NO_MOVE; } }
                             }
-                            spot = laidOut(S, fit, back, sx * v, sy * v, up ? th : tw, up ? tw : th);
+                            // (The usual icon has the place of its collision box.)
+                            spot = !onGround && !list && !over && K === 1 && gs === ip ? S.spot : laidOut(S, fit, back, sx * v, sy * v, up ? th : tw, up ? tw : th);
                             drawn = turnTo(S, angle, ga, spot.ix, spot.iy, spot.iw, spot.ih, iflat);
                         }
                         icon = {x: drawn.bx, y: drawn.by, w: spot.iw, h: spot.ih, angle: drawn.ang, frame: drawn.iframe, merc: drawn.merc, fixedSize: L.fixedSize, img: meta, custom: meta.custom, name: ic.name, gx: spot.gx, gy: spot.gy, tt: follows ? undefined : itt, move: follows ? undefined : move, depth: iq ? idep : undefined, opacity: ic.opacity, color: meta.sdf ? ic.color : undefined, k: S.isize / meta.pixelRatio};
