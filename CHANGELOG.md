@@ -7,6 +7,87 @@ number, and its entry starts with a section "Breaking changes". See
 `#12` is a link to pull request 12. A change without a number comes from before 2026-11-11, when the repository had
 no pull requests.
 
+## 0.18.3 (2026-12-29)
+
+This entry covers the changes after 0.18.2 (the tag `v0.18.2`). It has only fixes, and no breaking changes. A map can
+look different on the globe between zoom 3 and 4, at the labels of large lakes, and at icons that `icon-text-fit` fits
+to their text. Some queries return other features, and a click of `@map-jr/map-jr-gl/maplibre-compat` can come later
+than before. A map downloads between 2 and 3 KB more.
+
+### Fixed
+
+- Both entries, the globe: from zoom 3 to 4, the map shows the cities and the detail of its zoom level. Before, most
+  cities were missing at zoom 3. The globe loads more tiles there: 16 vector tiles in one view at zoom 3, where it
+  loaded 4. For the faster start of before, start the map below zoom 3 ([#5774]).
+- Both entries, labels: when the map is zoomed in past the `maxzoom` of a vector source, a lake or another polygon that
+  is wider than 1024 pixels or taller than 768 pixels has a label for each part. Before, it had one label, which was
+  often outside the view. The new labels take space, so another label can disappear. For one label at a fixed place, use
+  a source of points ([#5776]).
+- `@map-jr/map-jr-gl/maplibre-compat`, taps in Safari: a `click` listener that queries the features under a tap no
+  longer misses them when the map has rested for some seconds. In every browser, `click` and `contextmenu` now wait up
+  to 1.1 s for these features when the tiles of the view have loaded, where they waited 0.3 s. A click whose features
+  are there comes at once. Clicks that wait keep their order, and none comes after `remove()` ([#5757]).
+- Both entries, queries on the globe: `querySourceFeatures`, and `querySource` without a place, read the tiles that the
+  map draws. Before, a query below zoom 5 loaded other tiles and left out data that was on the map. Below the `minzoom`
+  of the source, they now return nothing ([#5771]).
+- Both entries, queries: on a tilted map and on a tilted globe, a query at a point is faster when a layer has icons that
+  turn with the map. In one test at a pitch of 60, it takes 2 ms, where it took 64. On a map with a roll, a query also
+  finds icons near the horizon that it missed ([#5749]).
+- Both entries, labels: the size and the place of an icon that `icon-text-fit` fits to its text are nearer to those in
+  MapLibre GL JS. On a tilted map, such an icon lies on the ground when it is aligned with the map, where it faced the
+  screen. To keep it facing the screen, set `icon-pitch-alignment` to `viewport`. An icon can also move on a turned map,
+  with `text-rotate`, `icon-rotate` or `icon-offset`, with a different padding on each side, and along a line with
+  `text-anchor` or `text-offset`. Labels that collide can change. `renderToSVG` of `@map-jr/map-jr-gl/server` draws the
+  same ([#5765], [#5805]).
+- Both entries, labels: while the map turns, an icon whose rotation alignment differs from that of its text turns by its
+  own alignment. A query can miss a part of such an icon when it is fitted to its text, as in MapLibre GL JS. For a
+  query that finds the whole icon, give the icon and the text the same rotation alignment ([#5805]).
+- Both entries, a new style: the images in `metadata["map-jr:images"]` of the old style stay on the map until the new
+  style is drawn, and so do the `images` that the same `update` takes out. Before, their icons disappeared while the new
+  style loaded. When the new style names an image that only the old style had, `styleimagemissing` comes later, and
+  still before `idle` ([#5764]).
+- Both entries, GeoJSON: when a new URL for the data of a source fails, the source keeps the data that it had, also
+  before `load` and when the style changes during the request. Before, the source was empty then. When the URL before it
+  had not answered yet, the map uses that one, so a second `error` can come if it fails too ([#5761]).
+- `@map-jr/map-jr-gl/maplibre-compat`, GeoJSON: `updateData` no longer loses its change while the URL of the data loads
+  or after that URL has failed. It changes the data that the map has, and it does not request the URL again. To get a
+  newer file from the server, call `setData` with the URL ([#5794]).
+- Both entries, a new map: `load` comes while your code moves the map and calls `setData` or `triggerRepaint` in each
+  frame. In 0.18.2, it could wait until the calls stopped. With `setData` in each frame, the map can draw the newest
+  data shortly after `load`. Wait for `idle` when you need all of it ([#5739]).
+- Both entries, a map that is removed: `remove` and `destroy` end the requests of the map that have no answer yet, so
+  the next map of the page does not wait for them. In one test with a slow tile server, the next map was ready after
+  half a second, where it took 9.8 s. A component that is removed while its data loads and is then mounted again
+  requests the data again ([#5743], [#5752]).
+- Both entries, `addProtocol`: when two maps share a source object, the second map gets its data when the first one is
+  removed during the request. Before, it got an error and no data. A request of `loadImage` through a protocol also goes
+  on after `remove()` ([#5751]).
+- Both entries, a projection of `vertical-perspective`: a steep view of a raster source with tiles of 256 pixels is
+  sharp near the camera. Before, some views were drawn from a few tiles of a far lower zoom level. Such a view now loads
+  more tiles ([#5792]).
+- Both entries, speed: a steep view of the globe that ends just before the horizon loads fewer tiles. In one test, a
+  turn of New York with 3D terrain made 18 requests, where it made 36 ([#5803]).
+- Both entries, speed: a map that draws in a worker loses fewer frames when your code listens to `render`. In one test
+  on a Galaxy S21, it missed 9 of about 3,480 frames, where it missed 65 ([#5775]).
+
+[#5739]: https://github.com/map-jr/map-jr-gl/pull/5739
+[#5743]: https://github.com/map-jr/map-jr-gl/pull/5743
+[#5749]: https://github.com/map-jr/map-jr-gl/pull/5749
+[#5751]: https://github.com/map-jr/map-jr-gl/pull/5751
+[#5752]: https://github.com/map-jr/map-jr-gl/pull/5752
+[#5757]: https://github.com/map-jr/map-jr-gl/pull/5757
+[#5761]: https://github.com/map-jr/map-jr-gl/pull/5761
+[#5764]: https://github.com/map-jr/map-jr-gl/pull/5764
+[#5765]: https://github.com/map-jr/map-jr-gl/pull/5765
+[#5771]: https://github.com/map-jr/map-jr-gl/pull/5771
+[#5774]: https://github.com/map-jr/map-jr-gl/pull/5774
+[#5775]: https://github.com/map-jr/map-jr-gl/pull/5775
+[#5776]: https://github.com/map-jr/map-jr-gl/pull/5776
+[#5792]: https://github.com/map-jr/map-jr-gl/pull/5792
+[#5794]: https://github.com/map-jr/map-jr-gl/pull/5794
+[#5803]: https://github.com/map-jr/map-jr-gl/pull/5803
+[#5805]: https://github.com/map-jr/map-jr-gl/pull/5805
+
 ## 0.18.2 (2026-12-28)
 
 This entry covers the changes after 0.18.1 (the tag `v0.18.1`). It has only fixes, and no breaking changes. A map can

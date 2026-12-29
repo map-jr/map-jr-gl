@@ -238,16 +238,16 @@ A page without a build step can load the library from a URL.
 <meta charset="utf-8" />
 <link
   rel="modulepreload"
-  href="https://unpkg.com/@map-jr/map-jr-gl@0.18.2/dist/map-jr-gl-host-CeWGdKzu.js"
+  href="https://unpkg.com/@map-jr/map-jr-gl@0.18.3/dist/map-jr-gl-host-BnXA1ixV.js"
 />
 <link
   rel="modulepreload"
-  href="https://unpkg.com/@map-jr/map-jr-gl@0.18.2/dist/map-jr-gl-map-DWc3Wq1l.js"
+  href="https://unpkg.com/@map-jr/map-jr-gl@0.18.3/dist/map-jr-gl-map-0S30ZJNy.js"
 />
 <div id="map" style="height: 400px"></div>
 <script type="module">
   const {createMap} = await import(
-    'https://unpkg.com/@map-jr/map-jr-gl@0.18.2/dist/map-jr-gl.js'
+    'https://unpkg.com/@map-jr/map-jr-gl@0.18.3/dist/map-jr-gl.js'
   );
 
   createMap('map', {
@@ -264,7 +264,7 @@ A page without a build step can load the library from a URL.
 <meta charset="utf-8" />
 <script
   type="module"
-  src="https://unpkg.com/@map-jr/map-jr-gl@0.18.2/dist/element.js"
+  src="https://unpkg.com/@map-jr/map-jr-gl@0.18.3/dist/element.js"
 ></script>
 
 <map-jr
