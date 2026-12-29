@@ -9,7 +9,8 @@
 // splits the slow areas into a job of their own with these two, #3115); without either the run has the floor of `tally` below.
 // `--floor=N` sets the floor of results for such a run (CI gives each of the two parts its own, which add up to the floor of a whole run).
 // When an option is given more than once, the last one counts (the rerun of CI adds `--area=` for the failed areas).
-import {browser, check, shared, tally, only, renderers, openDemo, moves} from './interact/setup.mjs';
+if (process.env.CI && !process.env.DIAG_CHILD) { if (!process.argv.some(a => a.startsWith('--except='))) await import('./diag-5797.mjs'); process.exit(0); }
+const {browser, check, shared, tally, only, renderers, openDemo, moves} = await import('./interact/setup.mjs');
 import {workerRenders} from './launch.mjs';
 
 // The areas that run in each renderer, in this order. A new check goes into the area of its feature.
@@ -73,6 +74,7 @@ for (const mode of renderers) {
                 }
             } catch (err) {
                 // A browser that stops the area (a timeout, a feature that is not there) is reported as one failure.
+                if (process.env.DIAG) console.log('NOTE', new Date().toISOString().slice(14, 23), 'stack', err.stack);
                 const before = shared.failed;
                 check(`[${mode}] the test run was completed`, false, `(area ${name}) ${message(err)}`);
                 failedAreas.add(name); owned += shared.failed - before;

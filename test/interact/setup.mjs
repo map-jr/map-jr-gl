@@ -1,6 +1,6 @@
 // The shared part of the browser checks of test/interact.mjs: the browser, the demo server, the result lines and the
 // helpers that the areas of test/interact/ import. Each area is a function that test/interact.mjs calls.
-import {launch, browserName} from '../launch.mjs';
+import {launch, browserName, patchWorkersOn} from '../launch.mjs';
 import {watchdog} from '../watchdog.mjs';
 import {guard} from '../suite-guard.mjs';
 import {trackMoves} from '../worker-moves.mjs';
@@ -9,11 +9,31 @@ import {trackMoves} from '../worker-moves.mjs';
 export const out = process.argv.slice(2).find(a => !a.startsWith('--')) || '.cache/shots';
 export const browser = await launch();
 export const origin = `http://localhost:${process.env.PORT || 8080}`; // (the demo server; PORT lets two runs use two servers)
+if (process.env.DIAG) { // DIAGNOSTIC of #5797, not for a merge
+    const np = browser.newPage.bind(browser); let k = 0;
+    const stamp = () => new Date().toISOString().slice(14, 23);
+    const inWorker = `if (typeof OffscreenCanvas !== 'undefined') { const born = Math.round(performance.timeOrigin % 1e7), say = (...a) => console.log('NOTE W' + born, Math.round(performance.now()), ...a);
+        let engine = false;
+        const P = WebGL2RenderingContext.prototype;
+        for (const name of Object.getOwnPropertyNames(P)) { const d = Object.getOwnPropertyDescriptor(P, name); if (typeof d.value !== 'function') continue; const f = d.value;
+            P[name] = function (...a) { const t = performance.now(), r = f.apply(this, a), took = performance.now() - t; if (took > 150) say('slow', name, Math.round(took)); return r; }; }
+        for (const name of ['getContext', 'convertToBlob']) { const f = OffscreenCanvas.prototype[name]; OffscreenCanvas.prototype[name] = function (...a) { engine = true; const t = performance.now(), r = f.apply(this, a), took = performance.now() - t; if (took > 50 || name === 'convertToBlob') say('call', name, Math.round(took)); if (r?.then) r.then(() => say('done', name, Math.round(performance.now() - t))); return r; }; }
+        const raf = self.requestAnimationFrame; let asked = 0;
+        if (raf) self.requestAnimationFrame = f => { const t = performance.now(); return raf(at => { const w = performance.now() - t; if (w > 150) say('raf late', Math.round(w)); f(at); }); };
+        let last = performance.now(); setInterval(() => { const n = performance.now(); if (engine && n - last > 600) say('timer late', Math.round(n - last)); last = n; }, 250); }`;
+    browser.newPage = async (...a) => { const page = await np(...a), id = ++k;
+        page.on('console', m => { const t = m.text(); if (t.startsWith('NOTE')) console.log(`NOTE ${stamp()} p${id}${t.slice(4, 200)}`); else if (/E798|E10022/.test(t)) console.log(`NOTE ${stamp()} p${id} ${t.slice(0, 160)}`); });
+        await patchWorkersOn(page, inWorker);
+        await page.route(/\/dist\/map-jr-gl(-maplibre-compat)?\.js$/, r => r.fulfill({contentType: 'text/javascript', body: `export * from '${new URL(r.request().url()).pathname.replace('.js', '.dev.js')}';`}));
+        await page.addInitScript(() => { globalThis.__mapJrDebug = {length: 0, push: e => { console.log('NOTE', e[0], e[1], JSON.stringify(e[2])); }};
+            let last = performance.now(); setInterval(() => { const n = performance.now(); if (n - last > 600) console.log('NOTE page timer late', Math.round(n), Math.round(n - last)); last = n; }, 250); });
+        return page; };
+}
 /** What the areas share over the renderers: the count of failures. */
 export const shared = {failed: 0};
 /** The moves of worker maps to the main thread that the watch makes: a check named [worker] during one fails and says so (#4549). */
 export const moves = trackMoves(browser);
-export const check = (name, ok, detail = '') => { [ok, detail] = moves.result(name, ok, detail); console.log(`${ok ? 'PASS' : 'FAIL'}  ${name} ${detail}`); if (!ok) shared.failed++; counted(); finished(name); };
+export const check = (name, ok, detail = '') => { [ok, detail] = moves.result(name, ok, detail); console.log(`${ok ? 'PASS' : 'FAIL'}  ${name} ${detail}`); if (process.env.DIAG) console.log(`NOTE ${new Date().toISOString().slice(14, 23)} check ${name.slice(0, 90)}`); if (!ok) shared.failed++; counted(); finished(name); };
 const finished = watchdog(browser, message => { console.log(`FAIL  ${message}`); shared.failed++; });
 const {counted, tally} = guard(message => { console.log(`FAIL  ${message}`); shared.failed++; });
 export {tally};
