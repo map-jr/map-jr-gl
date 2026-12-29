@@ -1228,6 +1228,30 @@ export default async function compatApi({page, mode, errors, canWorker, workerCa
     check(`[${mode}] compat: an image of the old style goes after 10 s when the tiles of the new style do not come, on a map at rest and with a filter that changes every 2 s, and removeImage() of the page does not wait (#5718)`,
         own.rest === true && own.filters === true && own.page === '#ffffff', JSON.stringify(own));
     check(`[${mode}] compat: the images in metadata["map-jr:images"] stay when a custom layer moves the map to the main thread (#5718)`, own.moved === '#ff0000', JSON.stringify(own));
+    // #5718: an image that the page adds under a name of the new style and that fails late leaves the style its image, as when the page adds none.
+    await page.route('**/test-5718/late.svg', async r => { await new Promise(res => setTimeout(res, 2000)); await r.fulfill({contentType: 'image/svg+xml', body: 'no picture'}); });
+    await page.route('**/test-5718/slow.svg', async r => { await new Promise(res => setTimeout(res, 2000)); await r.fulfill({contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="60" height="60"><rect width="60" height="60" fill="#00ff00"/></svg>'}); });
+    const late = await page.evaluate(async mode => {
+        const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), wait = ms => new Promise(res => setTimeout(res, ms)), icon = c => `<svg xmlns="http://www.w3.org/2000/svg" width="60" height="60"><rect width="60" height="60" fill="${c}"/></svg>`, out = {};
+        const style = (color, images) => ({version: 8, ...images && {metadata: {'map-jr:images': images}}, sources: {spot: {type: 'geojson', data: {type: 'Point', coordinates: [0, 0]}}},
+            layers: [{id: 'bg', type: 'background', paint: {'background-color': color, 'background-color-transition': {duration: 0}}}, {id: 'spot', type: 'symbol', source: 'spot', layout: {'icon-image': 'pin', 'icon-allow-overlap': true}}]});
+        const old = {pin: icon('#ff0000')}, next = {pin: icon('#0000ff')};
+        await Promise.all([['no old image', null, next, 'late'], ['same name', old, next, 'late'], ['name left out', old, {other: icon('#0000ff')}, 'late'], ['first style', undefined, next, 'late'], ['loads', old, next, 'slow']].map(async ([name, from, to, file]) => {
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:200px;height:150px'}));
+            const m = new mod.Map({container: el, renderer: mode, attributionControl: false, center: [0, 0], zoom: 1, style: from === undefined ? style('#dddddd', to) : style('#ffffff', from)});
+            if (from !== undefined) { await m.once('idle'); m.setStyle(style('#dddddd', to)); }
+            await m.addImage('pin', `${location.origin}/test-5718/${file}.svg`).catch(() => {});
+            const color = async () => { const bmp = await createImageBitmap(await m.toBlob()), g = Object.assign(document.createElement('canvas'), {width: 1, height: 1}).getContext('2d'); g.drawImage(bmp, bmp.width >> 1, bmp.height >> 1, 1, 1, 0, 0, 1, 1); return '#' + [...g.getImageData(0, 0, 1, 1).data.slice(0, 3)].map(n => n.toString(16).padStart(2, '0')).join(''); };
+            const want = file === 'slow' ? '#00ff00' : to.pin ? '#0000ff' : '#dddddd';
+            let v = await color();
+            for (let i = 0; i < 100 && v !== want; i++) { await wait(100); v = await color(); }
+            out[name] = `${v === want} ${m.hasImage('pin') === !!to.pin}`;
+            m.remove(); el.remove();
+        }));
+        return out;
+    }, mode).catch(e => ({error: String(e)}));
+    check(`[${mode}] compat: an image of the page that fails late leaves the new style its image of the name, and one that loads late wins (#5718)`,
+        Object.keys(late).length === 5 && Object.values(late).every(v => v === 'true true'), JSON.stringify(late));
     // #4073: a picture that a template takes in through a slot (`<image href="{{u}}">`, the URL from a feature) is fetched
     // through transformRequest with the kind `Image`, as the other images of the map are.
     {

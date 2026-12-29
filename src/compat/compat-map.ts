@@ -1036,7 +1036,12 @@ export class Map extends CoreMap {
             this.animated.set(name, image as StyleImageInterface);
             (image as StyleImageInterface).onAdd?.(this as never, name);
         }
-        if (!gl) return super.addImage(...args);
+        if (!gl) {
+            const added = super.addImage(...args);
+            // (An image of the style of this name was not added while this one loaded: it is added when this one fails, #5718.)
+            added.catch(() => this.imagesFor?.then(put => { if (!this.removed) put?.(name); }));
+            return added;
+        }
         this.webglImages ??= this.onThisThread(m => { this.drawImages = m.webglImages(this, this.animated, () => this.ask(id => ({type: 'glImages', id}))); }).then(() => { if (!this.drawImages) this.webglImages = undefined; });
         const {width, height} = image as StyleImageInterface;
         return super.addImage(name, {width, height, data: new Uint8Array(width * height * 4)}, options);
