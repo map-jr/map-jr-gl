@@ -139,15 +139,21 @@ export const hidden = (tr: Transform, mx: number, my: number, slack = 0, lift = 
  * edges of the screen (a point off the globe gives the nearest point of the horizon, so the visible edge of the globe
  * is in), measured from the center; a pole in view makes the bounds reach it, with all longitudes. With `box` (left,
  * top, right, bottom in pixels) the bounds are those of that rectangle of the screen, for the tiles of a query (#2446).
- * `metres` is the height of what is seen there.
+ * `metres` is the height of what is seen there. `slack`: each side goes out by the largest step between two neighbors of
+ * the points, so that all the ground in the rectangle is in the bounds, also between the points (#5784).
  */
-export function bounds(tr: Transform, [x0, y0, x1, y1] = [0, 0, tr.width, tr.height], metres?: number): [number, number, number, number] {
+export function bounds(tr: Transform, [x0, y0, x1, y1] = [0, 0, tr.width, tr.height], metres?: number, slack?: boolean): [number, number, number, number] {
     const f = frame(tr), w = tr.width, h = tr.height, N = 16;
-    let west = Infinity, east = -Infinity, south = 90, north = -90;
-    for (let i = 0; i <= N; i++) for (const [px, py] of [[x0 + (x1 - x0) * i / N, y0], [x0 + (x1 - x0) * i / N, y1], [x0, y0 + (y1 - y0) * i / N], [x1, y0 + (y1 - y0) * i / N]]) {
+    let west = Infinity, east = -Infinity, south = 90, north = -90, across = 0, along = 0;
+    /** The point before on each side. */
+    const last: number[][] = [];
+    for (let i = 0; i <= N; i++) for (const [k, [px, py]] of [[x0 + (x1 - x0) * i / N, y0], [x0 + (x1 - x0) * i / N, y1], [x0, y0 + (y1 - y0) * i / N], [x1, y0 + (y1 - y0) * i / N]].entries()) {
         const [mx, my] = toMerc(tr, px, py, metres), lat = latFromMerc(my), d = ((lngFromMerc(mx) - tr.lng) % 360 + 540) % 360 - 180;
         west = Math.min(west, d); east = Math.max(east, d); south = Math.min(south, lat); north = Math.max(north, lat);
+        if (slack && i) { across = Math.max(across, Math.abs(d - last[k][0])); along = Math.max(along, Math.abs(lat - last[k][1])); }
+        last[k] = [d, lat];
     }
+    west -= across; east += across; south -= along; north += along;
     for (const pole of [1, -1]) {
         const p = [0, pole, 0], c = clipOf(f, p);
         if (dot(p, f.horizon) + f.horizon[3] < 0 || c[2] <= 0) continue;
