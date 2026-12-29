@@ -1,6 +1,6 @@
 import {heightsChanged} from '../geo/geo.ts';
 import {EngineTransform as Transform} from '../geo/engine-transform.ts';
-import {aboveSeaLevel, EXTENT, MIN_TILE_SIZE, TILE_SIZE, bezier, flatName, flats, globeStops, groundHeight, clamp, demLevel, keepSize, projectionOf, type HeightGrid, type LngLatLike, type TileID} from '../geo/geo.ts';
+import {aboveSeaLevel, EXTENT, MIN_TILE_SIZE, TILE_SIZE, bezier, flatName, flats, globeStops, groundHeight, clamp, demLevel, keepSize, projectionOf, tileOrder, type HeightGrid, type LngLatLike, type TileID} from '../geo/geo.ts';
 import {compileFor, geo, IMAGE_OR, mergeFeatureState, parseColor, pickImage, sizeT, warnOnce, type Feature, type MapStates} from '../style/expr.ts';
 import {VARIANT, variantName} from '../style/markers.ts';
 import {layerRules} from './rules.ts';
@@ -14,7 +14,7 @@ import {checkImage, imageSize, MAX_IMAGE_PIXELS, MAX_TILE_BYTES, readBody} from 
 import {decodeElevation, type DemEncoding} from '../tiles/elevation.ts';
 import type {QuerySet} from '../tiles/query.ts';
 import type {ElevationTile, FeatureStates, Hub, TileBackend, TileRequest} from '../tiles/tiles.ts';
-import {globeBuild, overlaps, type TileGL} from '../tiles/tile.ts';
+import {globeBuild, overlaps, type IconBatch, type LabelSrc, type TileGL} from '../tiles/tile.ts';
 import {newPMCache} from '../tiles/tile-fetch.ts';
 import {isPartFailure, oncePerPart, part, type PartName, type Parts} from './parts.ts';
 import {RARE_LAYERS, hasSpace} from './gl-names.ts';
@@ -3550,12 +3550,6 @@ export class Engine {
     private reaches = new Map<string, {at: string; reach: [number, number, number, number] | null}>();
 
     /**
-     * Gives the icons of a symbol layer that the tiles have in buffers, and that labels avoid (see `IconBatch`), their
-     * space among the labels. They are always shown, so each one gets its space when the placement comes to its layer:
-     * before the labels of that layer and of the layers below it, and after the labels of the layers above it, as for
-     * an icon that is placed.
-     */
-    /**
      * Marks the raster tiles of the view that arrived less than `fade` ms ago, as MapLibre GL JS 6.17 does with
      * `raster-fade-duration`: a tile with a loaded parent or loaded children fades in over them (they are drawn below it
      * with `under`), and a tile at the edge of the view with none fades in over nothing. Another tile shows at once.
@@ -3580,27 +3574,56 @@ export class Engine {
         return out;
     }
 
-    private reserve(grid: CollisionGrid, items: Map<string, RenderItem<GLTile>[]>, only: CompiledLayer, tr: Transform) {
-        const zoom = tr.zoom;
-        for (const L of [only]) {
-            for (const it of items.get(L.source!) ?? []) {
-                const b = it.tile.icons?.[L.id]?.src;
-                if (!b?.avoid) continue;
-                const key = L.source + '|' + it.id.key, old = this.tiles.get(key), images = b.names.map(n => { this.quiet = !old || this.outdated(key, old); try { return this.icon(n); } finally { this.quiet = false; } }), t = sizeT(L.p.iconSize, it.tile.z ?? it.id.z, zoom), pad = L.p.iconPadding.eval(zoom), fixed = L.p.iconSize.dd ? 1 : L.p.iconSize.eval(zoom), turn = L.p.iconRotate.dd ? 0 : L.p.iconRotate.eval(zoom) * Math.PI / 180;
-                for (let i = 0; i < b.name.length; i++) {
-                    const m = images[b.name[i]], x = b.pos[i * 2], y = b.pos[i * 2 + 1];
-                    if (!m || x < it.clip[0] || y < it.clip[1] || x >= it.clip[2] || y >= it.clip[3]) continue;
-                    const [ax, ay, depth] = tr.projectTile(it.id, x, y);
-                    if (ax < -100 || ay < -100 || ax > tr.width + 100 || ay > tr.height + 100) continue;
-                    const k = perspective(tr, depth), size = (b.size ? b.size[i * 2] + (b.size[i * 2 + 1] - b.size[i * 2]) * t : fixed) * k * tr.symbolScale;
-                    // (`icon-padding` is added before the box is turned, as for a placed icon (#1734). The box and its padding have
-                    // the perspective ratio (#2592), also where the drawn icon has none (`L.fixedSize`), as in placement and in
-                    // MapLibre GL JS (#2168).)
-                    const [x0, y0, x1, y1] = this.iconBox(L, m.width / m.pixelRatio, m.height / m.pixelRatio, size, b.rotate ? b.rotate[i] : turn, padBy(pad, k), undefined, this.iconMove(L, (it.id.x + it.id.w * 2 ** it.id.z + x / EXTENT) / 2 ** it.id.z, (it.id.y + y / EXTENT) / 2 ** it.id.z, ax, ay, tr), tr, eastAngle(tr, it.id, x, y));
-                    grid.insert(ax + x0, ay + y0, ax + x1, ay + y1, 0, true);
-                }
-            }
-        }
+    /**
+     * Gives the icons of the symbol layer `L` that the tiles have in buffers, and that labels avoid (see `IconBatch`), their
+     * space in `grid`. They are always shown, and they take their space in the order of MapLibre GL JS, as an icon that is
+     * placed: after the labels of the layers above, tile by tile, and in a tile in the order of the features, or from the
+     * bottom of the screen up with `symbol-z-order` `viewport-y`. The result gives their space to the icons before the label
+     * `l` of the tile `it`, or to all that are left (#5719).
+     */
+    private reserve(grid: CollisionGrid, items: Map<string, RenderItem<GLTile>[]>, L: CompiledLayer, tr: Transform) {
+        const list = (items.get(L.source!) ?? []).filter(it => it.tile.icons?.[L.id]?.src.avoid).sort(tileOrder);
+        if (!list.length) return;
+        const zoom = tr.zoom, byY = L.p.zOrder.eval(zoom) === 'viewport-y', sin = Math.sin(-tr.turn * Math.PI / 180), cos = Math.cos(-tr.turn * Math.PI / 180);
+        // (The place in the order: with `viewport-y` the turned y, as in `placing`, and then the place in the tile.)
+        const place = (x: number, y: number, i: number) => byY ? i - Math.round(sin * x + cos * y) * 2 ** 21 : i;
+        const steps = list.map(it => {
+            const b = it.tile.icons![L.id].src, n = b.name.length;
+            let i = 0, order: Float64Array | undefined, put: ((i: number) => void) | undefined;
+            return (l?: LabelSrc) => {
+                if (i === n) return;
+                put ??= this.reserveIcon(grid, it, b, L, tr);
+                // (Without labels of the layer in the tile, the order of its icons makes no difference.)
+                if (byY && l) order ??= Float64Array.from({length: n}, (_, k) => place(b.pos[k * 2], b.pos[k * 2 + 1], k)).sort();
+                for (const end = l ? place(l.x, l.y, l.after ?? 0) : Infinity; i < n && (order ? order[i] : i) < end; i++) put(order ? order[i] - Math.floor(order[i] / 2 ** 21) * 2 ** 21 : i);
+            };
+        });
+        let at = 0;
+        return (it?: RenderItem<GLTile>, l?: LabelSrc) => {
+            // (A tile without such icons: those of the tiles before it take their space.)
+            while (at < list.length && list[at] !== it && (!it || tileOrder(list[at], it) <= 0)) steps[at++]();
+            if (l && list[at] === it) steps[at]?.(l);
+        };
+    }
+
+    /** Gives an icon of the buffers `b` of the tile `it` its space in `grid` (see `reserve`). */
+    private reserveIcon(grid: CollisionGrid, it: RenderItem<GLTile>, b: IconBatch, L: CompiledLayer, tr: Transform) {
+        const zoom = tr.zoom, far = tr.depthRange()[1], key = L.source + '|' + it.id.key, old = this.tiles.get(key), images = b.names.map(n => { this.quiet = !old || this.outdated(key, old); try { return this.icon(n); } finally { this.quiet = false; } }), t = sizeT(L.p.iconSize, it.tile.z ?? it.id.z, zoom), pad = L.p.iconPadding.eval(zoom), fixed = L.p.iconSize.dd ? 1 : L.p.iconSize.eval(zoom), turn = L.p.iconRotate.dd ? 0 : L.p.iconRotate.eval(zoom) * Math.PI / 180;
+        return (i: number) => {
+            const m = images[b.name[i]], x = b.pos[i * 2], y = b.pos[i * 2 + 1];
+            if (!m || x < it.clip[0] || y < it.clip[1] || x >= it.clip[2] || y >= it.clip[3]) return;
+            const [ax, ay, depth] = tr.projectTile(it.id, x, y);
+            // (As in `placing`: an anchor up to 300 pixels outside the view, in front of the horizon, not too far away on a tilted map,
+            // and a box that reaches into the view grown by 100 pixels.)
+            if (ax < -300 || ay < -300 || ax > tr.width + 300 || ay > tr.height + 300) return;
+            const w = 2 ** it.id.z;
+            if (tooFar(tr, depth, far) || tr.globeness && tr.globe!.hidden(tr, (it.id.x + x / EXTENT) / w, (it.id.y + y / EXTENT) / w)) return;
+            const k = perspective(tr, depth), size = (b.size ? b.size[i * 2] + (b.size[i * 2 + 1] - b.size[i * 2]) * t : fixed) * k * tr.symbolScale;
+            // (`icon-padding` is added before the box is turned, as for a placed icon (#1734). The box and its padding have
+            // the perspective ratio (#2592), also where the drawn icon has none (`L.fixedSize`), as in placement and in
+            // MapLibre GL JS (#2168).)
+            const [x0, y0, x1, y1] = this.iconBox(L, m.width / m.pixelRatio, m.height / m.pixelRatio, size, b.rotate ? b.rotate[i] : turn, padBy(pad, k), undefined, this.iconMove(L, (it.id.x + it.id.w * 2 ** it.id.z + x / EXTENT) / 2 ** it.id.z, (it.id.y + y / EXTENT) / 2 ** it.id.z, ax, ay, tr), tr, eastAngle(tr, it.id, x, y));
+            if (ax + x1 >= -100 && ax + x0 < tr.width + 100 && ay + y1 >= -100 && ay + y0 < tr.height + 100) grid.insert(ax + x0, ay + y0, ax + x1, ay + y1, 0, true);
+        };
     }
 }
-

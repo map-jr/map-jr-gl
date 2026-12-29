@@ -166,6 +166,8 @@ export interface LabelSrc {
     at: number;
     /** `symbol-sort-key`, when the layer has one. */
     key?: number;
+    /** At a point: how many icons of the layer in the buffers of the tile (see `IconBatch`) are of the features before this one. They take their space first (#5719). */
+    after?: number;
     /** The feature, when the filter of the layer reads the camera (`CompiledLayer.camera`): the placement evaluates the filter with it. */
     feat?: CameraFeature;
     /** `symbol-height-offset` at a point, in meters, when it is not 0, and `symbol-height-anchor` `absolute`: the anchor is
@@ -508,7 +510,7 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
                         iconName.push(n); iconPos.push(a[0], a[1]); iconRotate.push(ic.rotate * Math.PI / 180); iconSize.push(ic.size, ic.size1); iconAlpha.push(ic.opacity); iconAt.push(base.at);
                         continue;
                     }
-                    const label: LabelSrc = Object.assign(Object.create(behind), {x: a[0], y: a[1], angle: along ? a[2] : null, len: along ? a[3] : 0});
+                    const label: LabelSrc = Object.assign(Object.create(behind), {x: a[0], y: a[1], angle: along ? a[2] : null, len: along ? a[3] : 0, after: iconName.length});
                     labels.push(label);
                     if (sorted) keys.push(label.key = key);
                 }
