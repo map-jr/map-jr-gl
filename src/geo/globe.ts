@@ -487,17 +487,20 @@ export function covering(tr: Transform, minzoom: number, maxzoom: number, tileSi
     // The tiles come nearest first, and one does not take a level at which it contains a nearer one: so the ground at the camera keeps its level (#5791).
     const all = out.sort((a, b) => a.near - b.near);
     for (let k = 0.25; out.length > cap && k < 20; k *= 1.4) {
-        const kept = new Map<string, typeof out[0]>(), above = new Set<string>();
+        // (A number for each tile, and an end as soon as there are too many: this runs in each frame of a pan. `above` has the tiles that contain one of `kept`.)
+        const kept = new Set<number>(), above = new Set<number>();
+        out = [];
         for (const t of all) {
-            const at = (z: number) => `${z}/${t.x >> t.z - z}/${t.y >> t.z - z}`;
-            let z = clamp(level(t.want - k * Math.max(0, exact - t.want) - Math.max(0, k - 2)), Math.min(minzoom, t.z), t.z), d = 0;
-            while (d <= z && !kept.has(at(d))) d++;
-            if (d <= z) continue; // (It is in a tile that is kept.)
+            const at = (z: number) => 4 ** z + (t.y >> t.z - z) * 2 ** z + (t.x >> t.z - z);
+            let z = clamp(level(t.want - k * Math.max(0, exact - t.want) - Math.max(0, k - 2)), Math.min(minzoom, t.z), t.z), d;
             while (z < t.z && above.has(at(z))) z++;
-            kept.set(at(z), {...t, z, x: t.x >> t.z - z, y: t.y >> t.z - z, key: at(z)});
-            for (d = 0; d < z; d++) above.add(at(d));
+            for (d = z; d >= 0 && !kept.has(at(d)) && !above.has(at(d));) d--;
+            if (d >= 0 && kept.has(at(d))) continue; // (It is in a tile that is kept.)
+            kept.add(at(z));
+            for (d = z - 1; d >= 0 && !above.has(at(d)); d--) above.add(at(d));
+            const x = t.x >> t.z - z, y = t.y >> t.z - z;
+            if (out.push({...t, z, x, y, key: `${z}/${x}/${y}`}) > cap) break;
         }
-        out = [...kept.values()];
     }
     // The zoom whose layers a tile has (`TileID.at`): that of the map, and from level 5 the zoom that MapLibre GL JS wants there, which
     // falls with the distance from the camera (the distances on the flat map, with a turn around the world).
