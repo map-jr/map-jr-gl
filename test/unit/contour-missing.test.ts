@@ -128,25 +128,6 @@ test('contours: tiles of different sizes, at one zoom and between zooms, give th
     }
 });
 
-test('contours: the lines meet at the edges and at the corner of tiles of different sizes', async () => {
-    const f = (u: number, v: number) => 2000 + 260 * Math.sin(u * 4096 * 5 + 1) + 190 * Math.cos(v * 4096 * 6);
-    for (const [width, has] of [
-        [(x: number, y: number) => x % 2 ? 32 : 64, () => true],
-        [(x: number, y: number) => y % 2 ? 128 : 64, () => true],
-        [(x: number, y: number) => x % 2 && y % 2 ? 32 : 64, (x: number) => x !== 401],
-    ] as [(x: number, y: number) => number, (x: number, y: number) => boolean][]) for (const overzoom of [0, 1]) for (const z of [13, 15]) {
-        const demMaxzoom = 13 - overzoom, s = 2 ** (z - demMaxzoom), X = 201 * 2 ** (z - 12), n = X - (X % s);
-        const tile = (tz: number, x: number, y: number) => tz === demMaxzoom && !has(x, y) ? null : sized(width(x, y), tz, x, y, f);
-        const [a, b, c, d] = await Promise.all([[n - 1, 2 * n - 1], [n, 2 * n - 1], [n - 1, 2 * n], [n, 2 * n]].map(([x, y]) => raw(tile, z, x!, y!, {demMaxzoom, overzoom})));
-        for (const [one, two, axis] of [[a!, b!, 0], [c!, d!, 0], [a!, c!, 1], [b!, d!, 1]] as const) {
-            assert.ok(one.length && two.length);
-            // (The heights of a shared edge are rounded in another order, so the ends can differ by a millionth of a tile.)
-            const A = ends(two, axis, 0), B = ends(one, axis, E), [ea, at] = [(v: string) => v.split(':')[0], (v: string) => +v.split(':')[1]!];
-            assert.ok(A.length === B.length && A.every((v, i) => ea(v) === ea(B[i]!) && Math.abs(at(v) - at(B[i]!)) <= 4), `zoom ${z}, overzoom ${overzoom}: ${A} against ${B}`);
-        }
-    }
-});
-
 // (The edge pixels of a tile stand in for what is not there, so the lines are those beside a tile that repeats them.)
 for (const [name, gone] of [['past the first row of the world', false], ['beside a tile whose request fails', true]] as const) test(`contours: ${name}, the edge pixels of the tile stand in`, async () => {
     const own = sized(P, 12, 401, 5, (u, v) => 2000 + 260 * Math.sin(u * 4096 * 5 + 1) + 190 * Math.cos(v * 4096 * 40));

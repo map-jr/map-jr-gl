@@ -175,37 +175,6 @@ function resampled({width, height, data}: DEM, u: number, v: number): number {
     return (data[j * width + i] * (1 - a) + data[j * width + r] * a) * (1 - b) + (data[s * width + i] * (1 - a) + data[s * width + r] * a) * b;
 }
 
-type Grid = {heights: Float32Array; G: number} | null;
-/**
- * Where elevation tiles of different widths meet, two contour tiles can have grids of different sizes and heights. Each
- * point of an edge of `heights` takes the height of the contour tile to its east or south (itself on the left and top),
- * at the points that both grids have, and a straight line between them.
- */
-async function meet(heights: Float32Array, G: number, P: number, x: number, y: number, widths: Map<string, number>, grid: (x: number, y: number) => Promise<Grid>, cells: (width: number) => number, k: number, rows: number) {
-    const own = {heights: heights.slice(), G};
-    // (A neighbor whose own request fails leaves the heights as they are.)
-    const [east, south, corner] = await Promise.all([[1, 0], [0, 1], [1, 1]].map(([dx, dy]) => y + dy < rows ? grid(x + dx, y + dy).catch(() => null) : null));
-    const gcd = (a: number, b: number): number => b ? gcd(b, a % b) : a, first = (g: Grid) => g ? g.heights[0] : NaN, n = G + 1;
-    /** One edge: its `from`th point of the grid and each `step`th after it, with the heights of `owner` along its `stride`. */
-    const edge = (from: number, step: number, owner: Grid, stride: (g: number) => number, width: number | undefined, end: number) => {
-        if (!owner) return;
-        // (Past the last row of the world no tile gives the end, and the last point of the owner does.)
-        const e = gcd(G, cells(width ?? P)), at = (m: number) => m < e || end !== end ? owner.heights[stride(owner.G) * (m * owner.G / e)] : end;
-        for (let i = 0; i <= G; i++) {
-            const t = i * e / G, m = Math.floor(t), h = t === m ? at(m) : at(m) + (at(m + 1) - at(m)) * (t - m);
-            if (h === h) heights[from + i * step] = h;
-        }
-    };
-    const ox = (v: number) => v - Math.floor(v / 2 ** k) * 2 ** k;
-    const beside = (dx: number, dy: number) => widths.get(`${dx},${dy}`);
-    const left = ox(x) === 0 ? beside(-1, 0) : undefined, right = ox(x) === 2 ** k - 1 ? beside(1, 0) : undefined;
-    const up = ox(y) === 0 ? beside(0, -1) : undefined, down = ox(y) === 2 ** k - 1 ? beside(0, 1) : undefined;
-    edge(0, 1, own, () => 1, up, first(east));
-    edge(0, n, own, g => g + 1, left, first(south));
-    edge(G, n, east, g => g + 1, right, first(corner));
-    edge(G * n, 1, south, () => 1, down, first(corner));
-}
-
 /** The line without the points that are less than one cell from the point before. The ends stay: the lines of two tiles meet there. */
 function thin(line: number[]): number[] {
     const out = line.slice(0, 2), end = line.length - 2;
@@ -224,9 +193,7 @@ function thin(line: number[]): number[] {
  * missing there with a curve through the pixels of the zoom below. A tile next to a missing one goes over to those same
  * heights near their edge, so that the lines have no step there (#5652).
  *
- * Each elevation tile has its own width. A tile reads its neighbors at its own width, and a missing tile has the width of the
- * tile that stands in for it. Where two widths meet, the lines still do: each point of an edge takes the height of the contour
- * tile to its east or south, and both use only the points that the grids of both have.
+ * Each elevation tile has its own width: a tile reads its neighbors at its own, and a missing tile has that of its stand-in.
  */
 export async function contourTile(cfg: ContourConfig, z: number, x: number, y: number, loadDEM: DEMLoader, source = ''): Promise<TileLayers> {
     const levels = thresholdsAt(cfg.thresholds, z);
@@ -247,14 +214,6 @@ export async function contourTile(cfg: ContourConfig, z: number, x: number, y: n
     const lowest = Math.max(cfg.demMinzoom, dz - 10);
     // Past the deepest zoom of the data, the lines are curves between its pixels (`smoothHeights`), which reads one pixel more on each side.
     const smooth = z - cfg.overzoom > cfg.demMaxzoom, M = smooth ? 2 : 1;
-    // A grid of at most 256 cells a side; small source areas (deep overzoom) are interpolated up to at least 64. A smooth line has
-    // up to four cells for each pixel of the data.
-    const cells = (width: number) => Math.min(256, Math.max(64, Math.round(smooth ? width / 2 ** k * 4 : width / 2 ** k)));
-    /** The elevation tile that gives the heights of the tile (`tx`, `ty`) of the zoom `dz`, or null. */
-    const standIn = async (tx: number, ty: number): Promise<DEM | null> => {
-        for (let l = dz; l >= lowest; l--) { const t = await load(l, Math.floor(tx / 2 ** (dz - l)), Math.floor(ty / 2 ** (dz - l))); if (t) return t; }
-        return null;
-    };
     /**
      * The heights of `N` x `N` pixels of the zoom `l`, from the pixel (`px`, `py`) of a world of tiles `P` pixels wide: NaN where
      * no tile gives one. With `own`, the column and row of a tile of this zoom, its edge pixels stand in there.
@@ -293,38 +252,24 @@ export async function contourTile(cfg: ContourConfig, z: number, x: number, y: n
         }
         return out;
     };
-    /** The heights at the corners of the cells of the contour tile (`x`, `y`), or null where no tile gives them. */
-    const grid = async (x: number, y: number) => {
-        const tx = Math.floor(x / 2 ** k), ty = Math.floor(y / 2 ** k);
-        let centre: DEM | null, at = dz;
-        // (A request that fails is not a missing tile: it fails this tile, which the map requests again.)
-        while (!(centre = await load(at, Math.floor(tx / 2 ** (dz - at)), Math.floor(ty / 2 ** (dz - at))))) if (--at < lowest) return null;
-        const P = centre.width, S = P / 2 ** k, X0 = (x - tx * 2 ** k) * S, Y0 = (y - ty * 2 ** k) * S;
-        // (Lines must meet across tile edges, so the pixels past the edge of this tile count too, from the neighboring elevation tile where they are in one.)
-        const N = Math.ceil(S) + 2 * M, left = Math.floor(X0 - 0.5) - M + 1, top = Math.floor(Y0 - 0.5) - M + 1, data = await pixels(at, P, dz, tx * P + left, ty * P + top, N, [tx, ty]);
-        const pixel = (px: number, py: number) => data[(py - top) * N + px - left];
-        const G = cells(P), n = G + 1, heights = smooth ? smoothHeights(pixel, X0, Y0, S, G) : new Float32Array(n * n);
-        if (smooth) for (let i = 0; i < heights.length; i++) heights[i] *= cfg.multiplier;
-        else for (let j = 0; j < n; j++) {
-            for (let i = 0; i < n; i++) {
-                const fx = X0 + i * S / G - 0.5, fy = Y0 + j * S / G - 0.5, px = Math.floor(fx), py = Math.floor(fy), ax = fx - px, ay = fy - py;
-                heights[j * n + i] = mix(pixel(px, py), pixel(px + 1, py), pixel(px, py + 1), pixel(px + 1, py + 1), (1 - ax) * (1 - ay), ax * (1 - ay), (1 - ax) * ay, ax * ay) * cfg.multiplier;
-            }
+    const tx = Math.floor(x / 2 ** k), ty = Math.floor(y / 2 ** k);
+    let centre: DEM | null, at = dz;
+    // (A request that fails is not a missing tile: it fails this tile, which the map requests again.)
+    while (!(centre = await load(at, Math.floor(tx / 2 ** (dz - at)), Math.floor(ty / 2 ** (dz - at))))) if (--at < lowest) return {};
+    const P = centre.width, S = P / 2 ** k, X0 = (x - tx * 2 ** k) * S, Y0 = (y - ty * 2 ** k) * S;
+    // (Lines must meet across tile edges, so the pixels past the edge of this tile count too, from the neighboring elevation tile where they are in one.)
+    const N = Math.ceil(S) + 2 * M, left = Math.floor(X0 - 0.5) - M + 1, top = Math.floor(Y0 - 0.5) - M + 1, data = await pixels(at, P, dz, tx * P + left, ty * P + top, N, [tx, ty]);
+    const pixel = (px: number, py: number) => data[(py - top) * N + px - left];
+    // A grid of at most 256 cells a side; small source areas (deep overzoom) are interpolated up to at least 64. A smooth line has
+    // up to four cells for each pixel of the data.
+    const G = Math.min(256, Math.max(64, Math.round(smooth ? S * 4 : S))), n = G + 1, heights = smooth ? smoothHeights(pixel, X0, Y0, S, G) : new Float32Array(n * n);
+    if (smooth) for (let i = 0; i < heights.length; i++) heights[i] *= cfg.multiplier;
+    else for (let j = 0; j < n; j++) {
+        for (let i = 0; i < n; i++) {
+            const fx = X0 + i * S / G - 0.5, fy = Y0 + j * S / G - 0.5, px = Math.floor(fx), py = Math.floor(fy), ax = fx - px, ay = fy - py;
+            heights[j * n + i] = mix(pixel(px, py), pixel(px + 1, py), pixel(px, py + 1), pixel(px + 1, py + 1), (1 - ax) * (1 - ay), ax * (1 - ay), (1 - ax) * ay, ax * ay) * cfg.multiplier;
         }
-        return {heights, G, P};
-    };
-    const own = await grid(x, y);
-    if (!own) return {};
-    const {heights, G, P} = own, n = G + 1;
-    // The widths of the elevation tiles that this contour tile reaches, by their place beside its own.
-    const widths = new Map<string, number>(), side = (v: number) => { const o = v - Math.floor(v / 2 ** k) * 2 ** k; return [o === 0 ? -1 : 0, 0, o === 2 ** k - 1 ? 1 : 0]; };
-    await Promise.all(side(y).flatMap(oy => side(x).map(async ox => {
-        const ty = Math.floor(y / 2 ** k) + oy;
-        if ((!ox && !oy) || ty < 0 || ty >= 2 ** dz) return;
-        const t = await standIn(Math.floor(x / 2 ** k) + ox, ty).catch(() => null);
-        if (t) widths.set(`${ox},${oy}`, t.width);
-    })));
-    if ([...widths.values()].some(w => w !== P)) await meet(heights, G, P, x, y, widths, grid, cells, k, 2 ** z);
+    }
     const features: TileLayers[string]['features'] = [], scale = EXTENT / G;
     if (!(crossings(heights, n, interval) <= MAX_CROSSINGS)) {
         warnOnce(`E12047 The contour source "${source}" has a tile whose lines cross the cells of its grid more than ${MAX_CROSSINGS} times, so that tile has no lines. Check the "encoding" of the raster-dem source ("mapbox" or "terrarium") and the intervals of "thresholds".`);
