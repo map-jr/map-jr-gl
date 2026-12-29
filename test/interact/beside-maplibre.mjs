@@ -346,6 +346,26 @@ export default async function besideMapLibre({page, mode}) {
         });
         check(`[${mode}] maplibre-compat: updateData() during a setData() with a URL is drawn with the data of the URL, with no second request (#5766)`,
             same(during, during.maplibre.several?.join() === 'changed,url2,0') && single(), once(during));
+        // The call comes in the same task as the one that makes the source, so the style has not asked for the URL yet.
+        const sameTask = await diffs(({url, dot, all}) => {
+            const old = all(dot(1, 'old1'), dot(2, 'old2')), nine = {add: [dot(9)]};
+            const source = data => ({type: 'geojson', data}), layer = {id: 'p', type: 'circle', source: 'p', paint: {'circle-radius': 9}};
+            const added = (name, listen) => async (s, m) => {
+                m.removeLayer('p'); m.removeSource('p');
+                let done;
+                const update = () => done ??= m.getSource('p').updateData(nine);
+                if (listen) m.on('sourcedataloading', e => { if (e.sourceId === 'p' && m.getSource('p')) update(); });
+                m.addSource('p', source(url(name))); m.addLayer(layer);
+                await update();
+            };
+            return {
+                addSource: [old, added('N2-100'), 'new9,url1,url2'],
+                'a listener of addSource': [old, added('O2-100', true), 'new9,url1,url2'],
+                setStyle: [old, async (s, m) => { m.setStyle({version: 8, sources: {p: source(url('P2-100'))}, layers: [layer]}); await m.getSource('p').updateData(nine); }, 'new9,url1,url2'],
+            };
+        });
+        check(`[${mode}] maplibre-compat: updateData() in the task of addSource() or setStyle() uses the request of the style (#5766)`,
+            same(sameTask, sameTask.maplibre.addSource?.join() === 'new9,url1,url2,0') && single(), once(sameTask));
         // The engine starts again during the request: after a lost context, or in a worker for the first custom layer.
         const restarted = await page.evaluate(async renderer => {
             const {Map} = await import('/dist/map-jr-gl-maplibre-compat.js'), wait = ms => new Promise(r => setTimeout(r, ms)), out = [];

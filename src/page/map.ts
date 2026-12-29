@@ -2636,14 +2636,20 @@ export class Map {
         const queued = this.diffQueues.get(id);
         if (queued?.call === call && queued.raw === raw) { queued.diffs.push(diff); return queued.p; }
         const q = {call, raw, diffs: [diff], p: undefined as unknown as Promise<void>, ac: new AbortController()};
-        // (The request of `setData` or of the style, when it is on its way: the diffs are in the data that it draws, #5766.)
-        const shared = asked(raw, url), apply = (d?: unknown) => {
+        const apply = (d?: unknown) => {
             if (this.diffQueues.get(id) === q) this.diffQueues.delete(id);
             if (this.removed || this.rawStyle?.sources[id] !== raw || (this.dataCalls.get(id) ?? 0) !== call) return;
             return this.setGeoJSON(id, q.diffs.reduce((d, f) => applyDiff(d, f, raw.promoteId), d));
         };
-        // (The style reports the failure of its own request, and the diffs apply to a source without data.)
-        q.p = (shared ?? this.geoJSONOf(url, q.ac.signal)).then(apply, error => { if (shared) return apply(); if (!q.ac.signal.aborted && !this.removed) this.fire('error', {error, sourceId: id}); });
+        q.p = (async () => {
+            // (The style asks for a new source in a microtask, or after the code of its projection has loaded. These two waits come after that, also for a call from a listener of `sourcedataloading`.)
+            await null;
+            await projectionWait(this.projectionType);
+            // (The request of `setData` or of the style: the diffs are in the data that it draws, #5766. The style reports
+            // the failure of its own request, and the diffs apply to a source without data.)
+            const shared = asked(raw, url);
+            return (shared ?? this.geoJSONOf(url, q.ac.signal)).then(apply, error => { if (shared) return apply(); if (!q.ac.signal.aborted && !this.removed) this.fire('error', {error, sourceId: id}); });
+        })();
         this.diffQueues.set(id, q);
         return q.p;
     }
