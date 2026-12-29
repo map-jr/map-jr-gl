@@ -326,21 +326,21 @@ export default async function linesPatterns({page, mode, canWorker}) {
     // from the data, with an offset that setPaintProperty changes from 0 to 14 and back, and on the globe. `off` is the
     // share of the dark pixels that differ. (Before the fix it was more than 0.5 with an offset.)
     {
-        const run = (lib, start) => page.evaluate(async ([lib, mode, start]) => {
+        const run = (lib, start, only) => page.evaluate(async ([lib, mode, start, only]) => {
             const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
             if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
             const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:400px;height:300px'}));
             const feature = (o, type, coordinates) => ({type: 'Feature', properties: {o}, geometry: {type, coordinates}});
             // (All of it is in one tile, away from its edges.)
             const features = [feature(14, 'LineString', [[1, 1.3], [2.8, 1.3], [2.2, 2.6], [4.2, 2], [4.6, 1.1]]), feature(-12, 'Polygon', [[[1.4, 3.1], [3.9, 3.1], [3.9, 4.1], [1.4, 4.1], [1.4, 3.1]]])];
-            const m = new mod.Map({container: el, renderer: mode, center: [2.8, 2.75], zoom: 6, attributionControl: false, fadeDuration: 0, pixelRatio: 1, style: {version: 8, transition: {duration: 0},
+            const m = new mod.Map({container: el, renderer: mode, center: [2.8, 2.75], zoom: 6, attributionControl: false, fadeDuration: 0, pixelRatio: 1, style: {version: 8, transition: {duration: 0}, ...(only === 'globe' && {projection: {type: 'globe'}}),
                 sources: {l: {type: 'geojson', data: {type: 'FeatureCollection', features}}}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}},
                     {id: 'l', type: 'line', source: 'l', paint: {'line-color': '#000', 'line-width': 6, 'line-dasharray': [2, 1], 'line-offset': start}}]}});
             const idle = step => new Promise((r, j) => { m.once('idle', r); setTimeout(() => j(new Error(`no idle of ${lib} within 30 s at "${step}" of the check of line-offset with dashes (#5214)`)), 30000); });
             const steps = {data: null, zero: () => m.setPaintProperty('l', 'line-offset', 0), set: () => m.setPaintProperty('l', 'line-offset', 14), back: () => m.setPaintProperty('l', 'line-offset', 0),
                 globe: () => { m.setProjection({type: 'globe'}); m.setPaintProperty('l', 'line-offset', ['get', 'o']); }};
             const out = {};
-            for (const [step, change] of start === 14 ? [['set', null]] : Object.entries(steps)) {
+            for (const [step, change] of only ? [[only, null]] : Object.entries(steps)) {
                 const still = idle(step); change?.(); await still;
                 const c = Object.assign(document.createElement('canvas'), {width: 400, height: 300}).getContext('2d', {willReadFrequently: true});
                 const pixels = () => Array.from(c.getImageData(0, 0, 400, 300).data.filter((_, i) => i % 4 === 1));
@@ -358,10 +358,11 @@ export default async function linesPatterns({page, mode, canWorker}) {
             }
             m.remove(); el.remove();
             return out;
-        }, [lib, mode, start]);
+        }, [lib, mode, start, only]);
         // (MapLibre GL JS keeps the dashes of the line without an offset when setPaintProperty changes the offset from 0, until
-        // its tiles load again. So that step is compared with a map of MapLibre GL JS that starts with the offset.)
-        const ours = await run('ours', ['get', 'o']), ml = {...await run('ml', ['get', 'o']), ...await run('ml', 14)}, r = {};
+        // its tiles load again. In Firefox on a slow machine it also keeps a part of the old line after the change to the globe,
+        // #5599. So these two steps are compared with maps of MapLibre GL JS that start with the offset and with the globe.)
+        const ours = await run('ours', ['get', 'o']), ml = {...await run('ml', ['get', 'o']), ...await run('ml', 14, 'set'), ...await run('ml', ['get', 'o'], 'globe')}, r = {};
         for (const step in ml) {
             const dark = ml[step].filter(g => g < 128).length;
             r[step] = {dark, ours: ours[step].filter(g => g < 128).length, off: Math.round(ml[step].filter((g, i) => Math.abs(g - ours[step][i]) > 100).length / dark * 1000) / 1000};
