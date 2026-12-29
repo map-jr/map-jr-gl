@@ -1,5 +1,5 @@
 // The tiles that a query asks on a flat tilted map (`tilesUnderBox` of src/tiles/query.ts) when the rectangle, grown by the reach of
-// labels or circles, reaches near the horizon: those of the view that it touches (#5723). And on the globe, for a large rectangle (#5784).
+// labels or circles, reaches near the horizon: those of the view that it touches (#5723), as for each rectangle (#5772). And on the globe, for a large rectangle (#5784).
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {EngineTransform as Transform} from '../../src/geo/engine-transform.ts';
@@ -22,6 +22,32 @@ test('a query of a rectangle that reaches near the horizon asks drawn tiles and 
             if (d) assert.ok(tiles.some(t => t.z === d.z && t.x === d.x && t.y === d.y), `${view}: ${d.key}`);
         }
     }
+});
+
+test('a query on a flat map asks the drawn tile under each point of the screen, and no other tile (#5772)', () => {
+    let seed = 11, checked = 0;
+    const random = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
+    for (let k = 0; k < 400; k++) {
+        const tr = new Transform(), src = {minzoom: k % 5 ? 0 : 6, maxzoom: k % 3 ? 14 : 8, tileSize: 512};
+        tr.width = 800; tr.height = 600; tr.maxPitch = 85;
+        const view = [[random() * 360 - 180, random() * 140 - 70], random() * 16, random() * 360, k % 4 ? random() * 85 : 0, k % 6 ? 0 : random() * 180 - 90] as const;
+        tr.set(...view as any);
+        const drawn = tr.tileCover(src.minzoom, src.maxzoom, 512), of = (t: {z: number; x: number; y: number}) => `${t.z}/${t.x}/${t.y}`, keys = new Set(drawn.map(of)), whole = tilesUnderBox(tr, [0, 0, 800, 600], src);
+        assert.ok(whole.every(t => keys.has(of(t))), JSON.stringify(view));
+        for (let i = 0; i < 20; i++) {
+            const x = random() * 800, y = random() * 600, [lng, lat] = tr.unproject(x, y), [px, py] = tr.project(lng, lat), mx = tr.proj.x(lng, lat), my = tr.proj.y(lng, lat);
+            const under = drawn.filter(t => { const n = 2 ** t.z; return Math.floor(mx * n) === t.x + t.w * n && Math.floor(my * n) === t.y; }), tiles = tilesUnderBox(tr, [x, y, x, y], src), at = `${JSON.stringify(view)} at ${x}, ${y}`;
+            assert.ok(tiles.every(t => keys.has(of(t))), at);
+            // (A point in the sky has no place.)
+            if (y - tr.cy < -tr.cameraDistance / Math.tan(tr.pitch * Math.PI / 180) && !tr.roll) assert.equal(tiles.length, 0, at);
+            if (Math.hypot(px - x, py - y) > 0.5) continue;
+            if (!under.length) continue;
+            checked++;
+            assert.deepEqual(tiles.map(of), under.map(of), at);
+            assert.ok(whole.some(t => of(t) === of(under[0])), at);
+        }
+    }
+    assert.ok(checked > 4000, String(checked));
 });
 
 test('a query of a large rectangle on the globe asks each tile only for the ground near it, and leaves out no place (#5784)', () => {

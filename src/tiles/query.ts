@@ -1,4 +1,4 @@
-import {EXTENT, GEOJSON_LAYER, clamp, mercX, mercY, projectionOf, type Proj, type Transform} from '../geo/geo.ts';
+import {EXTENT, GEOJSON_LAYER, clamp, mercX, mercY, projectionOf, type Proj, type TileID, type Transform} from '../geo/geo.ts';
 import {decodeVectorTile} from './mvt.ts';
 import {compileFilter, compileProp, type MapStates} from '../style/expr.ts';
 import type {TileLayers} from './tile.ts';
@@ -556,23 +556,26 @@ export function meets(points: number[][], b: ArrayLike<number>, o = 0): boolean 
 }
 
 /**
- * With 3D terrain: the ground that can be seen in the rectangle `box` of the screen, as points in Mercator units (0 to 1) whose convex hull has
- * it. It is the part of the lines of sight between the highest and the lowest ground in view. The ground at the corners is not
- * enough: a corner can be on a ridge near the camera, and the ground between two corners far behind it (#5279).
+ * The ground that can be seen in the rectangle `box` of the screen, as points in Mercator units (0 to 1) whose convex hull has it, and no
+ * points for a rectangle in the sky. With 3D terrain it is the part of the lines of sight between the highest and the lowest ground in view.
+ * The ground at the corners is not enough there: a corner can be on a ridge near the camera, and the ground between two corners far behind it (#5279).
  */
 function groundIn(tr: Transform, [x0, y0, x1, y1]: number[]): number[][] {
     const {cos, sin, cp, sp, d, mx, my, ppm} = tr.terms, [low, high] = (tr.groundRange ?? [tr.ground, tr.ground]).map(h => d * cp - (h - tr.elevation) * ppm);
     // (Farther than the map draws: the tiles that are asked are those of the view.)
-    const far = 1e3, rays = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]].map(([x, y]) => tr.rolled(x - tr.cx, y - tr.cy, true)), line = sp ? (low / far - d * cp) / sp : -Infinity;
+    const far = 1e3, line = sp ? (low / far - d * cp) / sp : -Infinity;
+    let rays = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]].map(([x, y]) => tr.rolled(x - tr.cx, y - tr.cy, true));
     // (A side of the rectangle that crosses the line where the lowest ground is that far has a line of sight there too.)
     for (let i = 0; i < 4; i++) {
         const a = rays[i], b = rays[(i + 1) % 4];
         if (a[1] < line !== b[1] < line) rays.push([a[0] + (b[0] - a[0]) * (line - a[1]) / (b[1] - a[1]), line]);
     }
+    // (Flat ground is only on one side of that line: below it, or above it when the camera is under the ground.)
+    if (!tr.heightAt) rays = rays.filter(r => low < 0 ? r[1] <= line : r[1] >= line);
     // (At `t` a line of sight is t * d deep in the view and `t * down` below the camera.)
     return rays.flatMap(([sx, sy]) => {
         const down = d * cp + sy * sp;
-        return [Math.max(0, down > 0 ? high / down : 0), down > 0 ? low / down : far].map(t => {
+        return (tr.heightAt ? [Math.max(0, down > 0 ? high / down : 0), down > 0 ? low / down : far] : [low / down]).map(t => {
             t = clamp(t, 0, far);
             const rx = t * sx, ry = d * sp + t * (sy * cp - d * sp);
             return [mx + (cos * rx + sin * ry) / tr.worldSize, my + (cos * ry - sin * rx) / tr.worldSize];
@@ -580,58 +583,64 @@ function groundIn(tr: Transform, [x0, y0, x1, y1]: number[]): number[][] {
     });
 }
 
+/** The tiles of the views of `coverOf`, by the terms of the camera (`Transform.terms`): the copy of the camera that the engine makes for each question has the same object while the camera stays. */
+const covers = new WeakMap<Transform['terms'], Map<string, TileID[]>>();
+/** The tiles of a source that the map draws in its view. They are kept while the camera stays, because a question comes with each move of the pointer (with 3D terrain they also change with the heights that load). */
+function coverOf(tr: Transform, {minzoom, maxzoom, tileSize}: {minzoom: number; maxzoom: number; tileSize?: number}, lod?: number[]): TileID[] {
+    const find = () => tr.tileCover!(minzoom, maxzoom, tileSize, false, lod);
+    if (tr.heightAt) return find();
+    // (What the terms do not have.)
+    const key = [minzoom, maxzoom, tileSize, lod, tr.width, tr.roll, tr.elevation, tr.padding, tr.globeness, tr.copies].join();
+    let kept = covers.get(tr.terms);
+    if (!kept) covers.set(tr.terms, kept = new Map());
+    return kept.get(key) ?? kept.set(key, find()).get(key)!;
+}
+
 /**
- * The tiles of one source under a rectangle of the screen, each with the rectangle in its own units and the number of
- * tile units for one screen pixel. When the map is turned or tilted, the rectangle is the one around the four corners.
- * With 3D terrain, the tiles are those that the map draws there. `exact`: the caller tests each feature on the screen, so
- * the rectangle is then the one around all the ground that can be seen there. `data`: a query of the data of the source
- * (`querySourceFeatures`): on the globe its tiles are those that the map draws.
+ * The tiles of one source that the map draws under a rectangle of the screen, each with the rectangle in its own units and the number of
+ * tile units for one screen pixel. When the map is turned or tilted, the rectangle is the one around the ground at the corners.
+ * `exact`: the caller tests each feature on the screen, so with 3D terrain the rectangle is then the one around all the ground that can be seen there.
  */
-export function tilesUnderBox(tr: Transform, box: number[], src: {minzoom: number; maxzoom: number; tileSize?: number}, /** The tiles are chosen under the rectangle grown by this many pixels. */ pad = 0, exact = false, lod?: number[], data = false) {
-    const {minzoom, maxzoom} = src, terrain = tr.heightAt && !tr.globeness;
+export function tilesUnderBox(tr: Transform, box: number[], src: {minzoom: number; maxzoom: number; tileSize?: number}, /** The tiles are chosen under the rectangle grown by this many pixels. */ pad = 0, exact = false, lod?: number[]) {
+    const terrain = tr.heightAt && !tr.globeness;
     const around = (c: number[][]) => { const b = boxOf(c.flat()); return [b[0], b[2], clamp(b[1], 0, 1), clamp(b[3], 0, 1)]; };
-    const span = ([x0, y0, x1, y1]: number[]) => {
+    // (On the globe the points along the sides of a large rectangle are far apart. Its bounds have a slack for that: #5784.
+    // One that goes more than 512 pixels out of the view, as the reach of a very large icon, takes all the ground.)
+    const off = exact && tr.globeness && Math.hypot(box[2] - box[0], box[3] - box[1]) > 512, vast = off && Math.max(-box[0], -box[1], box[2] - tr.width, box[3] - tr.height) > 512;
+    /** The ground in a rectangle: left, right, top and bottom in Mercator units. */
+    const area = ([x0, y0, x1, y1]: number[]) => {
+        if (vast) return [-9, 9, 0, 1];
         // (On the globe a corner can be off the sphere, at the horizon, and the middle of a side can show a place past
         // the corners: the rectangle is the one around points along its sides, and a pole in it, as `bounds` gives it: #2446.)
         // (Points on the two sides of the meridian opposite the center leave a gap there: all longitudes count then.)
         if (tr.globeness) { let [w, s, e, n] = tr.globe!.bounds(tr, [x0, y0, x1, y1], undefined, !!off); if (e - w > 180) e = (w = tr.lng - 180) + 360; return [mercX(w), mercX(e), clamp(mercY(n), 0, 1), clamp(mercY(s), 0, 1)]; }
+        if (!terrain || exact) return around(groundIn(tr, [x0, y0, x1, y1]));
         // (With 3D terrain, points inside the rectangle count too, about 100 pixels apart: the ground there can be farther than at the corners.)
-        const c: number[][] = [], nx = terrain ? clamp(Math.ceil((x1 - x0) / 100), 1, 16) : 1, ny = terrain ? clamp(Math.ceil((y1 - y0) / 100), 1, 16) : 1;
+        const c: number[][] = [], nx = clamp(Math.ceil((x1 - x0) / 100), 1, 16), ny = clamp(Math.ceil((y1 - y0) / 100), 1, 16);
         for (let i = 0; i <= nx; i++) for (let j = 0; j <= ny; j++) { const [lng, lat] = tr.unproject(x0 + (x1 - x0) * i / nx, y0 + (y1 - y0) * j / ny); c.push([tr.proj.x(lng, lat), tr.proj.y(lng, lat)]); }
         return around(c);
     };
-    const tile = 512 * 2 ** (tr.zoom % 1), out: {z: number; x: number; y: number; box: [number, number, number, number]; scale: number}[] = [];
-    // (On the globe the points along the sides of a large rectangle are far apart. Its bounds have a slack for that, and the tiles are those of the view: #5784.
-    // One that goes more than 512 pixels out of the view, as the reach of a very large icon, takes all the ground.)
-    const off = exact && tr.globeness && Math.hypot(box[2] - box[0], box[3] - box[1]) > 512, vast = off && Math.max(-box[0], -box[1], box[2] - tr.width, box[3] - tr.height) > 512;
-    // (On a map with a roll the corners of a rectangle over the horizon do not bound it: `exact` takes the ground in sight.)
-    const area = (b: number[]) => vast ? [-9, 9, 0, 1] : exact && !tr.globeness ? around(groundIn(tr, b)) : span(b), [west, east, north, south] = area(box);
-    /** `all`: the tile gives its features of all longitudes. */
-    const add = (z: number, x: number, y: number, tx: number, all?: boolean) => { const n = 2 ** z; out.push({z, x, y, scale: EXTENT / (512 * 2 ** (tr.zoom - z)), box: [all ? -EXTENT : (west * n - tx) * EXTENT, (north * n - y) * EXTENT, all ? 2 * EXTENT : (east * n - tx) * EXTENT, (south * n - y) * EXTENT]}); };
+    const [west, east, north, south] = area(box), out: {z: number; x: number; y: number; box: [number, number, number, number]; scale: number}[] = [];
     // (A reach without a bound, as a query of all features has, chooses no more tiles. A pad is at most the canvas and
-    // one tile, as in `pitchedCircles`, and at most one tile when the larger pad would choose too many tiles.)
-    pad = pad < Infinity ? Math.min(pad, Math.max(tr.width, tr.height) + tile) : 0;
-    const grown = (p: number) => [box[0] - p, box[1] - p, box[2] + p, box[3] + p];
-    const z = clamp(Math.floor(tr.zoom), minzoom, maxzoom), n = 2 ** z;
-    const range = (g: number[]) => [Math.floor(g[0] * n), Math.floor(g[1] * n), clamp(Math.floor(g[2] * n), 0, n - 1), clamp(Math.floor(g[3] * n), 0, n - 1)];
-    const count = (r: number[]) => (r[1] - r[0] + 1) * (r[3] - r[2] + 1);
-    // (Below zoom 5 the globe draws tiles of a lower level than the zoom, and a query of the data requests no others: #5759.)
-    data &&= !!tr.globeness;
-    let r = terrain || off || data ? null : range(area(grown(pad)));
-    if (r && pad > tile && count(r) > 256) r = range(area(grown(pad = tile)));
-    // (A rectangle that reaches near the horizon of a tilted map, as a reach of labels or circles can make it, has more
-    // ground than the map draws: the tiles are then those of the view that it touches, as with 3D terrain: #5723.)
-    const ground = groundIn(tr, grown(pad));
-    if (r && count(r) <= 256) for (let tx = r[0]; tx <= r[1]; tx++) for (let ty = r[2]; ty <= r[3]; ty++) add(z, ((tx % n) + n) % n, ty, tx);
-    else for (const {z, x, y, w} of tr.tileCover!(minzoom, maxzoom, src.tileSize, false, lod)) {
-        const n = 2 ** z;
-        // (The tiles of the data on the globe: once for each turn around the world in which the rectangle reaches the tile.)
-        const k0 = Math.ceil(west - (x + 1) / n), k1 = Math.floor(east - x / n);
-        // (A tile that a large rectangle reaches in two turns is asked once, so that no feature comes twice.)
-        if (off) { if (k0 <= k1) add(z, x, y, x + k0 * n, k0 < k1); }
-        else if (data) for (let k = k0; k <= k1; k++) add(z, x, y, x + k * n);
-        // (`groundIn` is for a flat map: on the globe all tiles of the view are asked.)
-        else if (tr.globeness || meets(ground, [x / n + w, y / n, (x + 1) / n + w, (y + 1) / n])) add(z, x, y, x + w * n);
+    // one tile, as in `pitchedCircles`.)
+    pad = pad < Infinity ? Math.min(pad, Math.max(tr.width, tr.height) + 512 * 2 ** (tr.zoom % 1)) : 0;
+    const grown = [box[0] - pad, box[1] - pad, box[2] + pad, box[3] + pad], ground = terrain ? groundIn(tr, grown) : [], [left, right, top, bottom] = !pad || terrain ? [west, east, north, south] : area(grown);
+    const asked = new Set<string>();
+    for (const {z, x, y, w, key} of coverOf(tr, src, lod)) {
+        const n = 2 ** z, scale = EXTENT / (512 * 2 ** (tr.zoom - z));
+        /** `tx`: the column of the tile in the world of the rectangle. `all`: the tile gives its features of all longitudes. */
+        const add = (tx: number, all?: boolean) => out.push({z, x, y, scale, box: [all ? -EXTENT : (west * n - tx) * EXTENT, (north * n - y) * EXTENT, all ? 2 * EXTENT : (east * n - tx) * EXTENT, (south * n - y) * EXTENT]});
+        if (terrain) { if (meets(ground, [x / n + w, y / n, (x + 1) / n + w, (y + 1) / n])) add(x + w * n); continue; }
+        if (y < Math.min(Math.floor(top * n), n - 1) || y > Math.floor(bottom * n)) continue;
+        const x0 = Math.floor(left * n), x1 = Math.floor(right * n);
+        if (!tr.globeness) { if (x + w * n >= x0 && x + w * n <= x1) add(x + w * n); continue; }
+        // (On the globe: once for each turn around the world in which the rectangle reaches the tile. A tile that a large rectangle
+        // reaches in two turns is asked once, so that no feature comes twice.)
+        if (asked.has(key)) continue;
+        asked.add(key);
+        const k0 = Math.ceil((x0 - x) / n), k1 = Math.floor((x1 - x) / n);
+        if (k0 < k1 && (exact || right - left > 0.99)) add(x + k0 * n, true);
+        else for (let k = k0; k <= k1; k++) add(x + k * n);
     }
     if (!exact && out.length > 256) throw new Error('The query covers too many tiles');
     return out;
