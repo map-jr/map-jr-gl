@@ -262,7 +262,7 @@ A heatmap is drawn over an opaque fill or background layer above it, as in MapLi
 ### Labels of polygons past the `maxzoom` of a source
 
 - **MapLibre GL JS:** Past the `maxzoom` of a vector source, a tile is cut into squares, and each polygon has a label at a point for each square that it reaches into. A building across an edge of the squares has two or more. `queryRenderedFeatures` returns the polygon once for each of these labels.
-- **This library (both entries):** Only a polygon that is wider than 1024 pixels or taller than 768 pixels has a label for each square, at the same places. A smaller polygon has one label. A query returns the polygon once.
+- **This library (both entries):** Only a polygon that is wider than 1024 pixels or taller than 768 pixels has a label for each square, at the same places. A smaller polygon has one label. A query returns the polygon once. A tile is cut into at most 16 by 16 squares, so more than 4 levels past the `maxzoom` of the source the squares are larger than those of MapLibre GL JS. A tile also has a limit of work and of 4,096 labels for these squares, and a polygon that does not fit has one label.
 
 ### Labels along a slanted line on the globe
 
