@@ -1255,6 +1255,34 @@ export default async function compatApi({page, mode, errors, canWorker, workerCa
     }, mode).catch(e => ({error: String(e)}));
     check(`[${mode}] compat: an image of the page that fails late leaves the new style its image of the name, and one that loads late wins (#5718)`,
         Object.keys(late).length === 5 && Object.values(late).every(v => v === 'true true'), JSON.stringify(late));
+    // #5813: `styleimagemissing` waits for an image that is on its way under a name of the style, of the page (`file`) or of the style (a URL). It fires
+    // once when none of them loads, and not for a name of a style that a newer one replaced. (`old` counts the events of the style before, which has no image.)
+    const asked = await page.evaluate(async mode => {
+        const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), wait = ms => new Promise(res => setTimeout(res, ms)), url = file => `${location.origin}/test-5718/${file}.svg`, out = {};
+        const icon = c => `<svg xmlns="http://www.w3.org/2000/svg" width="60" height="60"><rect width="60" height="60" fill="${c}"/></svg>`;
+        const style = (images, name = 'pin') => ({version: 8, ...images && {metadata: {'map-jr:images': images}}, sources: {spot: {type: 'geojson', data: {type: 'Point', coordinates: [0, 0]}}},
+            layers: [{id: 'spot', type: 'symbol', source: 'spot', layout: {'icon-image': name, 'icon-allow-overlap': true}}]});
+        const a = {pin: icon('#ff0000')}, b = {pin: icon('#0000ff')};
+        await Promise.all([['page fails', null, b, 'late'], ['page fails, old image', a, b, 'late'], ['page fails, first style', undefined, b, 'late'], ['page loads', null, b, 'slow'], ['style loads', null, {pin: url('slow')}],
+            ['both fail', null, {pin: url('bad')}, 'late'], ['not in the style', null, {other: b.pin}, 'late'], ['replaced', null, {pin: url('late')}, undefined, style({end: b.pin}, 'end')]].map(async ([name, from, to, file, last]) => {
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:200px;height:150px'})), ids = [];
+            const m = new mod.Map({container: el, renderer: mode, attributionControl: false, center: [0, 0], zoom: 1, style: style(from === undefined ? to : from)});
+            m.on('styleimagemissing', e => ids.push(e.id)); m.on('error', () => {});
+            if (from !== undefined) { await m.once('idle'); out.old = Math.max(out.old ?? 0, from ? 0 : ids.length); ids.length = 0; m.setStyle(style(to)); }
+            const added = file && m.addImage('pin', url(file)).catch(() => {});
+            if (last) { await wait(1000); m.setStyle(last); }
+            await added;
+            // (Each request has its answer 2 s after it was made: the image of the style is there, or its failure.)
+            const has = last ? 'end' : 'pin', gone = name === 'both fail' || name === 'not in the style';
+            for (let i = 0; i < 150 && !(gone ? ids.length : m.hasImage(has)); i++) await wait(100);
+            await wait(last ? 2500 : 500);
+            out[name] = `${ids.join()} ${m.hasImage(has)}`;
+            m.remove(); el.remove();
+        }));
+        return out;
+    }, mode).catch(e => ({error: String(e)}));
+    check(`[${mode}] compat: styleimagemissing waits for an image of the page or of the style that loads, and fires once when none loads (#5813)`,
+        asked.old === 1 && ['page fails', 'page fails, old image', 'page fails, first style', 'page loads', 'style loads', 'replaced'].every(k => asked[k] === ' true') && asked['both fail'] === 'pin false' && asked['not in the style'] === 'pin false', JSON.stringify(asked));
     // (A name that both styles have is added at once and asked for again by a layer: its failure is one message.)
     const once = await page.evaluate(async mode => {
         const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), wait = ms => new Promise(res => setTimeout(res, ms)), out = {};

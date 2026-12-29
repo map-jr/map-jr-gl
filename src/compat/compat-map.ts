@@ -1037,7 +1037,7 @@ export class Map extends CoreMap {
             (image as StyleImageInterface).onAdd?.(this as never, name);
         }
         if (!gl) {
-            const added = super.addImage(...args);
+            const added = this.track(name, super.addImage(...args));
             // (An image of the style of this name was not added while this one loaded: it is added when this one fails, #5718.)
             added.catch(() => this.imagesFor?.then(put => { if (!this.removed) put?.(name); }));
             return added;
@@ -1045,6 +1045,13 @@ export class Map extends CoreMap {
         this.webglImages ??= this.onThisThread(m => { this.drawImages = m.webglImages(this, this.animated, () => this.ask(id => ({type: 'glImages', id}))); }).then(() => { if (!this.drawImages) this.webglImages = undefined; });
         const {width, height} = image as StyleImageInterface;
         return super.addImage(name, {width, height, data: new Uint8Array(width * height * 4)}, options);
+    }
+    /** The last image of each name that loads, of the page or of the style: a promise that does not reject (#5813). */
+    private loads = new globalThis.Map<string, Promise<unknown>>();
+    private track<T>(name: string, added: Promise<T>) {
+        const load: Promise<unknown> = added.catch(() => {}).then(() => { if (this.loads.get(name) === load) this.loads.delete(name); });
+        this.loads.set(name, load);
+        return added;
     }
     declare private webglImages?: Promise<unknown>;
     /** Moves the engine to this thread when it draws in a worker, and then runs `start` with the code of custom-layers.ts, which draws with the WebGL context of the map. */
@@ -1119,7 +1126,7 @@ export class Map extends CoreMap {
         // (An image that both styles have changes when the engine has the new style.)
         // (A style whose resolve fails fires no `styledata`: there `idle` comes alone.)
         const engineHasStyle = this._held.size ? new Promise(r => { for (const type of ['styledata', 'idle']) this.once(type, r); }) : undefined;
-        this.imagesFor = Promise.all([import('./compat-style-images.ts'), engineHasStyle]).then(([m]) => live() ? m.compatImages({hasImage: n => this.imageNames.has(n) || this.imagesComing.has(n), held: () => [...this._held.keys()], restore: (n, s, o) => this._restoreImage(n, s, o), removeImage: n => { super.removeImage(n); }, fire: (t: string, e: Record<string, unknown>) => this.fire(t, e)}, this.rawStyle, names, live, (n, s, o) => super.addImage(n, s, o), this.styleBase) : undefined,
+        this.imagesFor = Promise.all([import('./compat-style-images.ts'), engineHasStyle]).then(([m]) => live() ? m.compatImages({hasImage: n => this.imageNames.has(n) || this.imagesComing.has(n), coming: n => this.imagesComing.has(n) ? this.loads.get(n) : undefined, held: () => [...this._held.keys()], restore: (n, s, o) => this._restoreImage(n, s, o), removeImage: n => { super.removeImage(n); }, fire: (t: string, e: Record<string, unknown>) => this.fire(t, e)}, this.rawStyle, names, live, (n, s, o) => this.track(n, super.addImage(n, s, o)), this.styleBase) : undefined,
             () => { if (!live()) return; for (const n of [...this._held.keys()]) super.removeImage(n); this.fire('error', {error: new Error('[map-jr-gl] E764 the style: the code for metadata["map-jr:images"] did not load, so the map has no images of the style. Serve the files of the library together.')}); });
     }
 
