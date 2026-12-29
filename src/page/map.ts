@@ -2641,7 +2641,8 @@ export class Map {
             if (this.removed || this.rawStyle?.sources[id] !== raw || (this.dataCalls.get(id) ?? 0) !== call) return;
             return this.setGeoJSON(id, q.diffs.reduce((d, f) => applyDiff(d, f, raw.promoteId), d));
         };
-        q.p = (async () => {
+        // (A newer `setData` aborts `q.ac`: the promise resolves then, also when the request of the style goes on.)
+        q.p = Promise.race([new Promise<void>(done => q.ac.signal.addEventListener('abort', () => done())), (async () => {
             // (The style asks for a new source in a microtask, or after the code of its projection has loaded. These two waits come after that, also for a call from a listener of `sourcedataloading`.)
             await null;
             await projectionWait(this.projectionType);
@@ -2649,7 +2650,7 @@ export class Map {
             // the failure of its own request, and the diffs apply to a source without data.)
             const shared = asked(raw, url);
             return (shared ?? this.geoJSONOf(url, q.ac.signal)).then(apply, error => { if (shared) return apply(); if (!q.ac.signal.aborted && !this.removed) this.fire('error', {error, sourceId: id}); });
-        })();
+        })()]);
         this.diffQueues.set(id, q);
         return q.p;
     }

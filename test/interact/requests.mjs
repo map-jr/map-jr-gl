@@ -471,6 +471,22 @@ export default async function requests({page, mode}) {
     }, mode);
     check(`[${mode}] addProtocol: the controller is aborted by a newer setData, by a setData that drops the diffs of updateData, and by remove()`,
         aborts.setData === true && aborts.name === 'slow://b' && aborts.updateData === true && aborts.remove === true, JSON.stringify(aborts));
+    // A newer setData() resolves an updateData() that waits for the request of the style, which this protocol holds back.
+    const released = await page.evaluate(async mode => {
+        const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), wait = ms => new Promise(r => setTimeout(r, ms));
+        let answer;
+        mod.addProtocol('held', () => new Promise(r => { answer = () => r({data: {type: 'FeatureCollection', features: []}}); }));
+        const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:200px;height:150px'}));
+        const m = new mod.Map({container: el, renderer: mode, attributionControl: false, style: {version: 8, sources: {g: {type: 'geojson', data: 'held://a'}}, layers: []}});
+        try {
+            while (!answer || !m.getSource('g')) await wait(10);
+            const source = m.getSource('g'), diff = source.updateData({add: [{type: 'Feature', id: 1, properties: {}, geometry: {type: 'Point', coordinates: [0, 0]}}]});
+            await wait(50);
+            source.setData({type: 'FeatureCollection', features: []});
+            return await Promise.race([diff.then(() => 'resolved'), wait(10000).then(() => 'pending')]);
+        } finally { answer?.(); m.remove(); el.remove(); mod.removeProtocol('held'); }
+    }, mode);
+    check(`[${mode}] maplibre-compat: a newer setData() resolves a waiting updateData() before the request of the style ends (#5766)`, released === 'resolved', released);
     // Data of a setData that waits behind an update in flight does not draw over newer data that a change of the style
     // carries: a source removed and added again, or setStyle (#856). D1 is large, so that it is still in flight when D2 waits.
     const waited = await page.evaluate(async mode => {
