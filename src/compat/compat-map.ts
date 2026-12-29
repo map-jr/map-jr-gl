@@ -2099,23 +2099,15 @@ export class Map extends CoreMap {
         if (Array.isArray(data.points) && data.points.every((p: any) => Array.isArray(p) || (p && typeof p.x === 'number' && typeof p.y === 'number'))) data.points = data.points.map(Point.convert);
         const point = data.point as Point | undefined;
         if (!point || !this.rawStyle || data.asked) return super.fire(type, data);
-        const warmAt = (b: number[]) => {
-            const {box, sets} = this.rendered([[point.x + b[0], point.y + b[1]], [point.x + b[2], point.y + b[3]]]), key = this.questionKey(box), turn = this.turn;
-            if (!sets.length || this.answers.has(key)) return;
-            if (!this.asking.has(key)) this.asking.set(key, this.ask<QueriedFeature[]>(id => ({type: 'queryRendered', id, box, sets, geometry: true}))
-                .then(found => this.keep(key, found, turn, sets), () => {}).finally(() => this.asking.delete(key)));
-            return this.asking.get(key);
-        };
-        const warm = () => { const asked = [[0, 0, 0, 0], ...this.boxes].map(warmAt).filter(a => a); return asked.length ? Promise.all(asked).then(() => {}) : undefined; };
         if (type === 'mousemove') {
-            clearTimeout(this.resting); this.resting = setTimeout(warm, 50);
+            clearTimeout(this.resting); this.resting = setTimeout(() => this.warm(point), 50);
             const move = this.lastMove?.data === data ? this.lastMove : this.lastMove = {data};
             this.inMove = move;
             try { return super.fire(type, data); } finally { this.inMove = undefined; }
         }
-        const pressing = type === 'mousedown' || type === 'touchstart' ? warm() : undefined;
+        const pressing = type === 'mousedown' || type === 'touchstart' ? this.warm(point) : undefined;
         if (!/^(click|dblclick|contextmenu)$/.test(type)) return this.fireWithLayers(type, data, type === 'mousedown' ? pressing : undefined);
-        const pending = warm();
+        const pending = this.warm(point);
         // (The descriptors are copied, so that the getter `defaultPrevented` stays live.)
         const send = () => { this.clicked = point; try { return this.fireWithLayers(type, Object.defineProperties({asked: true}, Object.getOwnPropertyDescriptors(data))); } finally { this.clicked = undefined; } };
         if (!pending && !this.lateClicks.length) return send();
@@ -2125,9 +2117,22 @@ export class Map extends CoreMap {
             const next = (all?: boolean) => { while (q[0]?.ready || all && q.includes(mine)) q.shift()!.go(); };
             q.push(mine);
             pending?.then(() => { mine.ready = true; next(); });
-            setTimeout(next, type !== 'dblclick' && this.areTilesLoaded() ? 1100 : 300, true);
+            setTimeout(next, this.left(data.originalEvent, type !== 'dblclick' && this.areTilesLoaded() ? 1100 : 300), true);
         });
     }
+    /** Asks the engine for the features at a point and in the boxes around it that the listeners read. Returns nothing when all answers are there. */
+    private warm(point: {x: number; y: number}) {
+        const warmAt = (b: number[]) => {
+            const {box, sets} = this.rendered([[point.x + b[0], point.y + b[1]], [point.x + b[2], point.y + b[3]]]), key = this.questionKey(box), turn = this.turn;
+            if (!sets.length || this.answers.has(key)) return;
+            if (!this.asking.has(key)) this.asking.set(key, this.ask<QueriedFeature[]>(id => ({type: 'queryRendered', id, box, sets, geometry: true}))
+                .then(found => this.keep(key, found, turn, sets), () => {}).finally(() => this.asking.delete(key)));
+            return this.asking.get(key);
+        };
+        const asked = [[0, 0, 0, 0], ...this.boxes].map(warmAt).filter(a => a);
+        return asked.length ? Promise.all(asked).then(() => {}) : undefined;
+    }
+    protected override askEarly(point: {x: number; y: number}) { if (this.rawStyle) this.warm(point); return super.askEarly(point); }
     /** The clicks that wait for their features, in their order: a later click whose answer is there does not go before them. */
     private lateClicks: {ready: boolean; go(): void}[] = [];
     /** False on a map of the main API with plugins, which does not throw for a source of the terrain that is missing and keeps the camera in the URL. */
@@ -2172,7 +2177,7 @@ export class Map extends CoreMap {
         const empty = call([...this.layerListeners]);
         // A press without an answer of the engine yet (the pointer did not rest here): the map waits for it, for 300 ms at most,
         // before the press starts a drag (#4877). The listeners with no features then ask again.
-        if (empty.length && pending && !(data as {defaultPrevented?: boolean}).defaultPrevented) return Promise.race([pending, new Promise(r => setTimeout(r, 300))]).then(() => { if (!this.removed) call(empty); });
+        if (empty.length && pending && !(data as {defaultPrevented?: boolean}).defaultPrevented) return Promise.race([pending, new Promise(r => setTimeout(r, this.left(data.originalEvent, 300)))]).then(() => { if (!this.removed) call(empty); });
         return r;
     }
     private asking = new globalThis.Map<string, Promise<void>>();
