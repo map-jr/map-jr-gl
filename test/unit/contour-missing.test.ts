@@ -90,6 +90,75 @@ test('contours: the lines of a lower zoom are those of its heights', async () =>
     }
 });
 
+/** A contour tile of a world whose elevation tile (`z`, `x`, `y`) is `tile(z, x, y)`: the data, null (404) or an error (503). */
+const raw = async (tile: (z: number, x: number, y: number) => {width: number; height: number; data: Float32Array} | null | Error, z: number, x: number, y: number, more: Partial<typeof cfg> = {}) => {
+    const layers = await contourTile({...cfg, ...more}, z, x, y, async url => {
+        const t = tile(...parts(url));
+        if (t instanceof Error) throw t;
+        return t;
+    });
+    return Object.assign((layers.contours?.features ?? []).map(l => {
+        const p: number[] = [];
+        l.geometry(E, p, []);
+        return {ele: l.properties.ele as number, points: Array.from({length: p.length / 2}, (_, i) => [p[i * 2]!, p[i * 2 + 1]!] as const)};
+    }), {asked: [] as string[]});
+};
+/** A tile of `width` pixels with the heights `f` of its place in the world (0 to 1 from north to south and from west to east). */
+const sized = (width: number, z: number, x: number, y: number, f: (u: number, v: number) => number) => {
+    const data = new Float32Array(width * width);
+    for (let j = 0; j < width; j++) for (let i = 0; i < width; i++) data[j * width + i] = f((x + (i + 0.5) / width) / 2 ** z, (y + (j + 0.5) / width) / 2 ** z);
+    return {width, height: width, data};
+};
+
+test('contours: tiles of different sizes, at one zoom and between zooms, give the heights of their own pixels', async () => {
+    // A slope to the south of 1000 m for each tile of zoom 10, so that each line lies at a known latitude.
+    const slope = (_u: number, v: number) => (v * 1024 - 512) * 1000;
+    const widths: Record<string, (z: number, x: number) => number> = {
+        'the lower zoom has half the size': z => z < 10 ? 32 : 64,
+        'the lower zoom has twice the size': z => z < 10 ? 128 : 64,
+        'every other tile has half the size': (_z, x) => x % 2 ? 32 : 64,
+    };
+    for (const [name, width] of Object.entries(widths)) for (const missing of [true, false]) {
+        const tile = (z: number, x: number, y: number) => missing && z === 10 && x === 514 && y === 514 ? null : sized(width(z, x), z, x, y, slope);
+        for (const x of [1027, 1028, 1029, 1030]) {
+            const got = await raw(tile, 11, x, 1028, {demMaxzoom: 10, thresholds: {0: [100, 500]}});
+            assert.ok(got.length >= 4, `${name}: ${x}`);
+            for (const l of got) for (const [, at] of l.points) assert.ok(Math.abs(at - (((l.ele / 1000 + 512) / 1024) * 2 ** 11 - 1028) * E) < E / 200, `${name}, ${missing ? 'with' : 'without'} a missing tile: ${l.ele} at ${at / E} in ${x}`);
+        }
+    }
+});
+
+test('contours: the lines meet at the edges and at the corner of tiles of different sizes', async () => {
+    const f = (u: number, v: number) => 2000 + 260 * Math.sin(u * 4096 * 5 + 1) + 190 * Math.cos(v * 4096 * 6);
+    for (const [width, has] of [
+        [(x: number, y: number) => x % 2 ? 32 : 64, () => true],
+        [(x: number, y: number) => y % 2 ? 128 : 64, () => true],
+        [(x: number, y: number) => x % 2 && y % 2 ? 32 : 64, (x: number) => x !== 401],
+    ] as [(x: number, y: number) => number, (x: number, y: number) => boolean][]) for (const overzoom of [0, 1]) for (const z of [13, 15]) {
+        const demMaxzoom = 13 - overzoom, s = 2 ** (z - demMaxzoom), X = 201 * 2 ** (z - 12), n = X - (X % s);
+        const tile = (tz: number, x: number, y: number) => tz === demMaxzoom && !has(x, y) ? null : sized(width(x, y), tz, x, y, f);
+        const [a, b, c, d] = await Promise.all([[n - 1, 2 * n - 1], [n, 2 * n - 1], [n - 1, 2 * n], [n, 2 * n]].map(([x, y]) => raw(tile, z, x!, y!, {demMaxzoom, overzoom})));
+        for (const [one, two, axis] of [[a!, b!, 0], [c!, d!, 0], [a!, c!, 1], [b!, d!, 1]] as const) {
+            assert.ok(one.length && two.length);
+            // (The heights of a shared edge are rounded in another order, so the ends can differ by a millionth of a tile.)
+            const A = ends(two, axis, 0), B = ends(one, axis, E), [ea, at] = [(v: string) => v.split(':')[0], (v: string) => +v.split(':')[1]!];
+            assert.ok(A.length === B.length && A.every((v, i) => ea(v) === ea(B[i]!) && Math.abs(at(v) - at(B[i]!)) <= 4), `zoom ${z}, overzoom ${overzoom}: ${A} against ${B}`);
+        }
+    }
+});
+
+// (The edge pixels of a tile stand in for what is not there, so the lines are those beside a tile that repeats them.)
+for (const [name, gone] of [['past the first row of the world', false], ['beside a tile whose request fails', true]] as const) test(`contours: ${name}, the edge pixels of the tile stand in`, async () => {
+    const own = sized(P, 12, 401, 5, (u, v) => 2000 + 260 * Math.sin(u * 4096 * 5 + 1) + 190 * Math.cos(v * 4096 * 40));
+    const repeat = {...own, data: Float32Array.from({length: P * P}, (_, i) => own.data[i % P]!)};
+    for (const demMaxzoom of [12, 14]) {
+        const overzoom = demMaxzoom === 12 ? 1 : 3, at = (row: number, north: typeof own | Error) => raw((_z, _x, y) => y === row ? own : (assert.ok(y === row - 1), north), 15, 401 * 8 + 3, row * 8, {demMaxzoom, overzoom});
+        const want = await at(5, repeat), got = await (gone ? at(5, new Error('503')) : at(0, repeat));
+        assert.ok(want.length);
+        assert.deepEqual([...got], [...want], `demMaxzoom ${demMaxzoom}`);
+    }
+});
+
 test('contours: the search for a lower tile ends at the minzoom of the source and 10 zooms above, and a tile with every neighbor asks for no lower one', async () => {
     const chain = (all: {asked: string[]}) => all.asked.map(u => +u.split('/')[0]!);
     const none = await lines(() => false, 15, 803, 1605, {demMinzoom: 9});
