@@ -236,6 +236,24 @@ const holes = (tr: ReturnType<typeof make>, tileSize = 512, N = 16, metres = tr.
     return out;
 };
 
+test('globe: a steep view that ends before the horizon has no tiles of the ground far past its upper edge, and a mountain above the horizon has its tile (#5568)', () => {
+    const cover = (zoom: number, pitch: number, bearing: number, range?: [number, number]) => {
+        const tr = make([-74.0065, 40.7085], 0);
+        tr.width = 900; tr.height = 560; tr.maxPitch = 85; tr.groundRange = range;
+        tr.set([-74.0065, 40.7085], zoom, bearing, pitch);
+        return {tr, tiles: tr.tileCover(0, 14, 512)};
+    };
+    // (34 tiles before the fix for the last three, where the map without a globe has 10. The view ends 9 km away, and the horizon is at 56 km.)
+    for (const bearing of [0, 90, 180, 270]) {
+        const {tr, tiles} = cover(16.1, 70, bearing);
+        assert.ok(tiles.length <= 18, `bearing ${bearing}: ${tiles.length} tiles`);
+        assert.deepEqual(holes(tr, 512, 50), []);
+    }
+    // At pitch 80 the horizon is in view. A mountain of 4,000 m shows above it from much farther away, 200 km to the north.
+    const lat = 40.7085 + 200 / 111.2, t = cover(16.1, 80, 0, [0, 4000]).tiles.find(t => Math.floor(mercX(-74.0065) * 2 ** t.z) === t.x && Math.floor(mercY(lat) * 2 ** t.z) === t.y);
+    assert.ok(t, 'no tile for the mountain');
+});
+
 test('globe: the ground in view of a very large map has tiles, of a lower zoom far away, and their count is bounded (#5266)', () => {
     for (const [w, h, zoom, pitch] of [[3840, 2160, 5.5, 45], [3840, 2160, 9.3, 60], [3840, 2160, 11, 85], [1440, 900, 11.5, 85]]) {
         const tr = make([10, 47], 0);

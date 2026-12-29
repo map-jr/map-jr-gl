@@ -189,6 +189,10 @@ export function before(raw: object, url: string): {old?: unknown; done?: boolean
 }
 /** The kept result of a source for this URL, or undefined when the map has none (yet) or has it for another URL. */
 export function kept(raw: object, url: string): unknown { const m = fetched.get(raw); return m?.url === url ? m.v : undefined; }
+/** Whether the request that a style made for a source has failed. (The request of `share` never does.) */
+export function failed(raw: object): boolean { return !!fetched.get(raw)?.err; }
+/** The request of a source for this URL, on its way or answered, or undefined when the map has made none. */
+export function asked(raw: object, url: string): Promise<unknown> | undefined { const m = fetched.get(raw); return m?.url === url ? m.p : undefined; }
 /** For a change of a style that is in use: a source whose data is not there yet is left out, and `late` is called when it is. */
 export interface Partial { late(): void; fail(error: unknown): void }
 const SKIP = Symbol();
