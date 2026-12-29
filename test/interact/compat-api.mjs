@@ -1142,10 +1142,11 @@ export default async function compatApi({page, mode, errors, canWorker, workerCa
         for (const name of ['next', 'old']) {
             const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:200px;height:150px;z-index:100'})), seen = [];
             const m = new mod.Map({container: el, renderer: mode, attributionControl: false, center: [0, 0], zoom: 1, style: style('#ffffff', {old: icon('#ff0000')}, 'old')});
-            const g = Object.assign(document.createElement('canvas'), {width: 1, height: 1}).getContext('2d', {willReadFrequently: true}), c = m.getCanvas();
+            const g = Object.assign(document.createElement('canvas'), {width: 1, height: 1}).getContext('2d', {willReadFrequently: true});
             let on = false;
             // (The main thread clears its drawing buffer after a frame, so the color is read in the `render` event there.)
-            const read = () => { if (!on) return; g.clearRect(0, 0, 1, 1); g.drawImage(c, c.width >> 1, c.height >> 1, 1, 1, 0, 0, 1, 1); const d = g.getImageData(0, 0, 1, 1).data, v = '#' + [...d.slice(0, 3)].map(n => n.toString(16).padStart(2, '0')).join(''); if (d[3] === 255 && seen.at(-1) !== v) seen.push(v); };
+            // (A map that moves to the main thread gets another canvas, so each reading asks for the canvas of the map; #5826.)
+            const read = () => { if (!on) return; const c = m.getCanvas(); g.clearRect(0, 0, 1, 1); g.drawImage(c, c.width >> 1, c.height >> 1, 1, 1, 0, 0, 1, 1); const d = g.getImageData(0, 0, 1, 1).data, v = '#' + [...d.slice(0, 3)].map(n => n.toString(16).padStart(2, '0')).join(''); if (d[3] === 255 && seen.at(-1) !== v) seen.push(v); };
             // (A map at rest draws no frame, and the main thread has cleared its picture: there the page asks for each frame.)
             const frame = () => { if (m.renderer === 'worker') read(); else m.triggerRepaint(); if (on) requestAnimationFrame(frame); };
             m.on('render', read);
@@ -1173,8 +1174,9 @@ export default async function compatApi({page, mode, errors, canWorker, workerCa
         const make = async () => {
             const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:200px;height:150px;z-index:100'}));
             const m = new mod.Map({container: el, renderer: mode, attributionControl: false, center: [0, 0], zoom: 1, style: style('#ffffff', {pin: icon('#ff0000')})});
-            const g = Object.assign(document.createElement('canvas'), {width: 1, height: 1}).getContext('2d', {willReadFrequently: true}), c = m.getCanvas();
-            const read = () => { g.clearRect(0, 0, 1, 1); g.drawImage(c, c.width >> 1, c.height >> 1, 1, 1, 0, 0, 1, 1); return '#' + [...g.getImageData(0, 0, 1, 1).data.slice(0, 3)].map(n => n.toString(16).padStart(2, '0')).join(''); };
+            const g = Object.assign(document.createElement('canvas'), {width: 1, height: 1}).getContext('2d', {willReadFrequently: true});
+            // (The canvas of the map at the time of the reading; #5826.)
+            const read = () => { const c = m.getCanvas(); g.clearRect(0, 0, 1, 1); g.drawImage(c, c.width >> 1, c.height >> 1, 1, 1, 0, 0, 1, 1); return '#' + [...g.getImageData(0, 0, 1, 1).data.slice(0, 3)].map(n => n.toString(16).padStart(2, '0')).join(''); };
             // (The main thread clears its drawing buffer after a frame, so the color is read in the `render` event there. No frame is asked for.)
             let last = '';
             m.on('render', () => { if (m.renderer !== 'worker') last = read(); });
