@@ -45,7 +45,7 @@ change your page:
 // In a <script type="module">, with <div id="map" style="height: 400px"></div>
 // on the page.
 const {createMap} = await import(
-  'https://unpkg.com/@map-jr/map-jr-gl@0.18.2/dist/map-jr-gl.js'
+  'https://unpkg.com/@map-jr/map-jr-gl@0.18.3/dist/map-jr-gl.js'
 );
 
 const map = createMap('map', {
@@ -59,7 +59,7 @@ const map = createMap('map', {
 ```js [MapLibre]
 // In a <script type="module">, with <div id="map" style="height: 400px"></div>
 // on the page.
-const files = 'https://unpkg.com/@map-jr/map-jr-gl@0.18.2/dist/';
+const files = 'https://unpkg.com/@map-jr/map-jr-gl@0.18.3/dist/';
 const {Map} = await import(`${files}map-jr-gl-maplibre-compat.js`);
 
 const map = new Map({
@@ -76,11 +76,11 @@ links to the `<head>` of the page:
 ```html
 <link
   rel="modulepreload"
-  href="https://unpkg.com/@map-jr/map-jr-gl@0.18.2/dist/map-jr-gl-host-CeWGdKzu.js"
+  href="https://unpkg.com/@map-jr/map-jr-gl@0.18.3/dist/map-jr-gl-host-BFGvgG-0.js"
 />
 <link
   rel="modulepreload"
-  href="https://unpkg.com/@map-jr/map-jr-gl@0.18.2/dist/map-jr-gl-map-DWc3Wq1l.js"
+  href="https://unpkg.com/@map-jr/map-jr-gl@0.18.3/dist/map-jr-gl-map-DQkm6I9I.js"
 />
 ```
 
@@ -180,11 +180,11 @@ folder with any web server.
 <title>Our office</title>
 <link
   rel="modulepreload"
-  href="https://unpkg.com/@map-jr/map-jr-gl@0.18.2/dist/map-jr-gl-host-CeWGdKzu.js"
+  href="https://unpkg.com/@map-jr/map-jr-gl@0.18.3/dist/map-jr-gl-host-BFGvgG-0.js"
 />
 <link
   rel="modulepreload"
-  href="https://unpkg.com/@map-jr/map-jr-gl@0.18.2/dist/map-jr-gl-map-DWc3Wq1l.js"
+  href="https://unpkg.com/@map-jr/map-jr-gl@0.18.3/dist/map-jr-gl-map-DQkm6I9I.js"
 />
 <link rel="stylesheet" href="style.css" />
 <div id="map"></div>
@@ -202,7 +202,7 @@ folder with any web server.
 ```js
 // map.js
 const {createMap, defaultPin, supported} = await import(
-  'https://unpkg.com/@map-jr/map-jr-gl@0.18.2/dist/map-jr-gl.js'
+  'https://unpkg.com/@map-jr/map-jr-gl@0.18.3/dist/map-jr-gl.js'
 );
 
 if (supported()) {
