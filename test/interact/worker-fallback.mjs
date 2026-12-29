@@ -558,6 +558,7 @@ export default async function workerFallback({page, mode, workerCan}) {
             'a worker that stops 3 seconds after its first frame, on a map at rest: the map goes to the main thread, warns once, and load and idle fire (#4393)',
             'a worker whose animation frames stop after 15 seconds stays the engine of its map for 35 seconds more (#4393)',
             'a worker that waits 8 seconds for its WebGL context stays the engine of its map, and one that never gets it goes to the main thread after 30 seconds (#4831)',
+            'a worker that waits 7 seconds in toBlob() for the GPU stays the engine of its map, and the image comes (#5797)',
             'a worker that waits 7 seconds for the link of a shader program without KHR_parallel_shader_compile, before its first frame or after it, stays the engine of its map (#4931)',
             'a worker that stops right after a wait for the link of a shader program without KHR_parallel_shader_compile goes to the main thread within 15 seconds and not after 30 (#4931)',
             'a second map after an engine worker that stopped: with the same createWorker, it draws on the main thread at once and starts no engine worker; with another, it draws in a worker (#4196)',
@@ -745,6 +746,28 @@ export default async function workerFallback({page, mode, workerCan}) {
         check('[worker] a worker that waits 8 seconds for its WebGL context stays the engine of its map, and one that never gets it goes to the main thread after 30 seconds (#4831)',
             asking.slow.first >= 8000 && asking.slow.renderer === 'worker' && asking.never.renderer === 'main' && asking.never.toMain >= 30000 && asking.warnings.length === 1
                 && asking.warnings[0] === 'the worker did not draw or answer within 5 seconds', (asking.slow.renderer !== 'worker' || asking.slow.first >= 8000 ? '' : '(the precondition failed: the slow map drew before 8 s) ') + JSON.stringify(asking));
+        // In Chromium, `convertToBlob` in the worker waits until the GPU has done the work that was queued before, also that of
+        // other canvases, and the worker takes no message meanwhile: the watch moved a working map, and `toBlob()` failed with
+        // E10022 (#5797). Here the call blocks for 7 s. `blocked` is how long the image took (the precondition).
+        const shooting = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const file = JSON.stringify(location.origin + '/dist/map-jr-gl-worker.js');
+            const url = URL.createObjectURL(new Blob([`const take = OffscreenCanvas.prototype.convertToBlob; OffscreenCanvas.prototype.convertToBlob = function (...args) { for (const end = performance.now() + 7000; performance.now() < end; ); return take.apply(this, args); }; importScripts(${file});`], {type: 'text/javascript'}));
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:300px;height:200px'}));
+            const warnings = [], warn = console.warn;
+            console.warn = (...a) => warnings.push(a.join(' '));
+            const m = new mod.Map({container: el, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#ccc'}}]}, center: [0, 0], zoom: 2, attributionControl: false, renderer: 'worker', createWorker: () => new Worker(url)});
+            await m.once('idle');
+            const start = performance.now(), image = await m.toBlob().then(b => b.type, e => String(e.message)), blocked = Math.round(performance.now() - start);
+            // (The watch would move the map within 5 s of the end of the block: the check waits that long.)
+            await new Promise(r => setTimeout(r, 6000));
+            console.warn = warn;
+            const out = {image, blocked, renderer: m.renderer, warnings: warnings.filter(w => /E798/.test(w))};
+            m.remove(); el.remove();
+            return out;
+        });
+        check('[worker] a worker that waits 7 seconds in toBlob() for the GPU stays the engine of its map, and the image comes (#5797)',
+            shooting.image === 'image/png' && shooting.blocked >= 7000 && shooting.renderer === 'worker' && shooting.warnings.length === 0, JSON.stringify(shooting));
         // Without KHR_parallel_shader_compile (Firefox), a query of the state of a program waits until its link has ended, and
         // the worker takes no message meanwhile. On the macOS runner of CI one such wait took 5.1 to 5.3 s, and the watch moved
         // a working map (#4931). Here the worker has no such extension, and its first query of LINK_STATUS (`before`, before
