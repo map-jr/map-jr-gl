@@ -1230,6 +1230,7 @@ export default async function compatApi({page, mode, errors, canWorker, workerCa
     check(`[${mode}] compat: the images in metadata["map-jr:images"] stay when a custom layer moves the map to the main thread (#5718)`, own.moved === '#ff0000', JSON.stringify(own));
     // #5718: an image that the page adds under a name of the new style and that fails late leaves the style its image, as when the page adds none.
     await page.route('**/test-5718/late.svg', async r => { await new Promise(res => setTimeout(res, 2000)); await r.fulfill({contentType: 'image/svg+xml', body: 'no picture'}); });
+    await page.route('**/test-5718/bad.svg', r => r.fulfill({contentType: 'image/svg+xml', body: 'no picture'}));
     await page.route('**/test-5718/slow.svg', async r => { await new Promise(res => setTimeout(res, 2000)); await r.fulfill({contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="60" height="60"><rect width="60" height="60" fill="#00ff00"/></svg>'}); });
     const late = await page.evaluate(async mode => {
         const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), wait = ms => new Promise(res => setTimeout(res, ms)), icon = c => `<svg xmlns="http://www.w3.org/2000/svg" width="60" height="60"><rect width="60" height="60" fill="${c}"/></svg>`, out = {};
@@ -1252,6 +1253,24 @@ export default async function compatApi({page, mode, errors, canWorker, workerCa
     }, mode).catch(e => ({error: String(e)}));
     check(`[${mode}] compat: an image of the page that fails late leaves the new style its image of the name, and one that loads late wins (#5718)`,
         Object.keys(late).length === 5 && Object.values(late).every(v => v === 'true true'), JSON.stringify(late));
+    // (A name that both styles have is added at once and asked for again by a layer: its failure is one message.)
+    const once = await page.evaluate(async mode => {
+        const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), wait = ms => new Promise(res => setTimeout(res, ms)), out = {};
+        const style = pin => ({version: 8, metadata: {'map-jr:images': {pin}}, sources: {spot: {type: 'geojson', data: {type: 'Point', coordinates: [0, 0]}}}, layers: [{id: 'spot', type: 'symbol', source: 'spot', layout: {'icon-image': 'pin', 'icon-allow-overlap': true}}]});
+        for (const [name, bad] of [['svg', '<svg nope'], ['url', location.origin + '/test-5718/bad.svg']]) {
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:200px;height:150px'})), errors = [];
+            const m = new mod.Map({container: el, renderer: mode, attributionControl: false, center: [0, 0], zoom: 1, style: style('<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"/>')});
+            m.on('error', e => errors.push(String(e.error?.message)));
+            await m.once('idle');
+            m.setStyle(style(bad));
+            for (let i = 0; i < 100 && !errors.length; i++) await wait(100);
+            await wait(1000);
+            out[name] = errors.filter(e => e.includes('E121')).length;
+            m.remove(); el.remove();
+        }
+        return out;
+    }, mode).catch(e => ({error: String(e)}));
+    check(`[${mode}] compat: an image of a new style that does not load gives E121 once when the old style had the name (#5718)`, once.svg === 1 && once.url === 1, JSON.stringify(once));
     // #4073: a picture that a template takes in through a slot (`<image href="{{u}}">`, the URL from a feature) is fetched
     // through transformRequest with the kind `Image`, as the other images of the map are.
     {

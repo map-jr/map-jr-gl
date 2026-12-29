@@ -9,13 +9,14 @@ type Add = (name: string, source: any, options: object) => Promise<unknown>;
  */
 export function compatImages(map: {hasImage(name: string): boolean; held(): string[]; restore(name: string, source: unknown, options: object): boolean; removeImage(name: string): void; fire: Function}, style: any, names: Set<string>, live: () => boolean, add: Add, base?: string) {
     const fault = (message: string) => { if (live()) map.fire('error', {error: new Error(message)}); }, now = new Set<string>();
-    const from = styleImages(style, fault, now, base);
+    // (An image that did not load is not loaded again for this style: one message, also for a name that is added at once and then asked for, #5718.)
+    const from = styleImages(style, fault, now, base), failed = new Set<string>();
     const put = (name: string) => {
-        if (map.hasImage(name)) return;
+        if (map.hasImage(name) || failed.has(name)) return;
         const v = from[name], spec = typeof v === 'object' ? v : null, source = spec ? spec.image : v, options = spec ?? {};
         names.add(name);
         if (map.restore(name, source, options)) return;
-        return add(name, source, options).catch(() => { fault(`[map-jr-gl] E121 the style: the image "${name}" did not load. Give an SVG document or the URL of an image that the page can read.`); if (live() && !map.hasImage(name)) map.removeImage(name); });
+        return add(name, source, options).catch(() => { failed.add(name); fault(`[map-jr-gl] E121 the style: the image "${name}" did not load. Give an SVG document or the URL of an image that the page can read.`); if (live() && !map.hasImage(name)) map.removeImage(name); });
     };
     // (Images that the style before had and this one has too are given now, so that the picture is not without them. One that
     // this style lists and that is left out goes.)
