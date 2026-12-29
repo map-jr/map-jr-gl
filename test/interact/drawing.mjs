@@ -419,7 +419,7 @@ export default async function drawing({page, mode}) {
             const cv = m.getCanvas(), g = (typeof OffscreenCanvas === 'function' ? new OffscreenCanvas(cv.width, cv.height) : Object.assign(document.createElement('canvas'), {width: cv.width, height: cv.height})).getContext('2d', {willReadFrequently: true}); // (WebKit on Windows has no OffscreenCanvas; #4180)
             /** The centroid of the magenta of each icon in device pixels, and its distance in CSS pixels from where `project()` puts its point. */
             const project = () => feats.map(f => m.project(f.geometry.coordinates));
-            /** For each icon, `{f, cx, cy}` and its offset in CSS pixels from its point (`d`, `[dx, dy]`) in the list of points `cam`. */
+            /** For each icon, `{n, cx, cy}` (`n` is the index of its point) and its offset in CSS pixels from its point (`d`, `[dx, dy]`) in the list of points `cam`. */
             const read = (cam = project()) => {
                 g.clearRect(0, 0, cv.width, cv.height); g.drawImage(cv, 0, 0);
                 return feats.map((f, n) => {
@@ -431,7 +431,7 @@ export default async function drawing({page, mode}) {
                         const k = (y * (2 * R + 1) + x) * 4, w = Math.max(0, (Math.min(d[k], d[k + 2]) - d[k + 1]) / 255);
                         sw += w; sx += w * (x0 + x + 0.5); sy += w * (y0 + y + 0.5);
                     }
-                    return sw < 5 ? null : {f, cx: sx / sw, cy: sy / sw, d: [sx / sw / r - cam[n].x, sy / sw / r - cam[n].y]};
+                    return sw < 5 ? null : {n, cx: sx / sw, cy: sy / sw, d: [sx / sw / r - cam[n].x, sy / sw / r - cam[n].y]};
                 });
             };
             // (Only the frames in which the zoom or the bearing changed: the first frame of the move draws the map as at rest.)
@@ -446,20 +446,31 @@ export default async function drawing({page, mode}) {
             m.easeTo({zoom: 15.2, bearing: 40, duration: 1000});
             await new Promise(r => { m.once('moveend', r); setTimeout(r, 5000); });
             m.off('render', on);
-            // (The mean offset of each image in text is taken over the frames.)
-            const mean = new Map(kind !== 'text' ? [] : feats.map(f => { const all = seen.flat().filter(i => i.f === f).map(i => i.d); return [f, [all.reduce((a, d) => a + d[0], 0) / all.length, all.reduce((a, d) => a + d[1], 0) / all.length]]; }));
-            const offs = seen.map(frame => Math.max(0, ...frame.map(i => Math.hypot(i.d[0] - (mean.get(i.f)?.[0] ?? 0), i.d[1] - (mean.get(i.f)?.[1] ?? 0))))), frames = offs.length, over = offs.filter(v => v > 0.25).length, worst = Math.max(0, ...offs);
+            // (The mean offset of each image in text is taken over the frames, by the index of the image. An image without a
+            // mean fails the check with a text of its own, and is not compared with 0; #5798.)
+            const means = feats.map((f, n) => {
+                if (kind !== 'text') return [0, 0];
+                const all = seen.flat().filter(i => i.n === n).map(i => i.d);
+                return all.length ? [0, 1].map(k => all.reduce((a, d) => a + d[k], 0) / all.length) : null;
+            });
+            const missing = means.flatMap((v, n) => v?.every(Number.isFinite) ? [] : [n]);
+            const offs = seen.map(frame => Math.max(0, ...frame.filter(i => !missing.includes(i.n)).map(i => Math.hypot(i.d[0] - means[i.n][0], i.d[1] - means[i.n][1])))), frames = offs.length, over = offs.filter(v => v > 0.25).length, worst = Math.max(0, ...offs);
             await new Promise(r => { m.once('idle', r); setTimeout(r, 15000); });
             await new Promise(r => { m.once('render', r); m.triggerRepaint(); setTimeout(r, 2000); });
             const still = read().filter(Boolean), half = v => Math.abs(v - Math.floor(v) - 0.5);
             out[kind] = {frames, over, worst: +worst.toFixed(3), icons: still.length, restOff: +Math.max(...still.map(i => Math.max(half(i.cx), half(i.cy)))).toFixed(3)};
+            // (What a failure needs to show whether an image moved or its mean is wrong: the means, and the offsets of image
+            // 13, which is the farthest from its point, in each frame.)
+            const pair = d => d && d.map(v => +v.toFixed(2));
+            if (missing.length) out[kind].error = `no mean offset for the images ${missing.join(', ')}: they were found in no frame of the move, or their mean is not a number`;
+            if (kind === 'text' && (missing.length || over > frames / 10)) Object.assign(out[kind], {means: means.map(pair), image13: seen.map(frame => pair(frame.find(i => i.n === 13)?.d ?? null))});
             m.remove(); el.remove();
         }
         return out;
     }, mode).catch(e => ({error: String(e)}));
     // (The place of an image in text at rest is not what this check is about: only the icons are checked at rest.)
     check(`[${mode}] compat: icons and images in text follow their point within 0.25 px in the frames of a zoom with a turn, and icons are on whole device pixels at rest (#4078)`,
-        ['gpu', 'placed', 'text'].every(k => iconGlide[k]?.frames > 5 && iconGlide[k].over <= iconGlide[k].frames / 10 && iconGlide[k].icons >= 10 && (k === 'text' || iconGlide[k].restOff < 0.05)), JSON.stringify(iconGlide));
+        ['gpu', 'placed', 'text'].every(k => iconGlide[k]?.frames > 5 && !iconGlide[k].error && iconGlide[k].over <= iconGlide[k].frames / 10 && iconGlide[k].icons >= 10 && (k === 'text' || iconGlide[k].restOff < 0.05)), JSON.stringify(iconGlide));
 
     // #3998: an image of the sprite in text at a point, turned with the map (`text-rotation-alignment: map` at bearing 30),
     // samples only its own rectangle of the sheet, as MapLibre GL JS does with the padding of its atlas. The sheet has a
