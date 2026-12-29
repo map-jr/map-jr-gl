@@ -84,7 +84,7 @@ export default async function geojson({page, mode, canWorker}) {
         m.jumpTo({center: [8.5417 + 1e-7, 47.3769]});
         await new Promise(r => setTimeout(r, 300));
         window.quickCalls = 0; window.quickFrom = m.getCenter().lng;
-        // (The listeners go at the end: a press of a later check would wait for them, #5770.)
+        // (The listeners go at the end: a press of a later check would wait for them.)
         window.heard.push(['mousedown', 'probe-quick', e => { window.quickCalls += e.features.length ? 1 : 0; e.preventDefault(); }]); m.on(...window.heard.at(-1));
         return hit;
     });

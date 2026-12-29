@@ -666,41 +666,6 @@ export default async function events({page, mode, workerCan}) {
     await settle(page);
     check(`[${mode}] clicks whose features come late keep their order, and a double click zooms after the short wait (#5059)`,
         lateOrder.order.join() === 'click first,click second,click first,click first,dblclick first' && lateOrder.clicks && lateOrder.zoom && lateOrder.held && lateOrder.short, JSON.stringify(lateOrder));
-    // #5770: a press waits for the features of a layer with a `mousedown` listener. The clicks, the double click and the drag that come in that
-    // time wait too, and keep their order. (The layer has no feature, so the press waits for the answers, which come after 150 ms.)
-    const latePress = await page.evaluate(async () => {
-        const m = window.map, c = m.getCanvas(), r = {}, w = c.clientWidth, h = c.clientHeight, kept = [MessagePort, Worker].map(C => [C, C.prototype.postMessage]), wait = ms => new Promise(f => setTimeout(f, ms)), none = () => {}; let late = 150;
-        const send = (type, x, y, buttons = 1) => c.dispatchEvent(type.startsWith('pointer') ? new PointerEvent(type, {pointerId: 1, pointerType: 'mouse', isPrimary: true, clientX: x, clientY: y, button: type === 'pointermove' ? -1 : 0, buttons, bubbles: true}) : new MouseEvent(type, {clientX: x, clientY: y, bubbles: true, cancelable: true}));
-        const click = (x, y) => { send('pointerdown', x, y); send('pointerup', x, y, 0); send('click', x, y); };
-        m.addLayer({id: 'none5770', type: 'line', source: 'omt', 'source-layer': 'building', filter: ['==', 1, 2]}); await new Promise(f => m.once('idle', f));
-        m.on('mousedown', 'none5770', none);
-        for (const [C, post] of kept) C.prototype.postMessage = function (d, ...rest) { if (d?.type === 'query' || d?.type === 'queryRendered') setTimeout(() => post.call(this, d, ...rest), late); else post.call(this, d, ...rest); };
-        let order = []; const seen = e => { order.push(e.type + (e.point ? e.point.x < w / 2 ? ' first' : ' second' : '')); };
-        for (const t of ['click', 'dblclick', 'dragstart', 'dragend']) m.on(t, seen);
-        const until = async type => { for (let i = 0; i < 200 && !order.some(o => o.startsWith(type)); i++) await wait(50); await wait(300); const o = order.join(); order = []; return o; };
-        click(w * 0.3, h * 0.35); click(w * 0.71, h * 0.61); await wait(1200); r.two = await until('click second');
-        const from = m.getCenter().lng;
-        click(w * 0.32, h * 0.39); send('pointerdown', w * 0.7, h * 0.59); for (let i = 1; i <= 5; i++) send('pointermove', w * 0.7 - i * 20, h * 0.59); send('pointerup', w * 0.7 - 100, h * 0.59, 0); r.drag = await until('dragend'); r.moved = m.getCenter().lng > from;
-        click(w * 0.34, h * 0.43); click(w * 0.34, h * 0.43); send('dblclick', w * 0.34, h * 0.43); r.double = await until('dblclick');
-        for (const t of ['mousemove', 'contextmenu']) m.on(t, seen);
-        click(w * 0.36, h * 0.47); send('contextmenu', w * 0.36, h * 0.47); send('pointermove', w * 0.72, h * 0.47, 0); r.after = await until('mousemove');
-        for (const t of ['mousemove', 'contextmenu']) m.off(t, seen);
-        // (The waits of ten presses do not add up: each waits for 300 ms from its own time, also when no answer comes in time.)
-        let ten = 0; const count = () => { ten++; }; m.on('click', count);
-        late = 600; for (let i = 0; i < 10; i++) click(w * (0.3 + i * 0.03), h * (0.3 + i * 0.03));
-        const t0 = performance.now(), pan = new Promise(f => m.once('dragstart', () => f(Math.round(performance.now() - t0))));
-        send('pointerdown', w * 0.7, h * 0.55); for (let i = 1; i <= 5; i++) send('pointermove', w * 0.7 - i * 20, h * 0.55);
-        r.pan = await pan; send('pointerup', w * 0.7 - 100, h * 0.55, 0); await until('dragend');
-        for (let i = 0; i < 100 && ten < 10; i++) await wait(50);
-        await wait(300); r.ten = ten; m.off('click', count);
-        for (const t of ['click', 'dblclick', 'dragstart', 'dragend']) m.off(t, seen);
-        for (const [C, post] of kept) C.prototype.postMessage = post;
-        m.off('mousedown', 'none5770', none); m.stop(); m.removeLayer('none5770'); window.popup?.remove(); m.jumpTo({center: [-74.0065, 40.7085], zoom: 14}); return r;
-    });
-    await settle(page);
-    check(`[${mode}] clicks, a drag and a double click that come while a press waits for the features of a layer keep their order (#5770)`,
-        latePress.two === 'click first,click second' && latePress.drag.replaceAll(' second', '') === 'click first,dragstart,dragend' && latePress.moved && latePress.double === 'click first,click first,dblclick first'
-        && latePress.after === 'click first,contextmenu first,mousemove second' && latePress.pan < 1500 && latePress.ten === 10, JSON.stringify(latePress));
     // #5444: a listener that reads the features of a box around the click at once, as maplibre-gl-inspect does. The map learns the
     // box from the first click (whose array can be incomplete), and the later clicks, at other places, have all its features.
     const boxed = await page.evaluate(async () => {

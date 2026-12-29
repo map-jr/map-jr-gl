@@ -2125,7 +2125,7 @@ export class Map extends CoreMap {
             const next = (all?: boolean) => { while (q[0]?.ready || all && q.includes(mine)) q.shift()!.go(); };
             q.push(mine);
             pending?.then(() => { mine.ready = true; next(); });
-            setTimeout(next, (type !== 'dblclick' && this.areTilesLoaded() ? 1100 : 300) - this.waited, true);
+            setTimeout(next, type !== 'dblclick' && this.areTilesLoaded() ? 1100 : 300, true);
         });
     }
     /** The clicks that wait for their features, in their order: a later click whose answer is there does not go before them. */
@@ -2172,7 +2172,7 @@ export class Map extends CoreMap {
         const empty = call([...this.layerListeners]);
         // A press without an answer of the engine yet (the pointer did not rest here): the map waits for it, for 300 ms at most,
         // before the press starts a drag (#4877). The listeners with no features then ask again.
-        if (empty.length && pending && !(data as {defaultPrevented?: boolean}).defaultPrevented) return Promise.race([pending, new Promise(r => setTimeout(r, 300 - this.waited))]).then(() => { if (!this.removed) call(empty); });
+        if (empty.length && pending && !(data as {defaultPrevented?: boolean}).defaultPrevented) return Promise.race([pending, new Promise(r => setTimeout(r, 300))]).then(() => { if (!this.removed) call(empty); });
         return r;
     }
     private asking = new globalThis.Map<string, Promise<void>>();
