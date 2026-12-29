@@ -12400,7 +12400,8 @@ for (const renderer of renderers) {
         const playing = await page.evaluate(async () => {
             const cv = Object.assign(document.createElement('canvas'), {width: 32, height: 32, id: 'shot-canvas'}), g = cv.getContext('2d'); document.body.append(cv);
             g.fillStyle = '#0f0'; g.fillRect(0, 0, 32, 32);
-            lib.addProtocol('slow-blue', async () => { await wait(300); const c = new OffscreenCanvas(256, 256), g = c.getContext('2d'); g.fillStyle = '#00f'; g.fillRect(0, 0, 256, 256); return {data: await (await c.convertToBlob()).arrayBuffer()}; });
+            // (A canvas of the page: WebKit on Windows has no OffscreenCanvas, #5596.)
+            lib.addProtocol('slow-blue', async () => { await wait(300); const c = Object.assign(document.createElement('canvas'), {width: 256, height: 256}), g = c.getContext('2d'); g.fillStyle = '#00f'; g.fillRect(0, 0, 256, 256); return {data: await (await new Promise(r => c.toBlob(r))).arrayBuffer()}; });
             const m = make({style: {version: 8, sources: {tiles: {type: 'raster', tiles: ['slow-blue://{z}/{x}/{y}'], tileSize: 256}, cv: {type: 'canvas', canvas: 'shot-canvas', animate: true, coordinates: [[-20, 20], [20, 20], [20, -20], [-20, -20]]}, p: {type: 'geojson', data: square}},
                 layers: [{id: 'tiles', type: 'raster', source: 'tiles'}, {id: 'cv', type: 'raster', source: 'cv'}, {id: 'p', type: 'fill', source: 'p', paint: {'fill-color': '#f00'}}]}});
             for (let n = 0, was = 0; n < 40; n++) { const blue = count(await shot(m), 0, 0, 255); if (blue && blue === was) break; was = blue; await wait(500); } // (the tiles come one after the other)
