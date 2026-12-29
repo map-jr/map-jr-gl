@@ -1492,11 +1492,11 @@ export class Map {
         if (kind === 'RasterTile') kind = 'Tile';
         const t = this.transformRequest?.(url, kind as ResourceType), to = t?.url ?? url, protocol = protocols.get(to.slice(0, to.indexOf(':')));
         if (!protocol) return {url: to, headers: t?.headers, credentials: t?.credentials, referrerPolicy: t?.referrerPolicy};
-        // The protocol's controller is aborted when the request is no longer wanted (`signal`) or the map is removed.
+        // The protocol's controller is aborted when the request is no longer wanted: a request of this thread has a `signal` for that, and
+        // can go on after the map, for another map with the same source object (#5746). One that the engine asks for ends with the map.
         const ac = new AbortController(), stop = () => ac.abort();
-        if (this.removed || signal?.aborted) stop();
-        signal?.addEventListener('abort', stop);
-        this.protocolAborts.add(ac);
+        if (signal ? signal.aborted : this.removed) stop();
+        if (signal) signal.addEventListener('abort', stop); else this.protocolAborts.add(ac);
         try {
             // An image tile, an image (`loadImage`, `addImage` by URL, an image source) and a sprite image have the type
             // `image` and the `accept` header of MapLibre GL JS (#603, #651). The protocol can answer with the bytes of the
@@ -1510,7 +1510,7 @@ export class Map {
             return {data: out};
         } finally { this.protocolAborts.delete(ac); signal?.removeEventListener('abort', stop); }
     }
-    /** The controllers of the protocol requests that run: `remove()` aborts them. */
+    /** The controllers of the protocol requests of the engine that run: `remove()` aborts them. */
     private protocolAborts = new Set<AbortController>();
     /** `remove()` aborts it, and the requests of the map for its style, its sources and its sprite end (#5742). */
     private gone = new AbortController();
@@ -2337,10 +2337,12 @@ export class Map {
         return this.editStyle(s => {
             const was = projectionName(typeOf(s.projection));
             if (projection) s.projection = projection; else delete s.projection;
-            // (`project` and `unproject` take the new projection at once, as in MapLibre GL JS.)
-            // (The code of a globe, of a flat projection or of a projection of `addProjection` loads on demand: `move` fires
+            // (`project` and `unproject` of Mercator and `identity` take the new projection at once, as in MapLibre GL JS.
+            // The code of a globe, of a flat projection or of a projection of `addProjection` loads on demand: `move` fires
             // when it has, because `project` and `unproject` change then and a control that reads them, as the scale
-            // control does, must read them again.)
+            // control does, must read them again. MapLibre GL JS changes them within the call and fires no `move`, so a
+            // call at `style.load` gives a `move` before `load` here only. It is on purpose, #2793 and #5632: a listener
+            // that was added by then has no other event that tells it about the change.)
             const type = typeOf(s.projection), crs = projectionWait(type), load = this.globeReady(), code = this.globeName;
             if (crs || this.tr.globeStops && !this.tr.globe) load.then(() => { if (!this.removed && (crs ? this.projectionType === type : this.tr.globe && this.globeName === code)) this.fire('move'); });
             this.tr.constrain();

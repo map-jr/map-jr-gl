@@ -5,6 +5,30 @@ import {browser, check, openDemo, skip} from './setup.mjs';
 import {workerRenders} from '../launch.mjs';
 
 export default async function compatProjection({page, mode, workerCan}) {
+    // A globe at `style.load`: MapLibre GL JS changes `project` and `unproject` within the call. Here the code of the
+    // globe loads on demand, so one `move` comes before `load`, and they give the values of MapLibre GL JS from it on.
+    const atStyleLoad = await page.evaluate(async renderer => {
+        const out = {};
+        for (const lib of ['ml', 'mj']) {
+            const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:512px;height:512px'}));
+            try {
+                const map = new mod.Map({container: el, renderer, center: [0, 0], zoom: 2, attributionControl: false, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}});
+                const width = () => Math.round(Math.abs(map.unproject([100, 256]).lng - map.unproject([400, 256]).lng) * 100) / 100;
+                const events = [], o = out[lib] = {events};
+                for (const type of ['move', 'projectiontransition', 'style.load', 'load']) map.on(type, () => events.push(type));
+                map.on('move', () => { o.atMove = width(); });
+                map.once('style.load', () => { map.setProjection({type: 'globe'}); o.atCall = width(); });
+                await new Promise(res => map.once('load', res));
+                map.remove();
+            } finally { el.remove(); }
+        }
+        return out;
+    }, mode).catch(e => ({error: String(e)}));
+    const {ml, mj} = atStyleLoad;
+    check(`[${mode}] maplibre-compat: setProjection({type: "globe"}) at style.load fires one move before load, and unproject gives the result of MapLibre GL JS from then on (#5632)`,
+        !!mj && ml.events.join() === 'projectiontransition,style.load,projectiontransition,load' && mj.events.join() === 'projectiontransition,style.load,projectiontransition,move,load'
+            && ml.atCall !== 52.73 && mj.atCall === 52.73 && mj.atMove === ml.atCall, JSON.stringify(atStyleLoad));
     // The projection in the API of MapLibre GL JS (#463): getProjection() gives what the style has, setProjection()
     // changes it and fires projectiontransition when the name changes, and GlobeControl switches it. A globe writes no
     // warning (#463).

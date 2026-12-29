@@ -16557,8 +16557,9 @@ const near = (a, b) => a.every((v, i) => Math.abs(v - b[i]) <= 1), narrow = k =>
     finally { await phone.close(); }
 }
 // The requests of a map that is removed end, and those of another map of the page go on (#5742). The server never answers, and it sees
-// when the browser gives a request up. (Three requests for each map: a browser opens six connections to a host.)
-for (const renderer of renderers) for (const kind of ['tiles', 'files']) {
+// when the browser gives a request up. (At most three requests for each map: a browser opens six connections to a host.) The engine asks
+// for the glyphs and the picture of an image source (#5744).
+for (const renderer of renderers) for (const [kind, n, what] of [['tiles', 3, 'tiles'], ['files', 3, 'the files of its sources'], ['engine', 2, 'glyphs and an image source'], ['sprite', 2, 'the files of its sprite']]) {
     const open = new Map(), server = createServer((req, res) => { open.set(req, req.url); res.on('close', () => open.delete(req)); });
     await new Promise(r => server.listen(0, r));
     const page = await browser.newPage(), logs = [], count = map => [...open.values()].filter(u => u.startsWith(`/${map}/`)).length;
@@ -16576,20 +16577,51 @@ for (const renderer of renderers) for (const kind of ['tiles', 'files']) {
                 const file = type => `http://localhost:${port}/${name}/${type}.json`;
                 const sources = kind === 'tiles' ? {v: source('vector'), r: source('raster', {tileSize: 256}), d: source('raster-dem', {tileSize: 256, encoding: 'terrarium'})}
                     : {v: {type: 'vector', url: file('v')}, r: {type: 'raster', url: file('r')}, g: {type: 'geojson', data: file('g')}};
-                const style = {version: 8, sources, layers: [{id: 'bg', type: 'background'},
+                const style = kind === 'sprite' ? {version: 8, sprite: `http://localhost:${port}/${name}/sprite`, sources: {}, layers: [{id: 'bg', type: 'background'}]} : kind === 'engine' ? {version: 8, glyphs: `http://localhost:${port}/${name}/{fontstack}/{range}.pbf`,
+                    sources: {i: {type: 'image', url: `http://localhost:${port}/${name}/i.png`, coordinates: [[-20, 20], [20, 20], [20, -20], [-20, -20]]}, p: {type: 'geojson', data: {type: 'Point', coordinates: [0, 0]}}},
+                    layers: [{id: 'i', type: 'raster', source: 'i'}, {id: 't', type: 'symbol', source: 'p', layout: {'text-field': 'Abc', 'text-font': ['X']}}]} : {version: 8, sources, layers: [{id: 'bg', type: 'background'},
                     {id: 'v', type: 'line', source: 'v', 'source-layer': 'x'}, {id: 'r', type: 'raster', source: 'r'}, kind === 'tiles' ? {id: 'd', type: 'hillshade', source: 'd'} : {id: 'g', type: 'line', source: 'g'}]};
                 const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:300px;height:200px'}));
                 return lib.createMap(el, {style, renderer, attribution: false, initialView: {center: [0, 0], zoom: 0}, onError: e => window.said5742.push(String(e?.message ?? e))});
             });
         }, [renderer, server.address().port, kind]);
-        const asked = await until(() => count('a') === 3 && count('b') === 3);
+        const asked = await until(() => count('a') === n && count('b') === n);
         await page.evaluate(() => window.maps5742[0].destroy());
         const left = await until(() => !count('a')), said = [...logs, ...await page.evaluate(() => window.said5742)];
-        check(`[${renderer}] destroy() ends the requests of the map for ${kind === 'tiles' ? 'tiles' : 'the files of its sources'} that have no answer, and another map of the page keeps its own (#5742)`,
-            asked.a === 3 && asked.b === 3 && left.a === 0 && left.b === 3 && !said.length, JSON.stringify({asked, left, said}));
-    } catch (e) { check(`[${renderer}] the check of the requests of a removed map ran (#5742)`, false, String(e.message).split('\n')[0]); }
+        check(`[${renderer}] destroy() ends the requests of the map for ${what} that have no answer, and another map of the page keeps its own (#5742, #5744)`,
+            asked.a === n && asked.b === n && left.a === 0 && left.b === n && !said.length, JSON.stringify({asked, left, said}));
+    } catch (e) { check(`[${renderer}] the check of the requests of a removed map for ${what} ran (#5742, #5744)`, false, String(e.message).split('\n')[0]); }
     await page.close();
     server.closeAllConnections(); server.close();
+}
+// Two maps with one source object whose URL has a protocol of `addProtocol`: the first is destroyed during the request, and the second gets
+// the data (#5746). The handler ends when both are destroyed.
+for (const renderer of renderers) {
+    const page = await browser.newPage();
+    try {
+        await page.goto(`${origin}/bench`);
+        const out = await page.evaluate(async renderer => {
+            const lib = await import('/dist/map-jr-gl.js'), wait = ms => new Promise(r => setTimeout(r, ms)), out = {};
+            for (const both of [false, true]) {
+                const errors = [], signals = [], answers = [];
+                lib.addProtocol('slow5746', (_, ac) => { signals.push(ac.signal); return new Promise((ok, fail) => { answers.push(() => ok({data: {type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: [0, 0]}}})); ac.signal.addEventListener('abort', () => fail(new Error('ended'))); }); });
+                const sources = {s: {type: 'geojson', data: 'slow5746://data.json'}}, maps = ['a', 'b'].map(() => lib.createMap(document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:200px;height:200px'})),
+                    {style: {version: 8, sources: {}, layers: []}, sources, layers: [{id: 'p', type: 'circle', source: 's'}], renderer, attribution: false, initialView: {center: [0, 0], zoom: 1}, onError: e => errors.push(e.message)}));
+                for (let i = 0; i < 200 && !signals.length; i++) await wait(50);
+                await wait(300); // (the second map waits for the same request)
+                maps[0].destroy(); if (both) maps[1].destroy();
+                await wait(100);
+                const ended = signals.map(s => s.aborted);
+                if (!both) { answers[0]?.(); await Promise.race([maps[1].once('idle'), wait(8000)]); }
+                out[both ? 'both' : 'first'] = {ended, errors, features: both ? 0 : (await maps[1].queryFeatures()).length};
+                if (!both) maps[1].destroy();
+            }
+            return out;
+        }, renderer);
+        check(`[${renderer}] two maps share a source of addProtocol: the second draws its data when the first is destroyed during the request, and the request ends with both (#5746)`,
+            out.first.ended.join() === 'false' && out.first.features === 1 && !out.first.errors.length && out.both.ended.join() === 'true' && !out.both.errors.length, JSON.stringify(out));
+    } catch (e) { check(`[${renderer}] the check of a shared source of addProtocol ran (#5746)`, false, String(e.message).split('\n')[0]); }
+    await page.close();
 }
 // (Chromium on 2026-11-19 printed 158 results with RENDERER=main and 94 with RENDERER=worker.)
 tally((renderers.includes('main') ? 150 : 0) + (renderers.includes('worker') ? 89 : 0));
