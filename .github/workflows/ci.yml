@@ -6,8 +6,9 @@
 # (The workflow "Browsers" measures and tests in three browsers on three systems after a merge; it does not gate.)
 # The workflow "On demand" calls this workflow with `on_demand: render`, `interact` or `host` when a pull request gets the
 # label `run: render`, `run: interact` or `run: host` (#4416, #4417). Such a run has only the jobs "changes" and "render", or
-# "changes" and the parts "browser-interact-*" or "browser-host-*", it has a concurrency group of its own, and its checks are
-# named "<the job of On demand> / <the job here>", so it never cancels a run of CI and never stands in for a required check.
+# "changes" and the parts "browser-interact-*" or "browser-host-*", each run has a concurrency group of its own, and its
+# checks are named "<the job of On demand> / <the job here>", so it never cancels a run of CI and never stands in for a
+# required check.
 # A called workflow sees the event of its caller (`pull_request`), so every job here tests `inputs.on_demand` first.
 name: CI
 on:
@@ -24,8 +25,9 @@ on:
 permissions:
   contents: read
 concurrency:
-  # For the events of CI itself, `inputs` is empty and the group is ci-<ref>.
-  group: ${{ inputs.on_demand && format('ci-on-demand-{0}-{1}', inputs.on_demand, github.ref) || format('ci-{0}', github.ref) }}
+  # For the events of CI itself, `inputs` is empty and the group is ci-<ref>. A run that "On demand" calls has a group
+  # for its run, so that the same label, added again, cancels nothing (#5814).
+  group: ${{ inputs.on_demand && format('ci-on-demand-{0}', github.run_id) || format('ci-{0}', github.ref) }}
   cancel-in-progress: true
 jobs:
   # Which of the slow jobs the event needs. A group of the merge queue runs all of them. A push to main runs none of
