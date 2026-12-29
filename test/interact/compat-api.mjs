@@ -1131,6 +1131,171 @@ export default async function compatApi({page, mode, errors, canWorker, workerCa
         check(`[${mode}${fall ? ', fell back' : ''}${late ? ', the code of the images late' : ''}] compat: the images in metadata["map-jr:images"] of the style are drawn (a template with params, an image on demand), an image of the style wins over the sprite image of the same name (#1199), an image of addImage wins, a resolver of the page gets only other names, and setStyle without the key removes them (#759)`,
             (!fall || r.renderer === 'main') && r.pin === '255,0,0' && r.box === '255,0,255' && r.other === '0,255,0' && r.had.join() === 'true,true,false' && r.after.join() === 'false,true,true' && r.resolved.join() === 'other', JSON.stringify(r));
     }
+    // #5718: the images of the old style stay until the new style is drawn, and go then. The new style waits 600 ms for a source, and the color in the
+    // middle is read in each frame: a frame of the old style without its image has the white of its background.
+    await page.route(/\/test-5718\/slow\.json/, async r => { await new Promise(res => setTimeout(res, 600)); await r.fulfill({json: {tiles: [origin + '/test-5718/{z}/{x}/{y}.pbf'], maxzoom: 0}}); });
+    await page.route('**/test-5718/0/**', r => r.fulfill({status: 204, body: ''}));
+    const swaps = await page.evaluate(async mode => {
+        const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), wait = ms => new Promise(res => setTimeout(res, ms)), icon = c => `<svg xmlns="http://www.w3.org/2000/svg" width="60" height="60"><rect width="60" height="60" fill="${c}"/></svg>`, out = {};
+        const style = (color, images, name) => ({version: 8, metadata: {'map-jr:images': images}, sources: {spot: {type: 'geojson', data: {type: 'Point', coordinates: [0, 0]}}, ...color !== '#ffffff' && {slow: {type: 'vector', url: location.origin + '/test-5718/slow.json?' + Math.random()}}},
+            layers: [{id: 'bg', type: 'background', paint: {'background-color': color, 'background-color-transition': {duration: 0}}}, {id: 'spot', type: 'symbol', source: 'spot', layout: {'icon-image': name, 'icon-allow-overlap': true}}]});
+        for (const name of ['next', 'old']) {
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:200px;height:150px;z-index:100'})), seen = [];
+            const m = new mod.Map({container: el, renderer: mode, attributionControl: false, center: [0, 0], zoom: 1, style: style('#ffffff', {old: icon('#ff0000')}, 'old')});
+            const g = Object.assign(document.createElement('canvas'), {width: 1, height: 1}).getContext('2d', {willReadFrequently: true}), c = m.getCanvas();
+            let on = false;
+            // (The main thread clears its drawing buffer after a frame, so the color is read in the `render` event there.)
+            const read = () => { if (!on) return; g.clearRect(0, 0, 1, 1); g.drawImage(c, c.width >> 1, c.height >> 1, 1, 1, 0, 0, 1, 1); const d = g.getImageData(0, 0, 1, 1).data, v = '#' + [...d.slice(0, 3)].map(n => n.toString(16).padStart(2, '0')).join(''); if (d[3] === 255 && seen.at(-1) !== v) seen.push(v); };
+            // (A map at rest draws no frame, and the main thread has cleared its picture: there the page asks for each frame.)
+            const frame = () => { if (m.renderer === 'worker') read(); else m.triggerRepaint(); if (on) requestAnimationFrame(frame); };
+            m.on('render', read);
+            await m.once('idle'); await m.toBlob();
+            on = true; frame();
+            for (let i = 0; i < 100 && !seen.length; i++) await wait(100);
+            m.setStyle(style('#dddddd', {[name]: icon('#0000ff')}, name));
+            for (let i = 0; i < 200 && seen.at(-1) !== '#0000ff'; i++) await wait(100);
+            on = false;
+            for (let i = 0; i < 200 && !m.loaded(); i++) await wait(100);
+            out[name] = [seen[0], seen.includes('#ffffff'), seen.at(-1), m.loaded(), m.hasImage('old')].join(' ');
+            m.remove(); el.remove();
+        }
+        return out;
+    }, mode).catch(e => ({error: String(e)}));
+    check(`[${mode}] compat: a new style that waits for a source leaves the old one its images until it is drawn, and removes them then (#5718)`,
+        JSON.stringify(swaps) === '{"next":"#ff0000 false #0000ff true false","old":"#ff0000 false #0000ff true true"}', JSON.stringify(swaps));
+    // (For the page the images of the old style are gone at once, so its own image of the name wins, whenever it adds it.)
+    // Then the limit of 10 s: the tiles of the new style never come, so the map is at rest, and in the second run a filter changes every 2 s.
+    await page.route('**/test-5718/hang/**', () => {});
+    const own = await page.evaluate(async mode => {
+        const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), wait = ms => new Promise(res => setTimeout(res, ms)), icon = c => `<svg xmlns="http://www.w3.org/2000/svg" width="60" height="60"><rect width="60" height="60" fill="${c}"/></svg>`, out = {};
+        const style = (color, images, more = []) => ({version: 8, ...images && {metadata: {'map-jr:images': images}}, sources: {spot: {type: 'geojson', data: {type: 'Point', coordinates: [0, 0]}}, ...more.length && {hang: {type: 'vector', tiles: [location.origin + '/test-5718/hang/{z}/{x}/{y}.pbf']}}},
+            layers: [{id: 'bg', type: 'background', paint: {'background-color': color, 'background-color-transition': {duration: 0}}}, ...more, {id: 'spot', type: 'symbol', source: 'spot', layout: {'icon-image': 'pin', 'icon-allow-overlap': true}}]});
+        const make = async () => {
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:200px;height:150px;z-index:100'}));
+            const m = new mod.Map({container: el, renderer: mode, attributionControl: false, center: [0, 0], zoom: 1, style: style('#ffffff', {pin: icon('#ff0000')})});
+            const g = Object.assign(document.createElement('canvas'), {width: 1, height: 1}).getContext('2d', {willReadFrequently: true}), c = m.getCanvas();
+            const read = () => { g.clearRect(0, 0, 1, 1); g.drawImage(c, c.width >> 1, c.height >> 1, 1, 1, 0, 0, 1, 1); return '#' + [...g.getImageData(0, 0, 1, 1).data.slice(0, 3)].map(n => n.toString(16).padStart(2, '0')).join(''); };
+            // (The main thread clears its drawing buffer after a frame, so the color is read in the `render` event there. No frame is asked for.)
+            let last = '';
+            m.on('render', () => { if (m.renderer !== 'worker') last = read(); });
+            const color = () => m.renderer === 'worker' ? read() : last;
+            await m.once('idle');
+            const until = async (v, n = 100) => { for (let i = 0; i < n && color() !== v; i++) await wait(100); return color(); };
+            return {m, color, until, end: () => { m.remove(); el.remove(); }};
+        };
+        const add = m => { if (!m.hasImage('pin')) m.addImage('pin', {width: 60, height: 60, data: new Uint8Array(Array.from({length: 3600}, () => [0, 255, 0, 255]).flat())}); };
+        for (const when of ['task', 'styledata', 'style.load']) {
+            const t = await make();
+            if (when !== 'task') t.m.once(when, () => add(t.m));
+            t.m.setStyle(style('#dddddd'));
+            if (when === 'task') add(t.m);
+            await t.m.once('idle');
+            out[when] = await t.until('#00ff00');
+            t.end();
+        }
+        const run = async filters => {
+            const t = await make(), layer = {id: 'h', type: 'fill', source: 'hang', 'source-layer': 'x'};
+            const t0 = performance.now();
+            t.m.setStyle(style('#dddddd', null, [layer]));
+            let gone = 0;
+            for (let i = 0; i < 250 && !gone; i++) { await wait(100); if (t.color() === '#dddddd') gone = performance.now() - t0; if (filters && i % 20 === 19) t.m.setFilter('h', ['==', ['get', 'a'], i]); }
+            const result = gone > 9000;
+            t.end();
+            return result;
+        };
+        out.rest = await run(false);
+        out.filters = await run(true);
+        // (A removal by the page does not wait for the tiles of a new layer: a map at rest would keep the image.)
+        const t = await make();
+        t.m.addSource('hang', {type: 'vector', tiles: [location.origin + '/test-5718/hang/{z}/{x}/{y}.pbf']});
+        t.m.addLayer({id: 'h', type: 'fill', source: 'hang', 'source-layer': 'x'}, 'spot');
+        await wait(1000);
+        t.m.removeImage('pin');
+        out.page = await t.until('#ffffff', 40);
+        t.end();
+        // (A custom layer moves a map of the worker renderer to the main thread: the new engine gets the images of the style.)
+        const moved = await make();
+        moved.m.addLayer({id: 'c', type: 'custom', render() {}});
+        await wait(3000);
+        moved.m.triggerRepaint();
+        await wait(500);
+        out.moved = moved.color();
+        moved.end();
+        return out;
+    }, mode).catch(e => ({error: String(e)}));
+    check(`[${mode}] compat: hasImage() is false for an image of the old style at once, so that the image that the page then adds is drawn, in the same task, in styledata and in style.load (#5718)`,
+        ['task', 'styledata', 'style.load'].every(k => own[k] === '#00ff00'), JSON.stringify(own));
+    check(`[${mode}] compat: an image of the old style goes after 10 s when the tiles of the new style do not come, on a map at rest and with a filter that changes every 2 s, and removeImage() of the page does not wait (#5718)`,
+        own.rest === true && own.filters === true && own.page === '#ffffff', JSON.stringify(own));
+    check(`[${mode}] compat: the images in metadata["map-jr:images"] stay when a custom layer moves the map to the main thread (#5718)`, own.moved === '#ff0000', JSON.stringify(own));
+    // #5718: an image that the page adds under a name of the new style and that fails late leaves the style its image, as when the page adds none.
+    await page.route('**/test-5718/late.svg', async r => { await new Promise(res => setTimeout(res, 2000)); await r.fulfill({contentType: 'image/svg+xml', body: 'no picture'}); });
+    await page.route('**/test-5718/bad.svg', r => r.fulfill({contentType: 'image/svg+xml', body: 'no picture'}));
+    await page.route('**/test-5718/slow.svg', async r => { await new Promise(res => setTimeout(res, 2000)); await r.fulfill({contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="60" height="60"><rect width="60" height="60" fill="#00ff00"/></svg>'}); });
+    const late = await page.evaluate(async mode => {
+        const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), wait = ms => new Promise(res => setTimeout(res, ms)), icon = c => `<svg xmlns="http://www.w3.org/2000/svg" width="60" height="60"><rect width="60" height="60" fill="${c}"/></svg>`, out = {};
+        const style = (color, images) => ({version: 8, ...images && {metadata: {'map-jr:images': images}}, sources: {spot: {type: 'geojson', data: {type: 'Point', coordinates: [0, 0]}}},
+            layers: [{id: 'bg', type: 'background', paint: {'background-color': color, 'background-color-transition': {duration: 0}}}, {id: 'spot', type: 'symbol', source: 'spot', layout: {'icon-image': 'pin', 'icon-allow-overlap': true}}]});
+        const old = {pin: icon('#ff0000')}, next = {pin: icon('#0000ff')};
+        await Promise.all([['no old image', null, next, 'late'], ['same name', old, next, 'late'], ['name left out', old, {other: icon('#0000ff')}, 'late'], ['first style', undefined, next, 'late'], ['loads', old, next, 'slow']].map(async ([name, from, to, file]) => {
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:200px;height:150px'}));
+            const m = new mod.Map({container: el, renderer: mode, attributionControl: false, center: [0, 0], zoom: 1, style: from === undefined ? style('#dddddd', to) : style('#ffffff', from)});
+            if (from !== undefined) { await m.once('idle'); m.setStyle(style('#dddddd', to)); }
+            await m.addImage('pin', `${location.origin}/test-5718/${file}.svg`).catch(() => {});
+            const color = async () => { const bmp = await createImageBitmap(await m.toBlob()), g = Object.assign(document.createElement('canvas'), {width: 1, height: 1}).getContext('2d'); g.drawImage(bmp, bmp.width >> 1, bmp.height >> 1, 1, 1, 0, 0, 1, 1); return '#' + [...g.getImageData(0, 0, 1, 1).data.slice(0, 3)].map(n => n.toString(16).padStart(2, '0')).join(''); };
+            const want = file === 'slow' ? '#00ff00' : to.pin ? '#0000ff' : '#dddddd';
+            let v = await color();
+            for (let i = 0; i < 100 && v !== want; i++) { await wait(100); v = await color(); }
+            out[name] = `${v === want} ${m.hasImage('pin') === !!to.pin}`;
+            m.remove(); el.remove();
+        }));
+        return out;
+    }, mode).catch(e => ({error: String(e)}));
+    check(`[${mode}] compat: an image of the page that fails late leaves the new style its image of the name, and one that loads late wins (#5718)`,
+        Object.keys(late).length === 5 && Object.values(late).every(v => v === 'true true'), JSON.stringify(late));
+    // (A name that both styles have is added at once and asked for again by a layer: its failure is one message.)
+    const once = await page.evaluate(async mode => {
+        const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), wait = ms => new Promise(res => setTimeout(res, ms)), out = {};
+        const style = pin => ({version: 8, metadata: {'map-jr:images': {pin}}, sources: {spot: {type: 'geojson', data: {type: 'Point', coordinates: [0, 0]}}}, layers: [{id: 'spot', type: 'symbol', source: 'spot', layout: {'icon-image': 'pin', 'icon-allow-overlap': true}}]});
+        for (const [name, bad] of [['svg', '<svg nope'], ['url', location.origin + '/test-5718/bad.svg']]) {
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:200px;height:150px'})), errors = [];
+            const m = new mod.Map({container: el, renderer: mode, attributionControl: false, center: [0, 0], zoom: 1, style: style('<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"/>')});
+            m.on('error', e => errors.push(String(e.error?.message)));
+            await m.once('idle');
+            m.setStyle(style(bad));
+            for (let i = 0; i < 100 && !errors.length; i++) await wait(100);
+            await wait(1000);
+            out[name] = errors.filter(e => e.includes('E121')).length;
+            m.remove(); el.remove();
+        }
+        return out;
+    }, mode).catch(e => ({error: String(e)}));
+    check(`[${mode}] compat: an image of a new style that does not load gives E121 once when the old style had the name (#5718)`, once.svg === 1 && once.url === 1, JSON.stringify(once));
+    // (The code of a projection of addProjection does not load: the resolve of the new style rejects, and the wait for that style ends.)
+    {
+        const pg = await browser.newPage();
+        await pg.route(/\/map-jr-gl-crs-/, r => r.abort());
+        await pg.goto(page.url());
+        const asked = await pg.evaluate(async mode => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), wait = ms => new Promise(res => setTimeout(res, ms)), asked = [];
+            const style = {version: 8, metadata: {'map-jr:images': {pin: '<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"/>'}}, sources: {spot: {type: 'geojson', data: {type: 'Point', coordinates: [0, 0]}}},
+                layers: [{id: 'spot', type: 'symbol', source: 'spot', layout: {'icon-image': ['step', ['zoom'], 'pin', 3, 'other']}}]};
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:0;top:0;width:200px;height:150px'}));
+            const m = new mod.Map({container: el, renderer: mode, attributionControl: false, center: [0, 0], zoom: 1, style});
+            m.on('error', () => {});
+            m.setMissingStyleImageResolver(name => { asked.push(name); });
+            await m.once('idle');
+            mod.addProjection('test:5718', {definition: '+proj=laea +lat_0=52 +lon_0=10', extent: [-1e6, -1e6, 1e6, 1e6], tileMatrixSet: {tileMatrices: []}});
+            m.setStyle({...style, projection: {type: 'test:5718'}});
+            await wait(1000);
+            m.jumpTo({zoom: 4});
+            for (let i = 0; i < 100 && !asked.length; i++) await wait(100);
+            m.remove(); el.remove();
+            return asked;
+        }, mode).catch(e => [String(e)]);
+        await pg.close();
+        check(`[${mode}] compat: the resolver of missing images still gets a name after a new style whose resolve fails (#5718)`, asked.join() === 'other', JSON.stringify(asked));
+    }
     // #4073: a picture that a template takes in through a slot (`<image href="{{u}}">`, the URL from a feature) is fetched
     // through transformRequest with the kind `Image`, as the other images of the map are.
     {

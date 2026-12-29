@@ -4,6 +4,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {EngineTransform as Transform} from '../../src/geo/engine-transform.ts';
+import * as globe from '../../src/geo/globe.ts';
 import {compileLayer} from '../../src/style/style.ts';
 import {buildTile} from '../../src/tiles/tile.ts';
 import {prepareGeoJSON, sliceGeoJSON} from '../../src/tiles/geojson.ts';
@@ -15,11 +16,12 @@ const center: [number, number] = [(tx + 0.5) / n * 360 - 180, Math.atan(Math.sin
 const list = {'text-variable-anchor': ['left'], 'text-radial-offset': 1};
 
 /** The label with a fitted icon at the center of the map, and the center of its icon and of the box of the icon from the center of its text. */
-function place(layout: Record<string, unknown>, paint: Record<string, unknown> = {}, pitch = 0, bearing = 0, look = center) {
+function place(layout: Record<string, unknown>, paint: Record<string, unknown> = {}, pitch = 0, bearing = 0, look = center, sphere = false) {
     const layer = compileLayer({id: 's', type: 'symbol', source: 'g', layout: {'text-field': 'Main Street', 'icon-image': 'a', 'icon-text-fit': 'both', ...layout}, paint} as any)!;
     const data = sliceGeoJSON(prepareGeoJSON({type: 'Feature', properties: {}, geometry: 'symbol-placement' in layout ? {type: 'LineString', coordinates: [-0.008, 0.008].map(d => [center[0] + d, center[1]])} : {type: 'Point', coordinates: center}} as any), z, tx, ty);
     const tr = new Transform();
     tr.width = 800; tr.height = 600;
+    if (sphere) { tr.globe = globe; tr.globeStops = [0, 1]; }
     tr.set(look, z, bearing, pitch);
     const [p] = placeLabels(tr, renderItems(tr, [id], () => ({labels: buildTile(data, z, [layer], false).labels})), [layer], new EstimateShaper(), new CollisionGrid(),
         () => ({x: 0, y: 0, width: 20, height: 20, pixelRatio: 1}) as any);
@@ -245,4 +247,63 @@ test('on a tilted map, a fitted icon of a feature without text lies on the groun
     const {gx, gy, ...fitted} = at('both'), {gx: _, gy: __, ...plain} = at('none');
     assert.ok(fitted.frame);
     assert.deepEqual(fitted, plain);
+});
+
+const standing = {'icon-pitch-alignment': 'viewport', 'icon-rotation-alignment': 'viewport'}, laid = {'text-pitch-alignment': 'map', 'text-rotation-alignment': 'map'};
+const upright = {'symbol-placement': 'line-center', 'text-rotation-alignment': 'viewport', 'text-pitch-alignment': 'map'};
+test('on a tilted map, an icon that faces the screen and is fitted to text on the ground keeps its height (#5639)', () => {
+    for (const layout of [{...laid}, {...laid, 'text-anchor': 'left'}, {...laid, ...list}, upright, {...laid, 'icon-offset': [0, 10]}]) for (const bearing of [0, 40]) {
+        const what = `${JSON.stringify(layout)}, bearing ${bearing}`, {p: flat} = place({...standing, ...layout}, {}, 0, bearing), {p, x, y} = place({...standing, ...layout}, {}, 60, bearing);
+        assert.ok(!p.icon!.frame, `${what}: the icon faces the screen`);
+        near(p.icon!.w, flat.icon!.w, `${what}: the width`); near(p.icon!.h, flat.icon!.h, `${what}: the height`);
+        if ('text-variable-anchor' in layout) { near(x, 0, `${what}: the icon from the text, x`); near(y, 0, `${what}: the icon from the text, y`); }
+    }
+});
+
+test('an icon fitted to text on the ground has the size and the place of its new placement when the map tilts (#5677)', () => {
+    for (const paint of [{}, {'icon-translate': [20, -100]}]) for (const layout of [{}, {'text-anchor': 'left'}, list, {...list, 'icon-offset': [0, 10]}]) {
+        const what = JSON.stringify({...layout, ...paint}), all = {...laid, ...standing, ...layout}, {p} = place(all, paint, 60), {tr, p: next} = place(all, paint, 50), d = {...p, icon: {...p.icon!}}, [ax, ay, depth] = tr.projectTile(id, p.src.x, p.src.y);
+        moveLabel(tr, p, d, ax, ay, depth, 0, false, [undefined, [(paint as any)['icon-translate'] ?? [0, 0], 'map']]);
+        for (const k of ['w', 'h', 'x', 'y'] as const) assert.ok(Math.abs(d.icon[k] - next.icon![k]) < 1, `${what}: ${k}: ${d.icon[k]}, expected ${next.icon![k]}`);
+    }
+});
+
+test('a fitted icon turns by its own alignment, about the anchor, and not by that of its text (#5649)', () => {
+    const turn = 40 * Math.PI / 180, map = {'icon-rotation-alignment': 'map', 'icon-pitch-alignment': 'viewport'}, turned = {'text-rotation-alignment': 'map', 'text-pitch-alignment': 'viewport'};
+    for (const layout of [{'text-anchor': 'left'}, {'icon-text-fit-padding': [0, 40, 0, 0]}, {'icon-offset': [30, 0]}, {'text-offset': [3, 0]}]) for (const [icon, text] of [[map, {}], [standing, turned], [map, turned], [standing, {}]]) {
+        const all = {...icon, ...text, ...layout}, what = JSON.stringify(all), a = icon === map ? -turn : 0, {p: still} = place(all), {p} = place(all, {}, 0, 40), r = still.icon!.x - still.ax;
+        assert.ok(r > 10, `${what}: the icon is off its anchor: ${r}`);
+        near(p.icon!.x, p.ax + r * Math.cos(a), `${what}: x`); near(p.icon!.y, p.ay + r * Math.sin(a), `${what}: y`); near(p.icon!.angle, a, `${what}: the angle`);
+        // (And so it does while the map turns, before the next placement.)
+        for (const pitch of [0, 50]) {
+            const {p: from} = place(all, {}, pitch), {tr, p: next} = place(all, {}, pitch, 40), d = {...from, icon: {...from.icon!}}, [ax, ay, depth] = tr.projectTile(id, from.src.x, from.src.y);
+            moveLabel(tr, from, d, ax, ay, depth, -turn, false);
+            for (const k of ['x', 'y'] as const) near(d.icon[k], next.icon![k], `${what}, while the map turns at pitch ${pitch}: ${k}`);
+            assert.ok(Math.abs(d.icon.angle - next.icon!.angle) < 1e-3, `${what}, while the map turns at pitch ${pitch}: the angle: ${d.icon.angle}, expected ${next.icon!.angle}`);
+        }
+    }
+});
+
+test('a fitted icon on the ground around upright text on a line turns with the map between placements (#5649)', () => {
+    const turn = 20 * Math.PI / 180, line = {'symbol-placement': 'line-center', 'text-rotation-alignment': 'viewport'};
+    for (const sphere of [false, true]) for (const layout of [{'text-anchor': 'left', 'text-offset': [1, 1]}, {'icon-offset': [0, 20]}]) {
+        const all = {...line, ...layout}, what = `${JSON.stringify(layout)}${sphere ? ' on the globe' : ''}`, {p} = place(all, {}, 0, 0, center, sphere), {tr, p: next} = place(all, {}, 0, 20, center, sphere);
+        const d = {...p, icon: {...p.icon!, frame: p.icon!.frame?.slice()}}, [ax, ay, depth] = tr.projectTile(id, p.src.x, p.src.y);
+        assert.ok(Math.hypot(p.icon!.x - p.ax, p.icon!.y - p.ay) > 15, `${what}: the icon is off its anchor`);
+        moveLabel(tr, p, d, ax, ay, depth, -turn, false);
+        for (const k of ['x', 'y'] as const) near(d.icon[k], next.icon![k], `${what}: ${k}`);
+        assert.ok(Math.abs(d.icon.angle - next.icon!.angle) < 0.02, `${what}: the angle: ${d.icon.angle}, expected ${next.icon!.angle}`);
+        for (let i = 0; i < 4 && sphere; i++) assert.ok(Math.abs(d.icon.frame![i] - next.icon!.frame![i]) < 0.02, `${what}: the frame: ${d.icon.frame}, expected ${next.icon!.frame}`);
+    }
+});
+
+test('a fitted icon with text-rotate or icon-rotate has one place on a flat and on a tilted map (#5778)', () => {
+    for (const layout of [{'text-rotate': 30}, {'icon-rotate': 30}]) for (const align of [{}, {...laid, 'icon-pitch-alignment': 'map', 'icon-rotation-alignment': 'map'}]) {
+        const all = {...layout, ...align, 'text-offset': [4, 0]}, what = JSON.stringify(all), [{p: flat}, {p: tilted}] = [0, 1].map(pitch => place(all, {}, pitch)), a = 'icon-rotate' in layout ? Math.PI / 6 : 0;
+        near(flat.icon!.x - flat.ax, 64 * Math.cos(a), `${what}: x`); near(flat.icon!.y - flat.ay, 64 * Math.sin(a), `${what}: y`);
+        // (A query finds the icon by its box.)
+        const b = flat.iconBox!, {x, y} = flat.icon!;
+        near((b[0] + b[2]) / 2, x, `${what}: the box, x`); near((b[1] + b[3]) / 2, y, `${what}: the box, y`);
+        near(tilted.icon!.x, flat.icon!.x, `${what}: x at pitch 1`); near(tilted.icon!.y, flat.icon!.y, `${what}: y at pitch 1`);
+    }
 });

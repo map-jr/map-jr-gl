@@ -1036,7 +1036,12 @@ export class Map extends CoreMap {
             this.animated.set(name, image as StyleImageInterface);
             (image as StyleImageInterface).onAdd?.(this as never, name);
         }
-        if (!gl) return super.addImage(...args);
+        if (!gl) {
+            const added = super.addImage(...args);
+            // (An image of the style of this name was not added while this one loaded: it is added when this one fails, #5718.)
+            added.catch(() => this.imagesFor?.then(put => { if (!this.removed) put?.(name); }));
+            return added;
+        }
         this.webglImages ??= this.onThisThread(m => { this.drawImages = m.webglImages(this, this.animated, () => this.ask(id => ({type: 'glImages', id}))); }).then(() => { if (!this.drawImages) this.webglImages = undefined; });
         const {width, height} = image as StyleImageInterface;
         return super.addImage(name, {width, height, data: new Uint8Array(width * height * 4)}, options);
@@ -1102,12 +1107,20 @@ export class Map extends CoreMap {
     private styleImages() {
         const given = this.rawStyle.metadata?.['map-jr:images'];
         if (given === this.imagesSeen) return;
+        // (A new engine after a restart gets a copy of the style: its images are the ones that the map has.)
+        if (this.restarting && JSON.stringify(given) === JSON.stringify(this.imagesSeen)) { this.imagesSeen = given; return; }
         const turn = ++this.imagesTurn, live = () => turn === this.imagesTurn;
         this.imagesSeen = given;
-        for (const name of this.styleImageNames) this.removeImage(name);
-        this.styleImageNames.clear();
-        this.imagesFor = given == null ? undefined : import('./compat-style-images.ts').then(m => live() ? m.compatImages({hasImage: n => this.imageNames.has(n), fire: (t: string, e: Record<string, unknown>) => this.fire(t, e)}, this.rawStyle, this.styleImageNames, live, (n, s, o) => super.addImage(n, s, o), this.styleBase) : undefined,
-            () => { if (live()) this.fire('error', {error: new Error('[map-jr-gl] E764 the style: the code for metadata["map-jr:images"] did not load, so the map has no images of the style. Serve the files of the library together.')}); });
+        // (For the page the images of the style before go at once. The engine draws them until the new style is drawn, #5718.)
+        const names = this.styleImageNames;
+        for (const n of new Set([...names, ...this._held.keys()])) this._forgetImage(n, given != null && Object.hasOwn(given as object, n));
+        names.clear();
+        if (given == null) { this.imagesFor = undefined; return; }
+        // (An image that both styles have changes when the engine has the new style.)
+        // (A style whose resolve fails fires no `styledata`: there `idle` comes alone.)
+        const engineHasStyle = this._held.size ? new Promise(r => { for (const type of ['styledata', 'idle']) this.once(type, r); }) : undefined;
+        this.imagesFor = Promise.all([import('./compat-style-images.ts'), engineHasStyle]).then(([m]) => live() ? m.compatImages({hasImage: n => this.imageNames.has(n) || this.imagesComing.has(n), held: () => [...this._held.keys()], restore: (n, s, o) => this._restoreImage(n, s, o), removeImage: n => { super.removeImage(n); }, fire: (t: string, e: Record<string, unknown>) => this.fire(t, e)}, this.rawStyle, names, live, (n, s, o) => super.addImage(n, s, o), this.styleBase) : undefined,
+            () => { if (!live()) return; for (const n of [...this._held.keys()]) super.removeImage(n); this.fire('error', {error: new Error('[map-jr-gl] E764 the style: the code for metadata["map-jr:images"] did not load, so the map has no images of the style. Serve the files of the library together.')}); });
     }
 
     // ---- Changes of the style that MapLibre GL JS refuses ----
