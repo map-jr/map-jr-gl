@@ -6,7 +6,7 @@ import {prepareSource, sliceGeoJSON, type GeoJSONOptions, type PreparedSource} f
 import {compileProp} from '../style/expr.ts';
 import {circleCenters, circleRadius, circleTouches, featureKey, moveReach, movedCenter, pitchedCircles, queryTile, setReach, shiftBox, sizeOf, tileShift, tilesUnderBox, touches, typed, type QueriedFeature, type QuerySet, type TileBoxes, type TileQuery} from '../tiles/query.ts';
 import {buildingsAt, place} from '../tiles/query-buildings.ts';
-import {bySight, dataQuestions, sightQuestions, sightTouches} from '../tiles/query-screen.ts';
+import {bySight, sightQuestions, sightTouches} from '../tiles/query-screen.ts';
 
 // (By the data and the name of the projection: the features are cut in the projection of the map.)
 const prepared = new WeakMap<object, Record<string, PreparedSource>>();
@@ -49,11 +49,7 @@ export function queryGeoJSON(source: string, spec: GeoJSONOptions & {data: objec
         return queryTile(t.layers, {source, proj, z, x, y, px: 0, py: 0, radius: 0, geometry: true, ...q}, states, t.boxes);
     };
     const out: QueriedFeature[] = [], seen = new Set<string>(), give = (f: QueriedFeature) => { const key = featureKey(f); if (!key || !seen.has(key)) seen.add(key), out.push(f); };
-    // (On a globe the data of a source is asked from the tiles that the map draws, and each drawn feature is tested on the screen, as `raised` of query-raised.ts does.)
-    if (tr.globeness && !sets[0].layer) {
-        for (const {t, ...q} of dataQuestions(tr, box, sets, tr.tileCover!(0, maxzoom))) ask(t.z, t.x, t.y, q).forEach(give);
-        return out;
-    }
+    // (On a globe each feature is tested on the screen, as `raised` of query-raised.ts does.)
     const sight = sets.filter(s => bySight(tr, s, box));
     if (sight.length) {
         const tests = {circleRadius, place, setReach, sizeOf, tileShift, touches, typed};
@@ -69,7 +65,7 @@ export function queryGeoJSON(source: string, spec: GeoJSONOptions & {data: objec
         const tilted = pitched?.circles.has(s), b = tilted ? pitched!.box : pitched?.box ?? box, pad = tilted ? 0 : setReach(s) + moveReach(tr, box, s), move = tilted ? undefined : tileShift(tr, s), key = b.join() + ',' + pad + ',' + move;
         groups.set(key, {box: b, pad, move, sets: [...groups.get(key)?.sets ?? [], s]});
     }
-    for (const g of groups.values()) for (const t of tilesUnderBox(tr, g.box, {minzoom: 0, maxzoom}, g.pad, g.sets.some(s => pitched?.circles.has(s)))) {
+    for (const g of groups.values()) for (const t of tilesUnderBox(tr, g.box, {minzoom: 0, maxzoom}, g.pad, g.sets.some(s => pitched?.circles.has(s)), undefined, !g.sets[0].layer)) {
         for (const f of ask(t.z, t.x, t.y, {box: shiftBox(t.box, g.move, t.scale), sets: g.sets.map(s => pitched?.circles.has(s) ? {...s, radius: 0, size: s.size && {...s.size, scale: t.scale * pitched.k}} : {...s, radius: s.radius * t.scale, size: s.size && s.radius ? {...s.size, scale: t.scale} : undefined})})) {
             const set = pitched && sets.find(s => s.layer === f.layer && pitched.circles.has(s));
             if (set && !circleCenters(f.geometry!).some(([lng, lat]) => circleTouches(tr, ...movedCenter(tr, set, tr.proj.x(lng, lat), tr.proj.y(lng, lat)), box, circleRadius(set, f, states), set.pitch!))) continue;
