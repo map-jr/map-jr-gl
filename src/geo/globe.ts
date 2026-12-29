@@ -490,14 +490,23 @@ export function covering(tr: Transform, minzoom: number, maxzoom: number, tileSi
     visit(0, 0, 0);
     // A view that needs more than `cap` tiles takes lower levels, the lower the farther a tile is from the camera, so that
     // the ground at the horizon keeps its tiles (#5266). (Three times the tiles of a flat view, as in the rule of MapLibre GL JS.)
-    for (let k = 0.25, all = out; out.length > cap && k < 20; k *= 1.4) {
-        const kept = new Map<string, typeof out[0]>();
+    // The tiles come nearest first, and one does not take a level at which it contains a nearer one: so the ground at the camera keeps its level (#5791).
+    const all = out.sort((a, b) => a.near - b.near);
+    for (let k = 0.25; out.length > cap && k < 20; k *= 1.4) {
+        // (A number for each tile, and an end as soon as there are too many: this runs in each frame of a pan. `above` has the tiles that contain one of `kept`.)
+        const kept = new Set<number>(), above = new Set<number>();
+        out = [];
         for (const t of all) {
-            const z = clamp(level(t.want - k * Math.max(0, exact - t.want) - Math.max(0, k - 2)), Math.min(minzoom, t.z), t.z), x = t.x >> t.z - z, y = t.y >> t.z - z, key = `${z}/${x}/${y}`, same = kept.get(key);
-            if (same) same.near = Math.min(same.near, t.near); else kept.set(key, {...t, z, x, y, key});
+            const at = (z: number) => 4 ** z + (t.y >> t.z - z) * 2 ** z + (t.x >> t.z - z);
+            let z = clamp(level(t.want - k * Math.max(0, exact - t.want) - Math.max(0, k - 2)), Math.min(minzoom, t.z), t.z), d;
+            while (z < t.z && above.has(at(z))) z++;
+            for (d = z; d >= 0 && !kept.has(at(d)) && !above.has(at(d));) d--;
+            if (d >= 0 && kept.has(at(d))) continue; // (It is in a tile that is kept.)
+            kept.add(at(z));
+            for (d = z - 1; d >= 0 && !above.has(at(d)); d--) above.add(at(d));
+            const x = t.x >> t.z - z, y = t.y >> t.z - z;
+            if (out.push({...t, z, x, y, key: `${z}/${x}/${y}`}) > cap) break;
         }
-        // (A tile inside a lower one that is kept is not needed.)
-        out = [...kept.values()].filter(t => { for (let d = 1; d <= t.z; d++) if (kept.has(`${t.z - d}/${t.x >> d}/${t.y >> d}`)) return false; return true; });
     }
     // The zoom whose layers a tile has (`TileID.at`): that of the map, and from level 5 the zoom that MapLibre GL JS wants there, which
     // falls with the distance from the camera (the distances on the flat map, with a turn around the world).
@@ -509,7 +518,7 @@ export function covering(tr: Transform, minzoom: number, maxzoom: number, tileSi
     // (In the change to Mercator a tile is on the copy of the world nearest to the center, because the shader mixes in its
     // place on the flat map: next to the antimeridian the tiles of the other side were a world away, #5306.)
     const copy = (t: TileID) => tr.globeness < 1 ? Math.round(tr.mx - (t.x + 0.5) / 2 ** t.z) : 0;
-    return out.sort((a, b) => a.near - b.near).slice(0, cap).map(({near: _, want: __, ...t}) => ({...t, w: copy(t), at: shownAt(t)}));
+    return out.slice(0, cap).map(({near: _, want: __, ...t}) => ({...t, w: copy(t), at: shownAt(t)}));
 }
 
 /**
@@ -960,7 +969,8 @@ export function groundCorners(tr: EngineTransform, p: Placed, depth: number, t: 
     // (As in MapLibre GL JS, `icon-translate` moves the anchor on the ground before the corners are projected: the icon
     // is at the anchor translated by `t`, the `icon-translate` of this frame, and takes the perspective there (#4653).)
     const tt = t ?? i.tt, q = tt ? translatedTile(tr, p.tile, p.src, tt) : null, tx = q ? (p.tile.x + q[0] / EXTENT) / n : ax, ty = q ? (p.tile.y + q[1] / EXTENT) / n : ay;
-    const di = q && i.depth !== undefined ? tr.projectTile(p.tile, q[0], q[1], liftOf(tr, p.tile, p.src))[2] : depth, pi = i.depth ?? p.depth;
+    // (An icon that moves with its text has no translate of its own, `i.tt`: `t` is that of the text then.)
+    const di = q && i.tt && i.depth !== undefined ? tr.projectTile(p.tile, q[0], q[1], liftOf(tr, p.tile, p.src))[2] : depth, pi = i.tt && i.depth || p.depth;
     const k = i.fixedSize ? 1 : flatSize(tr, di) / flatSize(tr, pi), cx = tx + (m[0] - m[6]) * k, cy = ty + (m[1] - m[7]) * k, out: number[] = [];
     // (The corners take the height of the anchor, as the points of `groundFrame` do.)
     const h = liftOf(tr, p.tile, p.src) ?? tr.heightAt?.(ax, ay), hz = tr.globe!.frame(tr).horizon, side = tr.globe!.side;

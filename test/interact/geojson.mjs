@@ -58,7 +58,8 @@ export default async function geojson({page, mode, canWorker}) {
     // A listener of `mousedown` (and of mouseup, dblclick, contextmenu) for a layer is called with the features, and its preventDefault() stops the drag pan (#4873).
     await page.evaluate(() => {
         window.pressed = []; window.map.dragPan.enable();
-        for (const t of ['mousedown', 'mouseup', 'dblclick', 'contextmenu']) window.map.on(t, 'zones-fill', e => { window.pressed.push(t + ':' + e.features[0].properties.name); if (t === 'mousedown') e.preventDefault(); });
+        const heard = window.heard = ['mousedown', 'mouseup', 'dblclick', 'contextmenu'].map(t => [t, 'zones-fill', e => { window.pressed.push(t + ':' + e.features[0].properties.name); if (t === 'mousedown') e.preventDefault(); }]);
+        for (const h of heard) window.map.on(...h);
     });
     await page.mouse.move(gj.inside.x, gj.inside.y); await page.waitForTimeout(300);
     const centerBefore = await page.evaluate(() => window.map.getCenter().lng);
@@ -83,7 +84,8 @@ export default async function geojson({page, mode, canWorker}) {
         m.jumpTo({center: [8.5417 + 1e-7, 47.3769]});
         await new Promise(r => setTimeout(r, 300));
         window.quickCalls = 0; window.quickFrom = m.getCenter().lng;
-        m.on('mousedown', 'probe-quick', e => { window.quickCalls += e.features.length ? 1 : 0; e.preventDefault(); });
+        // (The listeners go at the end: a press of a later check would wait for them.)
+        window.heard.push(['mousedown', 'probe-quick', e => { window.quickCalls += e.features.length ? 1 : 0; e.preventDefault(); }]); m.on(...window.heard.at(-1));
         return hit;
     });
     let quickResult = {error: 'no feature of the vector layer in view'};
@@ -94,6 +96,7 @@ export default async function geojson({page, mode, canWorker}) {
         quickResult = await page.evaluate(() => ({calls: window.quickCalls, moved: Math.abs(window.map.getCenter().lng - window.quickFrom)}));
         await page.evaluate(async () => { const m = window.map; m.removeLayer('probe-quick'); m.jumpTo({center: [-74.0065, 40.7085], zoom: 14.3, bearing: 0, pitch: 0}); await new Promise(r => m.once('idle', r)); });
     }
+    await page.evaluate(() => { for (const h of window.heard) window.map.off(...h); });
     check(`[${mode}] on('mousedown', layerId, fn) for a vector-tile feature is called for a press at once after the pointer arrived, and stops the drag pan`, quickResult.calls === 1 && quickResult.moved < 1e-5, JSON.stringify(quickResult));
     // A drag that is released while the press still waits for the engine is not lost: the map pans by the whole distance (#4877).
     // The same when the release comes 500 ms after the last move, and a listener that prevents the press after that move stops the drag (#5025).
