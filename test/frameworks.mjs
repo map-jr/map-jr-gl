@@ -12,6 +12,7 @@ import {createServer} from 'node:net';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {launch} from './launch.mjs';
+import {npmInstall} from './npm-install.mjs';
 
 const root = path.resolve(import.meta.dirname, '..'), work = mkdtempSync(path.join(tmpdir(), 'map-jr-gl-frameworks-'));
 let failed = 0;
@@ -57,7 +58,7 @@ try {
         const app = path.join(work, key);
         cpSync(path.join(root, `test/${key}-fixture`), app, {recursive: true});
         writeFileSync(path.join(app, '.npmrc'), 'fund=false\naudit=false\n');
-        run('npm', ['install', '--no-package-lock', ...def.packages, tarball], app);
+        await npmInstall([...def.packages, tarball], app);
         if (def.build) run(def.build[0], def.build[1], app);
         const port = await freePort(), [cmd, args, env] = def.start(port);
         const child = spawn(cmd, args, {cwd: app, env: {...process.env, ...env}, stdio: ['ignore', 'pipe', 'pipe']});
