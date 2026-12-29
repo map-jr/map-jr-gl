@@ -61,6 +61,9 @@ than before. A map downloads between 2 and 3 KB more.
 - `@map-jr/map-jr-gl/maplibre-compat`, GeoJSON: `updateData` no longer loses its change while the URL of the data loads
   or after that URL has failed. It changes the data that the map has, and it does not request the URL again. To get a
   newer file from the server, call `setData` with the URL ([#5794]).
+- Both entries, images of the map: in Chromium, `toBlob` waits when the GPU is busy with other work. Before, after 5 s
+  it failed with the error E10022, and the map moved from its worker to the main thread. A worker that stops for good
+  during `toBlob` is now replaced after about 35 s, where it took 5 ([#5812]).
 - Both entries, a new map: `load` comes while your code moves the map and calls `setData` or `triggerRepaint` in each
   frame. In 0.18.2, it could wait until the calls stopped. With `setData` in each frame, the map can draw the newest
   data shortly after `load`. Wait for `idle` when you need all of it ([#5739]).
@@ -98,6 +101,7 @@ than before. A map downloads between 2 and 3 KB more.
 [#5802]: https://github.com/map-jr/map-jr-gl/pull/5802
 [#5803]: https://github.com/map-jr/map-jr-gl/pull/5803
 [#5805]: https://github.com/map-jr/map-jr-gl/pull/5805
+[#5812]: https://github.com/map-jr/map-jr-gl/pull/5812
 
 ## 0.18.2 (2026-12-28)
 
