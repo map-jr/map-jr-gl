@@ -4308,7 +4308,7 @@ for (const renderer of renderers) {
             return {notIdle: samples.filter(v => !v).length, moved};
         }, renderer);
         check(`[${renderer}] a map that follows a live point with a loop stays idle while new positions come (#1870)`, followIdle.notIdle === 0 && followIdle.moved > 0.0005, JSON.stringify(followIdle));
-        // The same map gets each position in the task after the `moveend` of the glide before it, with `patch()` and `update()`:
+        // The same map gets each position right after the `moveend` of the glide before it, with `patch()` and `update()`:
         // `idle` stays true, and new data of a source that is not live still ends it (#5704).
         const afterGlide = await page.evaluate(async renderer => {
             const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:600px;height:400px'}));
