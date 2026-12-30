@@ -1156,7 +1156,7 @@ export class Map extends CoreMap {
         // resolver would replace it. When it fails, the resolver is asked, #5862.)
         await this.loads.get(name);
         if (this.imageNames.has(name)) return;
-        if (!await (await this.imagesFor)?.(name) && !later) await this.resolver?.(name);
+        if (!await (await this.imagesFor)?.(name) && !later) return this.resolver?.(name); // (the answer of the main API says whether the event fires, #5868)
     }
     private styleImages() {
         const given = this.rawStyle.metadata?.['map-jr:images'];

@@ -7462,6 +7462,59 @@ for (const renderer of renderers) {
             return ids;
         });
         check(`[${renderer}] after a style that fails to load, the map still asks for the images of the style that it keeps (#3290)`, kept.includes('kept-3290'), JSON.stringify(kept));
+        // #5868: an image of `images` that still loads is not missing: `styleimagemissing` waits for it, and comes once when its request fails or the
+        // page removes it. The server holds each file until the map has asked for `nobody`, a name of the same source that nothing gives, and so for `pin`.
+        const gates = {}, gate = key => gates[key] ??= (() => { let open; const wait = new Promise(r => { open = r; }); return {open, wait}; })();
+        await page.route('**/test-5868/**', async route => {
+            const [kind, key] = new URL(route.request().url()).pathname.split('/').slice(-2);
+            if (kind === 'open') { gate(key).open(); return route.fulfill({body: ''}); }
+            await gate(key).wait;
+            await route.fulfill(kind === 'bad' ? {status: 404, body: ''} : {contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20"><rect width="20" height="20"/></svg>'}).catch(() => {});
+        });
+        const loading = await page.evaluate(async renderer => {
+            const wait = ms => new Promise(r => setTimeout(r, ms)), out = {};
+            const style = (name, ...icons) => ({version: 8, name, sources: {spot: {type: 'geojson', data: {type: 'Point', coordinates: [0, 0]}}},
+                layers: icons.map(id => ({id, type: 'symbol', source: 'spot', layout: {'icon-image': id, 'icon-allow-overlap': true}}))});
+            const run = async name => {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:200px;height:150px'})), key = name.replace(/\W+/g, '-'), log = [];
+                const file = n => `${location.origin}/test-5868/${name.endsWith('fails') ? 'bad' : 'good'}/${key}-${n}`, open = n => { log.push('open'); return fetch(`/test-5868/open/${key}-${n}`); };
+                const until = async (what, f) => { for (let i = 0; i < 300 && !f(); i++) await wait(100); if (!f()) log.push(`no ${what} in 30 s`); };
+                const count = id => log.filter(x => x === id).length, both = style('one', 'pin', 'nobody'), images = {pin: file(1)}, added = name === 'added with its layer';
+                let spec = {renderer, attribution: false, initialView: {center: [0, 0], zoom: 1}, onError: () => log.push('error'), style: added ? style('one') : both, ...!added && !name.startsWith('export') && name !== 'not given' && {images}};
+                const h = window.t.lib.createMap(el, spec), update = change => h.update(spec = {...spec, ...change}), has = () => h._map.hasImage('pin');
+                h.listen('styleimagemissing', e => log.push(e.id));
+                if (added) { await until('idle', () => h.state.get().idle); update({images, layers: both.layers}); }
+                await until('event', () => count('nobody'));
+                await wait(300);
+                if (name === 'removed') update({images: {}});
+                if (name === 'replaced') update({images: {pin: file(2)}});
+                if (name.startsWith('new style')) { update({style: style('two', 'pin', 'other')}); await until('event of the new style', () => count('other')); }
+                if (name.startsWith('other style')) { update({style: style('two', 'other')}); await until('event of the new style', () => count('other')); }
+                // (A new source loads the style again, and the map asks for each name again.)
+                if (name.startsWith('new source')) { update({sources: {more: {type: 'geojson', data: {type: 'Point', coordinates: [0, 0]}}}}); await until('second event', () => count('nobody') > 1); }
+                // (toBlob with a size asks for the image too, and then the map asks again: the older question must end as well, or the export never does.)
+                let blob;
+                if (name.startsWith('export')) {
+                    blob = h.toBlob({width: 100, height: 100, pixelRatio: 1}).then(async b => { const c = Object.assign(document.createElement('canvas'), {width: 100, height: 100}).getContext('2d'); c.drawImage(await createImageBitmap(b), 0, 0); return c.getImageData(50, 50, 1, 1).data[3] ? 'icon' : 'no icon'; }, e => e.message);
+                    update({images}); await until('event of the export', () => count('nobody') > 1);
+                    update({sources: {more: {type: 'geojson', data: {type: 'Point', coordinates: [0, 0]}}}}); await until('third event', () => count('nobody') > 2);
+                }
+                await wait(300);
+                await open(1);
+                if (blob) log.push(await blob);
+                if (name === 'replaced') { await wait(500); await open(2); }
+                await until('image or event', () => has() || count('pin') || name.startsWith('other style') && count('error'));
+                await wait(500);
+                out[name] = `${log.filter(x => x !== 'nobody' && x !== 'other').join()} ${has()}`;
+                h.destroy(); el.remove();
+            };
+            for (const names of [['loads', 'not given', 'fails', 'added with its layer', 'removed'], ['replaced', 'new style', 'new style, fails', 'other style, fails', 'new source, fails'], ['export, loads', 'export, fails']]) await Promise.all(names.map(run));
+            return out;
+        }, renderer).catch(e => ({error: String(e)}));
+        const loadingWant = {loads: 'open true', 'not given': 'pin,open false', fails: 'open,error,pin false', 'added with its layer': 'open true', removed: 'open,pin false', replaced: 'open,open true',
+            'new style': 'open true', 'new style, fails': 'open,error,pin false', 'other style, fails': 'open,error false', 'new source, fails': 'open,error,pin false', 'export, loads': 'pin,open,icon true', 'export, fails': 'pin,open,error,pin,no icon false'};
+        check(`[${renderer}] styleimagemissing waits for an image of images that loads, and fires once when it fails, is removed or is not given, also when toBlob with a size asks for it (#5868)`,
+            Object.keys(loadingWant).every(k => loading[k] === loadingWant[k]), JSON.stringify(loading));
         // #5718: the images of the old style stay until the new style is drawn, and go then. The new style waits 600 ms for a source, and the color
         // in the middle is read in each frame: a frame of the old style without its image has the white of its background.
         await page.route(/\/test-5718\/slow\.json/, async route => { await new Promise(r => setTimeout(r, 600)); await route.fulfill({json: {tiles: [origin + '/test-5718/{z}/{x}/{y}.pbf'], maxzoom: 0}}); });
