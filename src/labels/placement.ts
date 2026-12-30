@@ -397,9 +397,9 @@ export function moveLabel(tr: Transform, p: Placed, d: Placed, ax: number, ay: n
     // of a pixel off until the next placement.)
     const kc = p.curve ? p.ground ? far / tg : tg : k;
     const turns = !!(st || turn), rotate = turns && (!p.src.upright || (!p.shaped && !!p.icon && !p.src.icon!.upright));
-    // (`own`: whether the icon turns. It turns by its own alignment, which can differ from that of its text (#5649). Around upright text on a line
-    // it does not turn with the line, but one with `icon-pitch-alignment: map` turns with the map, as at its placement.)
-    const c0 = p.icon && p.src.icon!, own = turns && !!c0 && !c0.upright && !(p.shaped && p.src.upright && p.line !== undefined && c0.fit !== 'none' && !c0.flat), any = rotate || own;
+    // (`own`: whether the icon turns. It turns by its own alignment, which can differ from that of its text (#5649). In a layer whose text is
+    // upright on a line it does not turn with the line, but one with `icon-pitch-alignment: map` turns with the map, as at its placement.)
+    const c0 = p.icon && p.src.icon!, own = turns && !!c0 && !c0.upright && !(p.src.upright && p.line !== undefined && !c0.flat), any = rotate || own;
     const ca = any ? Math.cos(st) : 1, sa = any ? Math.sin(st) : 0, sc = rotate ? ca : 1, ss = rotate ? sa : 0;
     const tc = sc * k, ts = ss * k;
     // (The offset of the translate is not a part of the label, which turns and grows: it is taken off and added as it is now.)
@@ -1079,7 +1079,8 @@ function iconAt(S: IconInput, fit: string, tx: number, ty: number, w: number, h:
     let iy = ay + ic.offset[1] * isize + away(ic.anchor, ih, 0, true);
     let gx: number[] | undefined, gy: number[] | undefined;
     const c = meta.content;
-    if (fit !== 'none' || c && ic.fit !== 'none') {
+    // (At an `icon-size` of 0 the icon has no size to fit, and its text shows without it: #5769.)
+    if (isize && (fit !== 'none' || c && ic.fit !== 'none')) {
         // Stretch the icon around the text, e.g. a road shield around its number. Only the image's
         // stretch ranges grow; its content box ends up around the padded text. As in MapLibre, the
         // icon's own anchor is not used: an axis that is not fitted has the size of the icon, centered on the text. The
@@ -1611,16 +1612,17 @@ export function* placing(
                 // which draws the boxes of every symbol. An icon that `icon-text-fit` fits to that text has no box here.)
                 const dropped = hasText && !textBox && !bent && !(meta && l.textOptional);
                 if (dropped && !(rejected && ic && ic.fit === 'none')) continue;
-                if (!textBox && vstart < Infinity) { w = hw; h = hh; }
+                if (!textBox) { w = hw; h = hh; }
 
                 let icon: PlacedIcon | undefined, lay: number[] | undefined, iconBox: Box | null = null;
                 // As in MapLibre GL JS, an icon that is fitted to text has its own size where the feature has no text. In a layer
                 // with `text-variable-anchor` (or `text-variable-anchor-offset`) MapLibre GL JS places that icon and does not
                 // draw it where another feature of the layer has text in the tile, because it moves the icons of the tile with the
                 // anchors of their texts: its box keeps other labels away (#2673). In a tile without text it draws them (#5539).
-                const unseen = !!ic && !hasText && ic.fit !== 'none' && !!(l.varAnchor?.length || l.varOffset?.length) && lettered.has(it);
+                // It does the same with the icon of text that has no room at any anchor of the list, unless the icon turns with a line (#5665).
+                const unseen = !!ic && ic.fit !== 'none' && (hasText ? anchors.length > 0 && !textBox && !pinned : !!(l.varAnchor?.length || l.varOffset?.length) && lettered.has(it));
                 if (ic) {
-                    const fit = hasText && (textBox || bent) ? ic.fit : 'none';
+                    const fit = hasText ? ic.fit : 'none';
                     const fitted = fit !== 'none', around = fitted && !!bent, list = anchors.length > 0;
                     // (Text that follows its line has no anchor of `text-variable-anchor`, and its fitted icon is drawn around
                     // it. MapLibre GL JS hides one with `icon-rotation-alignment: viewport` there: `updateVariableAnchorsForBucket`
@@ -1628,28 +1630,27 @@ export function* placing(
                     // turn with the line again. The icon is of more use shown: #5648.)
                     // As in MapLibre GL JS, `text-translate` (`m`) does not move the icon that is fitted to the text (#5585): `fx` and `fy` are the
                     // center of the text in its layout, from the anchor, at the size of the text. At an anchor of a list, the icon goes with the shift of the text.
+                    // Text that has no room (`text-optional`) still gives the icon its size and place, at the point for a list of anchors (#5665).
                     // (Around text along a line the offset of that text turns with the icon, as in MapLibre GL JS (#5617).)
-                    const fx = around ? l.offset[0] * size + away(l.anchor, w, 0, false) : textBox ? gcand[chosen * 2] : 0, fy = around ? l.offset[1] * size + away(l.anchor, h, 0, true) : textBox ? gcand[chosen * 2 + 1] : 0;
+                    const fx = around ? l.offset[0] * size + away(l.anchor, w, 0, false) : textBox ? gcand[chosen * 2] : fitted && !list ? gcand[0] : 0, fy = around ? l.offset[1] * size + away(l.anchor, h, 0, true) : textBox ? gcand[chosen * 2 + 1] : fitted && !list ? gcand[1] : 0;
                     // (An icon that is fitted to text on a line turns over with the text when `text-keep-upright` keeps the text
-                    // upright. Another icon turns over by `icon-keep-upright`. Around upright text the icon does not turn with the line (`rotateToLine`
+                    // upright. Another icon turns over by `icon-keep-upright`. Where text is upright the icon does not turn with the line (`rotateToLine`
                     // in MapLibre GL JS), and it turns with the map where `icon-pitch-alignment` is `map`.)
                     const along = (fitted ? l.keepUpright : ic.keepUpright) && Math.abs(lineAngle) > Math.PI / 2 ? lineAngle + Math.PI : lineAngle;
                     // (`text-offset` along a line keeps its side and its direction when the text turns over (`followLine`): an icon that turns over
                     // takes it back, to stay around the text (#5618). `sx` and `sy` are the center of the drawn icon; the box keeps `fx` and `fy`.)
                     const over = around && !ic.upright && along !== lineAngle ? 2 * size : 0, sx = fx - over * l.offset[0], sy = fy - over * l.offset[1];
-                    // (An icon that was to be fitted to text that is not placed, as an icon without text.)
-                    if (!fitted && ic.fit !== 'none') S.isize = sz * (L.fixedSize ? 1 : iflat ? igk : ip) * tr.symbolScale;
                     const up = fitted && shaped === vshaped, rot = ic.rotate * Math.PI / 180 + (up ? Math.PI / 2 : 0), X = ax + move[0], Y = ay + move[1];
                     // (`ie`: the angle of the map at the icon, as `east` at the text. An icon on the ground turns with the ground.)
                     const ie = !turns && (ic.upright || iflat) ? north : turns && !tq && !iq ? east : eastAngle(tr, it.id, iq ? iq[0] : l.x, iq ? iq[1] : l.y, lift), turnOfMap = iflat ? north : ie, bt = turns ? ie : 0;
                     // (Along a line, the angle from the line on the screen becomes the angle from the line on the ground, `ga`. As in MapLibre GL
-                    // JS, an icon around upright text on a line does not turn with the line.)
-                    const onLine = line && !ic.upright && !(fitted && l.upright);
+                    // JS, an icon does not turn with the line where text is upright on it, also without `icon-text-fit` (#5655).)
+                    const onLine = line && !ic.upright && !l.upright;
                     const angle = (ic.upright ? 0 : !line ? turnOfMap : onLine ? along : ic.flat ? north : 0) + rot, ga = angle - (onLine ? lineAngle - l.angle! : turnOfMap);
                     let spot!: IconSpot, drawn!: ReturnType<typeof turnTo>, box: Box;
-                    const onGround = flat && !!textBox || around && l.flat;
+                    const onGround = flat || around && l.flat;
                     if (fitted) box = onGround ? fittedBox(S, fit, ip, (textBox ? ux : fx * K) * fgk, (textBox ? uy : fy * K) * fgk, w * K * fgk, h * K * fgk)
-                        : list ? screenBox(S, fit, up, 0, 0, ((tx - ax - m[0]) * K + vx) * fk, ((ty - ay - m[1]) * K + vy) * fk, w * K * fk, h * K * fk, bt, ipad!, unit * ip)
+                        : list && textBox ? screenBox(S, fit, up, 0, 0, ((tx - ax - m[0]) * K + vx) * fk, ((ty - ay - m[1]) * K + vy) * fk, w * K * fk, h * K * fk, bt, ipad!, unit * ip)
                         : screenBox(S, fit, up, fx * K * fk, fy * K * fk, 0, 0, w * K * fk, h * K * fk, bt, ipad!, unit * ip);
                     else {
                         spot = iconAt(S, fit, ax, ay, 0, 0, S.isize);
