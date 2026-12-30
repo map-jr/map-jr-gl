@@ -974,9 +974,38 @@ export default async function globe({page, mode, workerCan}) {
                 out[name] = [m.getZoom(), m.getCenter().lng, m.getCenter().lat, m.getBearing()].map(v => +v.toFixed(4));
                 at(10).forEach((p, k) => send('pointerup', 41 + k, p)); await wait(60);
             }
+            // One finger moves alone, and then both move. A browser sends the `pointermove` of each finger that moved, here the second
+            // finger first, and one `touchmove` after them. `lags`: the frames from a touch move to its `zoom`.
+            const lags = {}, log = [], ends = {};
+            let frames = 0, sent = 0, on = true;
+            const tick = () => { frames++; if (on) requestAnimationFrame(tick); };
+            requestAnimationFrame(tick);
+            m.on('zoom', () => { const p = m.project([10, 30]); log.push([frames - sent, Math.hypot(p.x - 200, p.y - 200)]); });
+            for (const [name, at] of Object.entries({alone: i => [[160 - (i && 1) - 8 * Math.max(0, i - 1), 200], [240 + 8 * Math.max(0, i - 1), 200]], rests: i => [[160, 200], [220 + 6 * i, 200]]})) {
+                m.jumpTo({center: [10, 30], zoom: 2.5, bearing: 0}); await wait(60);
+                log.length = 0;
+                at(0).forEach((p, k) => send('pointerdown', 41 + k, p));
+                for (let i = 1; i <= 16; i++) {
+                    await new Promise(requestAnimationFrame); await wait(0);
+                    sent = frames;
+                    for (const k of [1, 0]) if (String(at(i)[k]) !== String(at(i - 1)[k])) send('pointermove', 41 + k, at(i)[k]);
+                    c.dispatchEvent(new Event('touchmove', {bubbles: true, cancelable: true}));
+                    await new Promise(requestAnimationFrame);
+                }
+                await wait(300);
+                lags[name] = log.map(l => l[0]).join('');
+                ends[name] = [m.getZoom(), m.getCenter().lng, m.getCenter().lat, Math.max(...log.map(l => l[1]))].map(v => +v.toFixed(4));
+                at(16).forEach((p, k) => send('pointerup', 41 + k, p)); await wait(60);
+            }
+            on = false;
             m.remove(); el.remove();
-            return out;
+            return {...out, lags, ends};
         }, mode);
+        // (In MapLibre GL JS each touch move is drawn in the next frame, and the center goes 1.48 px away. Before, the changes came a frame late
+        // and one finger at a time after the first finger had moved alone: 3.3 px, and the pinch ended at 10.0199, 29.9946.)
+        check(`[${mode}] the globe: after one finger has moved alone, a pinch still moves the camera once for each touch move (#5894)`,
+            touched.ends.alone.every((n, i) => Math.abs(n - [4.4866, 9.9535, 30, 1.48][i]) < 0.01), JSON.stringify(touched.ends));
+        if (mode === 'main') check(`[${mode}] a pinch is drawn in the frame after the touch move, also when one finger rests (#5894)`, /^1{8,}$/.test(touched.lags.alone) && /^1{8,}$/.test(touched.lags.rests), JSON.stringify(touched.lags));
         check(`[${mode}] the globe: a pinch, a turn and a pan of two fingers end at the camera of MapLibre GL JS, and a pinch about the middle keeps the center (#5894)`,
             Object.entries(fingers).every(([k, v]) => v.every((n, i) => Math.abs(touched[k][i] - n) < 0.01)), JSON.stringify(touched));
         // On the open part of the globe the same pinch keeps the place under the pointer, as MapLibre GL JS does: also

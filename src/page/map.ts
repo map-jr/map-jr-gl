@@ -3497,8 +3497,8 @@ export class Map {
             // (The pan, the zoom and the turn go to the engine in one message: with the worker renderer a frame of the engine could
             // come between two messages, and its report would fire the `move` of the pan before the `zoomstart` of the zoom, where
             // MapLibre GL JS fires the start of each axis before the first `move`; #3942.)
-            const {x, y, dx, dy} = p, send = this.hold(), globe = this.tr.globeness, slide = () => { if (dx || dy || this.followed && !p.follow) this.post({type: 'pan', dx, dy, x, y}); };
-            // (A pan, also one of no length, ends the follow of a live point, #4697.)
+            const {x, y, dx, dy} = p, send = this.hold(), globe = this.tr.globeness, slide = () => { if (dx || dy || (p.zoom || p.turn) && this.followed && !p.follow) this.post({type: 'pan', dx, dy, x, y}); };
+            // (A pan, also one of no length, ends the follow of a live point that the zoom or the turn leaves, #4697.)
             // (A throw before the delivery still sends what was collected, and the commands after it are not held.)
             try {
                 // (As in MapLibre GL JS, the place that was under the center of the fingers comes under their new center. On the globe
@@ -3716,7 +3716,8 @@ export class Map {
                     pinchMoved.add(e.pointerId);
                     if (!pinchFrame) pinchFrame = requestAnimationFrame(() => {
                         pinchFrame = 0;
-                        flushPan(); // (the move of one finger, while the other rests)
+                        flushPan(); // (the move of one finger, while the other rests, where no `touchmove` came)
+                        g.seen?.clear();
                         if (gesture !== g || this.removed || ![...pointers.keys()].slice(0, 2).every(id => pinchMoved.has(id))) return;
                         pinchMoved.clear();
                         const t = performance.now(), {mid} = twoFingers(), from = pinchFrom!;
@@ -3735,7 +3736,7 @@ export class Map {
                     this.touchZoomRotate.active = true; this.dragPan.active = !g.follow && this.dragPan.isEnabled();
                     // (MapLibre GL JS applies a touch move once, around the center of both fingers where they are now. Here the fingers
                     // of one touch move arrive one at a time, so their changes are added up in `movePinch`, which goes to the engine
-                    // when both have moved, or in the frame when one of them rests. A pinch or a turn around the center of the map
+                    // when both have moved, or at the `touchmove` when one of them rests. A pinch or a turn around the center of the map
                     // then does not move it, also on the globe, where two opposite pans do not cancel; #3547, #5894.)
                     const dx = f.mid.x - g.mid.x, dy = f.mid.y - g.mid.y, sum = movePinch ??= {dx: 0, dy: 0, zoom: 0, turn: 0, x: 0, y: 0};
                     // (A pinch that keeps a follow does not pan, and it zooms and turns around the center of the camera, #4697.)
@@ -3829,6 +3830,9 @@ export class Map {
             }
         };
         listen('pointermove', move);
+        // (The `touchmove` comes after the `pointermove` of each finger that moved: a pinch where one finger rests goes to the engine
+        // here, before the frame, and the next `pointermove` begins a new touch move.)
+        listen('touchmove', () => { if (gesture) { gesture.seen?.clear(); if (movePinch) flushPan(); } }, {passive: true});
         near('pointermove', startPan);
         /** Puts the camera of the page where the last move of the drag, to the point `at`, put the map. */
         const catchUp = (at?: {x: number; y: number}) => {
