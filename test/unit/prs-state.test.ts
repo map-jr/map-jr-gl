@@ -138,3 +138,17 @@ test('prs: a green pull request that the queue removed, with auto-merge off, is 
     assert.equal(outOfQueue([], '2026-12-06T00:00:00Z', now, false), 0, 'never entered the queue');
     assert.equal(outOfQueue([at('00:00', 'auto_merge_enabled')], '2026-12-06T00:00:00Z', now, false), 0, 'auto-merge was never removed by the queue');
 });
+
+test('prs: a pull request is not out of the queue while its CI run waits for the job browser (#5911)', () => {
+    const now = Date.parse('2026-12-30T10:00:00Z'), head = '#5903 b abc';
+    const answers = (status: string, updated: string) => (path: string) => {
+        if (path.startsWith('actions/workflows/ci.yml/runs?event=pull_request&head_sha=abc&')) return {workflow_runs: [{id: 1, status, updated_at: `2026-12-30T${updated}:00Z`}]};
+        if (path.startsWith('issues/5903/timeline?')) return [{event: 'auto_merge_enabled', created_at: '2026-12-30T08:00:00Z'}];
+        throw new Error(`unexpected path ${path}`);
+    };
+    const pr = {number: 5903, head: {sha: 'abc'}, auto_merge: {}};
+    // The fault: `updated_at` does not change while the run waits for a runner.
+    assert.equal(prs.stuckLine(pr, head, answers('queued', '09:00'), now), null);
+    assert.equal(prs.stuckLine(pr, head, answers('in_progress', '09:00'), now), null);
+    assert.equal(prs.stuckLine(pr, head, answers('completed', '09:30'), now), `${head} green with auto-merge on, out of the queue for 30 min: turn auto-merge off and on again`);
+});
