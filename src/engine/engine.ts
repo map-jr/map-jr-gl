@@ -2201,6 +2201,10 @@ export class Engine {
                 const from = tr.zoom;
                 this.zoomAround(zoom, w.x, w.y);
                 if (done) { w.doneAt = now; if (tr.zoom === from) this.emit({type: 'wheelEnd', seq: this.seq}); }
+            } else {
+                // (Opposite turns in one frame add up to no turn, which has no target: it ends at once, with no movement, as in MapLibre GL JS, #5681.)
+                w.doneAt = now;
+                this.emit({type: 'wheelEnd', seq: this.seq});
             }
         }
         // A glide after a drag counts as movement in each frame that it is applied in, also the frame that ends it. (A
@@ -2607,7 +2611,8 @@ export class Engine {
             if (fresh) this.expire(t, st.expires), t.reloadFailed = false, t.etag = st.etag;
             // A rebuild that fetched the tile again keeps the ETag of that response; one that used the cached bytes has none (#3898).
             else if (st.etag !== undefined) t.etag = st.etag;
-            if (this.tiles.get(key) !== t || !gl) return gl && this.renderer.destroyTile(gl);
+            // (An unchanged tile draws no frame, which would set the timer for the next reload.)
+            if (this.tiles.get(key) !== t || !gl) return gl ? this.renderer.destroyTile(gl) : t.expires && this.wake(t.expires);
             const go = () => {
                 const old = t.gl;
                 t.gl = gl;
