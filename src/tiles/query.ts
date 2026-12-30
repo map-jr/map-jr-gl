@@ -587,6 +587,8 @@ function groundIn(tr: Transform, box: number[]): number[][] {
         const b = all[(i + 1) % 4];
         return a[1] < line !== b[1] < line ? [a, [a[0] + (b[0] - a[0]) * (line - a[1]) / (b[1] - a[1]), line]] : [a];
     });
+    // (A rectangle above the highest ground in view, when the camera is higher than that ground, is in the sky.)
+    if (tr.heightAt && high > 0 && rays.every(r => d * cp + r[1] * sp < high / far)) return [];
     // (Flat ground is only on one side of that line: below it, or above it when the camera is under the ground.)
     if (!tr.heightAt) rays = rays.filter(r => low < 0 ? r[1] <= line : r[1] >= line);
     // (At `t` a line of sight is t * d deep in the view and `t * down` below the camera.)
@@ -644,6 +646,8 @@ function coverOf(tr: Transform, {minzoom, maxzoom, tileSize}: {minzoom: number; 
  */
 export function tilesUnderBox(tr: Transform, box: number[], src: {minzoom: number; maxzoom: number; tileSize?: number}, /** The tiles are chosen under the rectangle grown by this many pixels. */ pad = 0, exact = false, lod?: number[], /** For the circles of a tilted map: see `pitchedCircles`. */ circles?: {box: number[]; r: number; reach: number}) {
     const terrain = tr.heightAt && !tr.globeness;
+    // (With 3D terrain a point in the sky finds nothing. A feature that is tested on the screen can be drawn there.)
+    if (terrain && !exact && box[0] === box[2] && box[1] === box[3] && !tr.groundAt(box[0], box[1])) return [];
     const around = (c: number[][]) => { const b = boxOf(c.flat()); return [b[0], b[2], clamp(b[1], 0, 1), clamp(b[3], 0, 1)]; };
     // (A reach on the ground, in pixels: near the camera a pixel of the screen is less than one of the ground.)
     const wider = ([w, e, n, s]: number[], px: number) => { const m = px / tr.worldSize; return [w - m, e + m, clamp(n - m, 0, 1), clamp(s + m, 0, 1)]; };

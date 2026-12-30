@@ -619,29 +619,36 @@ export class Transform {
      * of the surface along the view ray.
      */
     screenToGround(px: number, py: number): [number, number] {
-        if (!this.heightAt) return this.screenToMerc(px, py);
-        return this.screenToMerc(px, py, (this.groundHeight(px, py) - this.elevation) * this.pixelsPerMetre);
+        const p = this.heightAt && this.groundAt(px, py);
+        return p ? [p[0], p[1]] : this.screenToMerc(px, py); // (in the sky: the horizon)
     }
 
-    /** The height in metres of the ground seen at screen pixels, with 3D terrain (see `screenToGround`). */
-    private groundHeight(px: number, py: number): number {
-        // Walk the view ray from the highest ground down to the lowest and stop where it first goes under the surface,
-        // then narrow that step down. (Raising or lowering the assumed plane moves along the ray.) A step covers at most
+    /** The ground seen at screen pixels, with 3D terrain: its mercator position and its height in metres, and nothing in the sky (on the globe, always a point). */
+    groundAt(px: number, py: number): [number, number, number] | undefined {
+        // Walk the view ray from the highest ground, or from the camera when that ground is higher than the camera (#5801),
+        // to the lowest and stop where it first goes under the surface, then narrow that step down. A step covers at most
         // one pixel of the world on the ground, so that a crest one cell of the elevation data wide is not stepped
         // over (#1488); MapLibre GL JS walks its ray the same way, in steps of 4 pixels.
-        const ppm = this.pixelsPerMetre, [lo, hi] = this.groundRange ?? [this.elevation, this.elevation];
-        // The walk takes its points between the two ends, since the ray is straight; the narrowing asks for each point.
-        const at = (h: number) => this.screenToMerc(px, py, (h - this.elevation) * ppm);
-        const heightAt = this.heightAt!, below = (h: number) => { const m = at(h); return heightAt(m[0], m[1]) >= h; };
-        const p = at(hi), q = at(lo), n = clamp(Math.ceil(Math.hypot(p[0] - q[0], p[1] - q[1]) * this.worldSize), 96, 4096);
-        let a = hi + 1, b = lo - 1;
-        for (let i = 1; i <= n; i++) {
-            const t = i / n, h = hi + (lo - hi) * t;
-            if (heightAt(p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t) >= h) { b = h; break; }
-            a = h;
+        const {cp, sp, d, ppm, ws, cos, sin, mx, my} = this.terms, [lo, hi] = this.groundRange ?? [this.elevation, this.elevation];
+        /** The point of the ray at a share of the way between its two ends. */
+        let sky = false, at = (k: number): [number, number, number] => { const h = hi + (lo - hi) * k; return [...this.screenToMerc(px, py, (h - this.elevation) * ppm), h]; };
+        if (!this.globeness) {
+            // (At `t` the ray is t * d deep in the view and `t * down` pixels below the camera. The far plane of the map is about 7 d away, and
+            // farther for a map center above sea level or above the lowest ground, and for a low camera: see `farZ` of the engine.)
+            const [sx, sy] = this.rolled(px - this.cx, py - this.cy, true), up = d * cp, down = up + sy * sp || 1e-9, [high, low] = [hi, lo].map(h => up - (h - this.elevation) * ppm);
+            const far = up > 0 ? Math.min(100, 7 * Math.max(low, up + this.elevation * ppm, 100 * ppm) / up) : 100, from = Math.max(0, Math.min(high / down, low / down)), to = Math.min(far, Math.max(high / down, low / down));
+            if (to < from) return;
+            sky = down < 0 || to === far;
+            at = k => { const t = from + (to - from) * k, x = t * sx, y = d * sp + t * (sy * cp - d * sp); return [mx + (cos * x + sin * y) / ws, my + (cos * y - sin * x) / ws, this.elevation + (up - t * down) / ppm]; };
         }
-        for (let i = 0; i < 12; i++) { const mid = (a + b) / 2; if (below(mid)) b = mid; else a = mid; }
-        return (a + b) / 2;
+        // The walk takes its points between the two ends, since the ray is straight; the narrowing asks for each point.
+        const p = at(0), q = at(1), n = clamp(Math.ceil(Math.hypot(p[0] - q[0], p[1] - q[1]) * ws), 96, 4096), above = (x: number, y: number, h: number) => this.heightAt!(x, y) >= h;
+        for (let i = 1; i <= n; i++) if (above(p[0] + (q[0] - p[0]) * i / n, p[1] + (q[1] - p[1]) * i / n, p[2] + (q[2] - p[2]) * i / n)) {
+            let a = (i - 1) / n, b = i / n;
+            for (let j = 0; j < 12; j++) { const k = (a + b) / 2; if (above(...at(k))) b = k; else a = k; }
+            return at(b);
+        }
+        return sky ? undefined : q;
     }
 
     /**
@@ -709,7 +716,7 @@ export class Transform {
     unproject(px: number, py: number, exact = false): [number, number] {
         // On the globe the latitude comes from the sphere, so that a point of a polar cap is past 85.05° (#703).
         // With 3D terrain, the point is on the ground at its height (as MapLibre's screenTerrainPointToMercatorCoordinate).
-        if (this.globeness) return this.globe!.toLngLat(this, px, py, this.heightAt ? this.groundHeight(px, py) : this.ground);
+        if (this.globeness) return this.globe!.toLngLat(this, px, py, this.heightAt ? this.groundAt(px, py)![2] : this.ground);
         const flat = exact && !this.globeness && (!this.heightAt || (this.pitch <= 90 && this.rolled(px - this.cx, py - this.cy, true)[1] < -this.horizon()));
         const [mx, my] = flat ? this.screenToMerc(px, py, this.flatZ, true) : this.screenToGround(px, py);
         return this.toLngLat(mx, flat ? my : clamp(my, 0, 1));
