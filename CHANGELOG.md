@@ -52,9 +52,10 @@ items before you update. A map downloads about 2 KB more, and about 3 KB more wi
 - Both entries, icons on lines: with `text-rotation-alignment` of `viewport` or `viewport-glyph`, an icon stays upright,
   where it turned with the line. With `text-optional`, an icon stays when its text collides or has no room, so a map can
   show more icons ([#5869], [#5892]).
-- Both entries, `icon-text-fit`: the text shows when `icon-size` is 0. An icon keeps its fitted size when a collision
-  hides its text, and with `icon-offset` it stays at its anchor when `text-size` is 0. With `text-variable-anchor` and
-  `text-optional`, an icon whose text has no room is no longer drawn ([#5869], [#5892], [#5931]).
+- Both entries, icons: the text of a label shows when the `icon-size` of its icon is 0. An icon that `icon-text-fit` fits
+  to its text keeps its size when a collision hides the text, and with `icon-offset` it stays at its anchor when
+  `text-size` is 0. With `text-variable-anchor` and `text-optional`, an icon whose text has no room is no longer drawn
+  ([#5869], [#5892], [#5931]).
 - Both entries, labels: in a layer with `icon-allow-overlap`, the icon of a feature without text no longer hides the names
   of the features before it, so more names can show ([#5833]).
 - Both entries, labels: while the map zooms, tilts or turns, and after a change of the field of view, text and icons have
@@ -67,9 +68,14 @@ items before you update. A map downloads about 2 KB more, and about 3 KB more wi
 - Both entries, GeoJSON: `getData`, `getBounds`, the cluster methods and the queries of the compat entry use the request
   that the map made for the URL of a source, and do not request it again. After the first URL of a source has failed,
   the data of `setData` or `updateData` is drawn ([#5832], [#5850], [#5917]).
-- `@map-jr/map-jr-gl/maplibre-compat`, queries: on a turned or tilted flat map, a query of a rectangle no longer returns
-  fills and lines beside it. The array that `queryRenderedFeatures` returns at once no longer has such fills when the
-  query also asks a circle layer ([#5923], [#5951]).
+- Both entries, queries: on a turned or tilted flat map, a query of a rectangle with `queryFeatures` or
+  `queryRenderedFeatures` no longer returns fills and lines beside it. On a tilted map of
+  `@map-jr/map-jr-gl/maplibre-compat`, the array that `queryRenderedFeatures` returns at once no longer has fills and
+  lines beside the point or the rectangle when the query also asks a circle layer ([#5923], [#5951]).
+- Both entries, vector tiles: a map at rest requests a tile again each time that it expires. Before, it stopped after the
+  server had answered with the same `ETag`. With `max-age=5`, the map makes 12 requests a minute for each tile, so check
+  the `max-age` of your tile server. In `@map-jr/map-jr-gl/maplibre-compat`, `refreshExpiredTiles: false` turns the
+  requests off ([#5866]).
 - Both entries, the camera: with a map that draws in a worker, an ease that a listener of its start replaces or stops no
   longer moves the map first. `state.idle` stays `true` when live data comes just after a glide ends. Two opposite turns
   of the wheel in one frame no longer keep the map from `idle` ([#5845], [#5865], [#5867]).
