@@ -1013,6 +1013,8 @@ export class Map extends CoreMap {
     private imagesTurn = 0;
     private imagesFor?: Promise<((name: string) => unknown) | void>;
     private styleImageNames = new Set<string>();
+    /** The names that the page removed from this style: a layer that asks for one again does not get the image of the style, as with an image of a sprite in MapLibre GL JS (#5860). */
+    private removedImages = new Set<string>();
     private resolver: ((id: string) => void | Promise<void>) | null = null;
     setMissingStyleImageResolver(resolver: ((id: string) => void | Promise<void>) | null) { this.resolver = resolver; return this; }
     /** Adds an image for `icon-image` under `name`, and returns a promise of the map. The image can be a `StyleImageInterface` whose `data` is a `StyleImageWebGLData`, as in MapLibre GL JS. */
@@ -1075,7 +1077,7 @@ export class Map extends CoreMap {
         // to the map at the end of the task: of several calls in one task, only the last is sent, #979.)
         const source = image as Parameters<CoreMap['addImage']>[1];
         this.checkPixels(name, source, 'updateImage');
-        if (this.templates.has(name) || typeof source === 'string' && source.trimStart().startsWith('<') && templateSlots(source).length) return this.removeImage(name).addImage(name, source, this.imageInputs.get(name)?.[1]);
+        if (this.templates.has(name) || typeof source === 'string' && source.trimStart().startsWith('<') && templateSlots(source).length) return super.removeImage(name).addImage(name, source, this.imageInputs.get(name)?.[1]);
         // Pixels and drawables wait for the end of the task: of several calls in one task, only the last is scaled,
         // premultiplied and sent (#979). Any other command sends them first, so the order stays.
         if (typeof source === 'string' || 'data' in source && typeof (source.data as {length?: unknown})?.length !== 'number') return this.putImage(name, source, this.imageInputs.get(name)?.[1] ?? {}, undefined, true);
@@ -1083,7 +1085,11 @@ export class Map extends CoreMap {
         this.updates.set(name, source);
         return Promise.resolve(this);
     }
-    removeImage(name: string) { this.dropAnimated(name); return super.removeImage(name); }
+    removeImage(name: string) {
+        if (this.imageNames.has(name) || this.imagesComing.has(name)) this.removedImages.add(name);
+        this.dropAnimated(name);
+        return super.removeImage(name);
+    }
     private animated = new globalThis.Map<string, StyleImageInterface>();
     private dropAnimated(name: string, notify = true) {
         const image = this.animated.get(name);
@@ -1121,12 +1127,12 @@ export class Map extends CoreMap {
         // (For the page the images of the style before go at once. The engine draws them until the new style is drawn, #5718.)
         const names = this.styleImageNames;
         for (const n of new Set([...names, ...this._held.keys()])) this._forgetImage(n, given != null && Object.hasOwn(given as object, n));
-        names.clear();
+        names.clear(); this.removedImages.clear();
         if (given == null) { this.imagesFor = undefined; return; }
         // (An image that both styles have changes when the engine has the new style.)
         // (A style whose resolve fails fires no `styledata`: there `idle` comes alone.)
         const engineHasStyle = this._held.size ? new Promise(r => { for (const type of ['styledata', 'idle']) this.once(type, r); }) : undefined;
-        this.imagesFor = Promise.all([import('./compat-style-images.ts'), engineHasStyle]).then(([m]) => live() ? m.compatImages({hasImage: n => this.imageNames.has(n) || this.imagesComing.has(n), coming: n => this.imagesComing.has(n) ? this.loads.get(n) : undefined, held: () => [...this._held.keys()], restore: (n, s, o) => this._restoreImage(n, s, o), removeImage: n => { super.removeImage(n); }, fire: (t: string, e: Record<string, unknown>) => this.fire(t, e)}, this.rawStyle, names, live, (n, s, o) => this.track(n, super.addImage(n, s, o)), this.styleBase) : undefined,
+        this.imagesFor = Promise.all([import('./compat-style-images.ts'), engineHasStyle]).then(([m]) => live() ? m.compatImages({hasImage: n => this.imageNames.has(n) || this.imagesComing.has(n), coming: n => this.imagesComing.has(n) ? this.loads.get(n) : undefined, gone: n => this.removedImages.has(n), held: () => [...this._held.keys()], restore: (n, s, o) => this._restoreImage(n, s, o), removeImage: n => { super.removeImage(n); }, fire: (t: string, e: Record<string, unknown>) => this.fire(t, e)}, this.rawStyle, names, live, (n, s, o) => this.track(n, super.addImage(n, s, o)), this.styleBase) : undefined,
             () => { if (!live()) return; for (const n of [...this._held.keys()]) super.removeImage(n); this.fire('error', {error: new Error('[map-jr-gl] E764 the style: the code for metadata["map-jr:images"] did not load, so the map has no images of the style. Serve the files of the library together.')}); });
     }
 
@@ -1222,6 +1228,7 @@ export class Map extends CoreMap {
         const own = options.transformStyle, diff = options.diff !== false;
         // As in MapLibre GL JS 6.17, a new style without `diff` has an image manager of its own: the images that `addImage` added are
         // gone, with no `onRemove()` and no more `render()`, and a layer that uses one fires `styleimagemissing` (#2309).
+        if (!diff) this.removedImages.clear();
         if (!diff) for (const name of [...this.imageInputs.keys()]) if (!this.styleImageNames.has(name)) { this.dropAnimated(name, false); super.removeImage(name); }
         // (As in MapLibre GL JS, with `diff` the next line of the page sees the sources and the layers of a style object; #5466. A restyle of
         // the main API waits, as in a map without plugins.)

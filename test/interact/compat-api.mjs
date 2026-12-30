@@ -1304,6 +1304,37 @@ export default async function compatApi({page, mode, errors, canWorker, workerCa
     }, mode).catch(e => ({error: String(e)}));
     check(`[${mode}] compat: styleimagemissing waits for an image of the page or of the style that loads, and fires once when none loads (#5813)`,
         asked.old === 1 && ['page fails', 'page fails, old image', 'page fails, first style', 'page loads', 'style loads', 'replaced'].every(k => asked[k] === ' true') && asked['both fail'] === 'pin false' && asked['not in the style'] === 'pin false', JSON.stringify(asked));
+    // #5860: an image of the style that the page removes stays away, also when the engine asks for its name again. A change of the style (`addLayer`) makes
+    // the engine forget what it asked for, so it asks after the removal. `styleimagemissing` then says that the map has given its answer.
+    const taken = await page.evaluate(async mode => {
+        const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), wait = ms => new Promise(res => setTimeout(res, ms)), out = {};
+        const icon = c => `<svg xmlns="http://www.w3.org/2000/svg" width="60" height="60"><rect width="60" height="60" fill="${c}"/></svg>`;
+        const style = pin => ({version: 8, metadata: {'map-jr:images': {pin}}, sources: {spot: {type: 'geojson', data: {type: 'Point', coordinates: [0, 0]}}},
+            layers: [{id: 'bg', type: 'background', paint: {'background-color': '#ffffff'}}, {id: 'spot', type: 'symbol', source: 'spot', layout: {'icon-image': 'pin', 'icon-allow-overlap': true}}]});
+        await Promise.all(['of the style', 'of the page'].map(async name => {
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:200px;height:150px'})), ids = [];
+            const m = new mod.Map({container: el, renderer: mode, attributionControl: false, center: [0, 0], zoom: 1, style: style(icon('#ff0000'))});
+            m.on('styleimagemissing', e => ids.push(e.id));
+            const color = async () => { const bmp = await createImageBitmap(await m.toBlob()), g = Object.assign(document.createElement('canvas'), {width: 1, height: 1}).getContext('2d'); g.drawImage(bmp, bmp.width >> 1, bmp.height >> 1, 1, 1, 0, 0, 1, 1); return '#' + [...g.getImageData(0, 0, 1, 1).data.slice(0, 3)].map(n => n.toString(16).padStart(2, '0')).join(''); };
+            const until = async v => { let c = await color(); for (let i = 0; i < 100 && c !== v; i++) { await wait(100); c = await color(); } return c; };
+            const given = () => m.addImage('pin', {width: 60, height: 60, data: new Uint8Array(Array.from({length: 3600}, () => [0, 255, 0, 255]).flat())});
+            await until('#ff0000');
+            if (name === 'of the page') { m.removeImage('pin'); given(); await until('#00ff00'); }
+            m.addLayer({id: 'more', type: 'background', paint: {'background-opacity': 0}}, 'spot');
+            await m.once('idle');
+            ids.length = 0;
+            m.removeImage('pin');
+            for (let i = 0; i < 100 && !ids.length; i++) await wait(100);
+            await wait(500);
+            out[name] = [ids.join(), m.hasImage('pin'), await color()].join(' ');
+            // (A new style gives its image of the name again.)
+            if (name === 'of the style') { m.setStyle(style(icon('#0000ff'))); out.next = await until('#0000ff'); }
+            m.remove(); el.remove();
+        }));
+        return out;
+    }, mode).catch(e => ({error: String(e)}));
+    check(`[${mode}] compat: an image of the style that removeImage() takes away stays away and fires styleimagemissing, also when the page had replaced it, and a new style gives its own (#5860)`,
+        ['of the style', 'of the page'].every(k => taken[k] === 'pin false #ffffff') && taken.next === '#0000ff', JSON.stringify(taken));
     // (A name that both styles have is added at once and asked for again by a layer: its failure is one message.)
     const once = await page.evaluate(async mode => {
         const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), wait = ms => new Promise(res => setTimeout(res, ms)), out = {};

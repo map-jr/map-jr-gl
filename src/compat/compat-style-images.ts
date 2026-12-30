@@ -5,9 +5,9 @@ type Add = (name: string, source: any, options: object) => Promise<unknown>;
 /**
  * Adds the templates of the style at once, and gives a function that adds another image of the style when a layer asks
  * for it. That function returns `false` for a name that the style does not have, and `true` for a name that it has,
- * also when the map has that image already. It answers when the image has loaded or failed, because the map fires `styleimagemissing` for a name that has no image then (#5813). `names` gets the names of the images that came from the style; an image that the page added (not in `names`) wins. `map.hasImage` must not count the icons of the sprites: an image of the style wins over a sprite icon (#1199). `live` is false once a newer style came. `base` is the URL of the style.
+ * also when the map has that image already. It answers when the image has loaded or failed, because the map fires `styleimagemissing` for a name that has no image then (#5813). `names` gets the names of the images that came from the style; an image that the page added (not in `names`) wins. `map.hasImage` must not count the icons of the sprites: an image of the style wins over a sprite icon (#1199). `gone` is true for a name that the page removed: it counts as a name that the style does not have (#5860). `live` is false once a newer style came. `base` is the URL of the style.
  */
-export function compatImages(map: {hasImage(name: string): boolean; coming(name: string): Promise<unknown> | undefined; held(): string[]; restore(name: string, source: unknown, options: object): boolean; removeImage(name: string): void; fire: Function}, style: any, names: Set<string>, live: () => boolean, add: Add, base?: string) {
+export function compatImages(map: {hasImage(name: string): boolean; coming(name: string): Promise<unknown> | undefined; gone(name: string): boolean; held(): string[]; restore(name: string, source: unknown, options: object): boolean; removeImage(name: string): void; fire: Function}, style: any, names: Set<string>, live: () => boolean, add: Add, base?: string) {
     const fault = (message: string) => { if (live()) map.fire('error', {error: new Error(message)}); }, now = new Set<string>();
     // (An image that did not load is not loaded again for this style: one message, also for a name that is added at once and then asked for, #5718.)
     const from = styleImages(style, fault, now, base), failed = new Set<string>();
@@ -28,8 +28,8 @@ export function compatImages(map: {hasImage(name: string): boolean; coming(name:
         if (!Object.hasOwn(from, name)) return false;
         // (An image that is on its way, of the page or of the style. When it fails, the image of the style takes its place.)
         for (let image; image = map.coming(name);) await image;
-        if (live() && !map.hasImage(name)) await put(name);
+        if (live() && !map.hasImage(name) && !map.gone(name)) await put(name);
         // (A newer style asks for its own names: the question of this one gets no answer, and no event.)
-        return live() || new Promise<never>(() => {});
+        return live() ? map.hasImage(name) || !map.gone(name) : new Promise<never>(() => {});
     };
 }
