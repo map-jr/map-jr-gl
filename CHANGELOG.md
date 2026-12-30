@@ -7,6 +7,112 @@ number, and its entry starts with a section "Breaking changes". See
 `#12` is a link to pull request 12. A change without a number comes from before 2026-11-11, when the repository had
 no pull requests.
 
+## 0.18.4 (2026-12-30)
+
+This entry covers the changes after 0.18.3 (the tag `v0.18.3`). It has only fixes, and it removes and renames no API.
+Update if you build with Nuxt for an edge preset. Some maps behave differently: `load` of
+`@map-jr/map-jr-gl/maplibre-compat` waits for a resolver of missing images, its camera events come in the order of
+MapLibre GL JS, the globe can zoom out below `minZoom`, and contour lines and some labels and icons change. Read these
+items before you update. A map downloads about 2 KB more, and about 3 KB more with the compat entry.
+
+### Fixed
+
+- Nuxt on an edge preset (Cloudflare, Vercel Edge, Netlify Edge, Deno Deploy): an application without `react` builds
+  again. With `@takumi-rs/wasm` 2.25.0, the build of 0.18.3 failed on an import of `react` that it could not resolve
+  ([#5944]).
+- `@map-jr/map-jr-gl/maplibre-compat`, images: `load` and `idle` wait for the resolver of
+  `setMissingStyleImageResolver`, at most 10 s, as they wait in MapLibre GL JS without a limit. Before, the map was idle
+  without the image. A resolver that waits for `load` or `idle` of the map now gets it after 10 s, and `toBlob` waits for
+  the image too ([#5927]).
+- `@map-jr/map-jr-gl/maplibre-compat`, camera events: a camera call in a listener of an ease or a jump changes the camera
+  at once, and its events fire after every listener has got the current one, as in MapLibre GL JS. An ease that such a
+  call replaces fires its `moveend`, and the new one fires its `movestart` with its own `eventData`. A listener that
+  moves the map in every `movestart`, `move` or `moveend` can now run without end, as in MapLibre GL JS, also when it
+  skips its own events with a flag that it sets back right after the call ([#5886]).
+- Both entries, the globe: away from the equator, the map can zoom out below `minZoom`, as in MapLibre GL JS, so that the
+  smallest planet keeps its size on the screen. With the default `minZoom` of -2, `getZoom` can return -3 at 60 degrees of
+  latitude ([#5893]).
+- Both entries, touch: a slow movement of two fingers that is steeper than about 45 degrees tilts the map, where it
+  panned. A gesture that comes in the same frame as a jump no longer leaves `getPitch` and the other getters with a wrong
+  camera ([#5919]).
+- Both entries, the globe: a touch pinch about the middle of the map keeps the center, where it moved toward the equator.
+  A pinch on a trackpad no longer steps back, and the wheel and the trackpad end at the zoom of MapLibre GL JS in most
+  cases ([#5884], [#5912]).
+- `@map-jr/map-jr-gl/maplibre-compat`, images: after `removeImage` of an image of `metadata["map-jr:images"]`, the image
+  stays away. To get it back, add it or set a new style. `styleimagemissing` fires again for an image that you removed
+  and that the map still uses, and `updateImage` with an SVG template keeps the options of the image ([#5861], [#5873]).
+- Both entries, images: `styleimagemissing` no longer fires for an image that still loads. When the load fails, the event
+  comes after the request has ended ([#5840], [#5905]).
+- Both entries, contour lines: where the elevation source has no tile, the lines come from a lower zoom. The `bounds` of
+  the elevation source now hold, a gap after a failed request is filled when the tile comes, and the lines of two tiles
+  meet on the first and last row of the world ([#5835], [#5866], [#5903]).
+- Both entries, images in text along a line: an image moves up by up to a few pixels at large text sizes, to where
+  MapLibre GL JS draws it, and turns with `text-rotate`. `renderToSVG` of `@map-jr/map-jr-gl/server` draws the same
+  ([#5952]).
+- Both entries, icons on lines: with `text-rotation-alignment` of `viewport` or `viewport-glyph`, an icon stays upright,
+  where it turned with the line. With `text-optional`, an icon stays when its text collides or has no room, so a map can
+  show more icons ([#5869], [#5892]).
+- Both entries, `icon-text-fit`: the text shows when `icon-size` is 0. An icon keeps its fitted size when a collision
+  hides its text, and with `icon-offset` it stays at its anchor when `text-size` is 0. With `text-variable-anchor` and
+  `text-optional`, an icon whose text has no room is no longer drawn ([#5869], [#5892], [#5931]).
+- Both entries, labels: in a layer with `icon-allow-overlap`, the icon of a feature without text no longer hides the names
+  of the features before it, so more names can show ([#5833]).
+- Both entries, labels: while the map zooms, tilts or turns, and after a change of the field of view, text and icons have
+  the size, the place and the angle that the next placement gives them ([#5854], [#5901], [#5908], [#5932]).
+- Both entries, feature state: a state that you set during a zoom past the `maxzoom` of a source is no longer missing from
+  a tile. A highlight does not flicker when `removeFeatureState` of a source and `setFeatureState` come in one task
+  ([#5907], [#5909]).
+- Both entries, a new map: `load` comes while your code calls `setFeatureState`, `removeFeatureState` or `updateImage`, or
+  plays a video or canvas source, in each frame. The map can draw the newest changes shortly after `load` ([#5876]).
+- Both entries, GeoJSON: `getData`, `getBounds`, the cluster methods and the queries of the compat entry use the request
+  that the map made for the URL of a source, and do not request it again. After the first URL of a source has failed,
+  the data of `setData` or `updateData` is drawn ([#5832], [#5850], [#5917]).
+- `@map-jr/map-jr-gl/maplibre-compat`, queries: on a turned or tilted flat map, a query of a rectangle no longer returns
+  fills and lines beside it. The array that `queryRenderedFeatures` returns at once no longer has such fills when the
+  query also asks a circle layer ([#5923], [#5951]).
+- Both entries, the camera: with a map that draws in a worker, an ease that a listener of its start replaces or stops no
+  longer moves the map first. `state.idle` stays `true` when live data comes just after a glide ends. Two opposite turns
+  of the wheel in one frame no longer keep the map from `idle` ([#5845], [#5865], [#5867]).
+- Both entries, Firefox: a page that reads the canvas of a map that draws in a worker, soon after the map has started, no
+  longer stops for 10 s and gets an empty picture. With a style without glyph files, or with CJK labels, the wait can
+  still happen ([#5929]).
+
+[#5832]: https://github.com/map-jr/map-jr-gl/pull/5832
+[#5833]: https://github.com/map-jr/map-jr-gl/pull/5833
+[#5835]: https://github.com/map-jr/map-jr-gl/pull/5835
+[#5840]: https://github.com/map-jr/map-jr-gl/pull/5840
+[#5845]: https://github.com/map-jr/map-jr-gl/pull/5845
+[#5850]: https://github.com/map-jr/map-jr-gl/pull/5850
+[#5854]: https://github.com/map-jr/map-jr-gl/pull/5854
+[#5861]: https://github.com/map-jr/map-jr-gl/pull/5861
+[#5865]: https://github.com/map-jr/map-jr-gl/pull/5865
+[#5866]: https://github.com/map-jr/map-jr-gl/pull/5866
+[#5867]: https://github.com/map-jr/map-jr-gl/pull/5867
+[#5869]: https://github.com/map-jr/map-jr-gl/pull/5869
+[#5873]: https://github.com/map-jr/map-jr-gl/pull/5873
+[#5876]: https://github.com/map-jr/map-jr-gl/pull/5876
+[#5884]: https://github.com/map-jr/map-jr-gl/pull/5884
+[#5886]: https://github.com/map-jr/map-jr-gl/pull/5886
+[#5892]: https://github.com/map-jr/map-jr-gl/pull/5892
+[#5893]: https://github.com/map-jr/map-jr-gl/pull/5893
+[#5901]: https://github.com/map-jr/map-jr-gl/pull/5901
+[#5903]: https://github.com/map-jr/map-jr-gl/pull/5903
+[#5905]: https://github.com/map-jr/map-jr-gl/pull/5905
+[#5907]: https://github.com/map-jr/map-jr-gl/pull/5907
+[#5908]: https://github.com/map-jr/map-jr-gl/pull/5908
+[#5909]: https://github.com/map-jr/map-jr-gl/pull/5909
+[#5912]: https://github.com/map-jr/map-jr-gl/pull/5912
+[#5917]: https://github.com/map-jr/map-jr-gl/pull/5917
+[#5919]: https://github.com/map-jr/map-jr-gl/pull/5919
+[#5923]: https://github.com/map-jr/map-jr-gl/pull/5923
+[#5927]: https://github.com/map-jr/map-jr-gl/pull/5927
+[#5929]: https://github.com/map-jr/map-jr-gl/pull/5929
+[#5931]: https://github.com/map-jr/map-jr-gl/pull/5931
+[#5932]: https://github.com/map-jr/map-jr-gl/pull/5932
+[#5944]: https://github.com/map-jr/map-jr-gl/pull/5944
+[#5951]: https://github.com/map-jr/map-jr-gl/pull/5951
+[#5952]: https://github.com/map-jr/map-jr-gl/pull/5952
+
 ## 0.18.3 (2026-12-29)
 
 This entry covers the changes after 0.18.2 (the tag `v0.18.2`). It has only fixes, and no breaking changes. A map can
