@@ -2607,7 +2607,8 @@ export class Engine {
             if (fresh) this.expire(t, st.expires), t.reloadFailed = false, t.etag = st.etag;
             // A rebuild that fetched the tile again keeps the ETag of that response; one that used the cached bytes has none (#3898).
             else if (st.etag !== undefined) t.etag = st.etag;
-            if (this.tiles.get(key) !== t || !gl) return gl && this.renderer.destroyTile(gl);
+            // (An unchanged tile draws no frame, which would set the timer for the next reload.)
+            if (this.tiles.get(key) !== t || !gl) return gl ? this.renderer.destroyTile(gl) : t.expires && this.wake(t.expires);
             const go = () => {
                 const old = t.gl;
                 t.gl = gl;

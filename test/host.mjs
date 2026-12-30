@@ -7195,6 +7195,84 @@ for (const renderer of renderers) {
             check(missingElevation, lines.west > 3 && lines.east > 3 && met.length > 3 && met.every(n => n === 2) && gone.length > 0, JSON.stringify({...lines, gone}));
         }
 
+        // The elevation source has `bounds` around the west of the view, up to the edge of a tile of zoom 13.
+        const boundedElevation = `[${renderer}] a contour source requests no elevation tile outside the bounds of its elevation source, and draws the lines inside (#5836)`;
+        {
+            const asked = [], X = 2412, west = X / 8192 * 360 - 180;
+            await page.route(/\/t5836\//, route => {
+                const [z, x, y] = new URL(route.request().url()).pathname.split('/').slice(-3).map(parseFloat);
+                asked.push(`${z}/${x}/${y}`);
+                return route.fulfill({contentType: 'image/png', headers: {'cache-control': 'max-age=600'}, body: rgbaPNG(64, 64, (i, j) => { const h = 33768 - 400 * ((y + (j + 0.5) / 64) * 8192 / 2 ** z - 3079); return [h >> 8, h & 255, 0, 255]; })}).catch(() => {});
+            });
+            const lines = await page.evaluate(async ({renderer, origin, west}) => {
+                const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:600px;height:400px'}));
+                const host = t.lib.createMap(el, {style: {version: 8, sources: {}, layers: []}, renderer, attribution: false, initialView: {center: [west, 40.7085], zoom: 14},
+                    sources: {dem: {type: 'raster-dem', tiles: [`${origin}/t5836/{z}/{x}/{y}`], encoding: 'terrarium', tileSize: 256, maxzoom: 14, bounds: [west - 1, 40, west, 41]}, c: {type: 'contour', source: 'dem', thresholds: {0: [20, 100]}}},
+                    layers: [{id: 'c', type: 'line', source: 'c', 'source-layer': 'contours'}]});
+                await t.idle(host, 20000).catch(() => {});
+                const count = async (x0, x1) => (await host.queryFeatures([{x: x0, y: 0}, {x: x1, y: 400}], {layers: ['c']})).length;
+                const out = {west: await count(0, 290), east: await count(310, 600)};
+                host.destroy(); el.remove(); t.gpuDone();
+                return out;
+            }, {renderer, origin, west});
+            await page.unroute(/\/t5836\//);
+            const out = asked.filter(k => +k.split('/')[1] * 8192 / 2 ** k.split('/')[0] >= X);
+            check(boundedElevation, lines.west > 3 && lines.east === 0 && asked.length > 0 && !out.length, JSON.stringify({...lines, asked: asked.length, out}));
+        }
+
+        // The elevation tiles east of a meridian, which is 2 pixels past the right side of the view, answer 503 for 2.5 s. The
+        // contour tiles west of it are built without them, the first two requests after that fail too, and they are built again
+        // after the third: the picture is then that of a map without a failure. (A query makes the lines again, so it does not say
+        // what is drawn.)
+        const failedNeighbor = `[${renderer}] contour lines have no gap after an elevation tile beside them failed for a moment (#5837)`;
+        {
+            const X = 2412, center = (X - 152 / 1024) / 8192 * 360 - 180, first = new Map();
+            let failures = 0, came = false;
+            await page.route(/\/t5837\//, async route => {
+                const [mode, z, x, y] = new URL(route.request().url()).pathname.split('/').slice(-4), s = 8192 / 2 ** z, key = `${z}/${x}/${y}`;
+                // (The page waits here, and draws nothing meanwhile: the map itself must ask for the tile again.)
+                if (mode === 'wait') { for (const end = performance.now() + 15000; !came && performance.now() < end;) await new Promise(r => setTimeout(r, 50)); return route.fulfill({body: String(came)}).catch(() => {}); }
+                if (mode === 'fail' && x * s >= X) {
+                    if (!first.has(key)) first.set(key, performance.now());
+                    if (performance.now() - first.get(key) < 2500) { failures++; return route.fulfill({status: 503, body: ''}).catch(() => {}); }
+                    came = true;
+                }
+                return route.fulfill({contentType: 'image/png', headers: {'cache-control': 'max-age=600'}, body: rgbaPNG(64, 64, (i, j) => {
+                    const h = 33768 + 300 * ((+x + (i + 0.5) / 64) * s - X) - 400 * ((+y + (j + 0.5) / 64) * s - 3079);
+                    return [h >> 8, h & 255, Math.floor(h % 1 * 256), 255];
+                })}).catch(() => {});
+            });
+            const drawn = await page.evaluate(async ({renderer, origin, center}) => {
+                const t = window.t, maps = ['ok', 'fail'].map((mode, i) => {
+                    const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: `position:fixed;left:${i * 320}px;top:0;width:300px;height:400px`}));
+                    return {el, host: t.lib.createMap(el, {style: {version: 8, sources: {}, layers: []}, renderer, attribution: false, initialView: {center: [center, 40.7085], zoom: 14},
+                        sources: {dem: {type: 'raster-dem', tiles: [`${origin}/t5837/${mode}/{z}/{x}/{y}`], encoding: 'terrarium', tileSize: 256, maxzoom: 14}, c: {type: 'contour', source: 'dem', thresholds: {0: [20, 100]}}},
+                        layers: [{id: 'b', type: 'background', paint: {'background-color': '#fff'}}, {id: 'c', type: 'line', source: 'c', 'source-layer': 'contours', paint: {'line-width': 2}}]})};
+                });
+                const pixels = async host => {
+                    const b = await createImageBitmap(await host.toBlob()), c = new OffscreenCanvas(b.width, b.height).getContext('2d');
+                    c.drawImage(b, 0, 0);
+                    return c.getImageData(0, 0, b.width, b.height).data;
+                };
+                for (const {host} of maps) await t.idle(host, 20000).catch(() => {});
+                const want = await pixels(maps[0].host), seen = [];
+                const asked = await (await fetch(`${origin}/t5837/wait/0/0/0`)).text();
+                let dark = 0;
+                for (let i = 0; i < want.length; i += 4) if (want[i] < 128) dark++;
+                for (const end = performance.now() + 15000; performance.now() < end && seen.at(-1) !== 0; await new Promise(r => setTimeout(r, 200))) {
+                    const got = await pixels(maps[1].host);
+                    let n = 0;
+                    for (let i = 0; i < want.length; i += 4) if (Math.abs(want[i] - got[i]) > 60) n++;
+                    if (seen.at(-1) !== n) seen.push(n);
+                }
+                for (const {host, el} of maps) { host.destroy(); el.remove(); }
+                t.gpuDone();
+                return {dark, differ: seen, asked};
+            }, {renderer, origin, center});
+            await page.unroute(/\/t5837\//);
+            check(failedNeighbor, drawn.dark > 500 && drawn.differ.at(-1) === 0 && failures > 0 && drawn.asked === 'true', JSON.stringify({...drawn, failures}));
+        }
+
         {
         // Images: added, replaced and removed by the description. A symbol layer draws a square of 40 pixels at the centre.
         // (The colour of the square is read from a picture of the page, at two places inside the square.)
