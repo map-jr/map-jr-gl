@@ -889,6 +889,30 @@ export default async function globe({page, mode, workerCan}) {
         }, mode);
         check(`[${mode}] the globe: a trackpad pinch at the edge of the globe at zoom 1 zooms in at each frame, without a jump of the zoom (#4121)`,
             edgeZoom.end > edgeZoom.start + 0.5 && edgeZoom.down > -0.01 && edgeZoom.up < 0.2, JSON.stringify(edgeZoom));
+        // The same pinch goes on from the zoom on screen when its first frame gets several events, as on a page that is held up: it never
+        // steps back, and it is as fast as in MapLibre GL JS (#5056). The end is read when the zoom has stopped.
+        const edgeSteps = await page.evaluate(async renderer => {
+            const out = {};
+            for (const lib of ['ml', 'jr']) for (const first of [1, 5]) {
+                const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
+                if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:400px;z-index:99'}));
+                const m = new mod.Map({container: el, ...lib !== 'ml' && {renderer}, center: [10, 30], zoom: 1, attributionControl: false, style: {version: 8, projection: {type: 'globe'}, sources: {}, layers: [{id: 'bg', type: 'background'}]}});
+                await new Promise(r => { m.once('idle', r); setTimeout(r, 15000); });
+                const c = m.getCanvas(), r = c.getBoundingClientRect(), frame = () => new Promise(f => requestAnimationFrame(() => f())), zooms = [m.getZoom()];
+                for (let i = 0; i < 7; i++) {
+                    for (let k = i ? 1 : first; k > 0; k--) c.dispatchEvent(new WheelEvent('wheel', {bubbles: true, cancelable: true, ctrlKey: true, deltaY: -3, deltaMode: 0, clientX: r.left + 345, clientY: r.top + 200}));
+                    await frame();
+                    zooms.push(m.getZoom());
+                }
+                for (let still = 0; still < 30;) { await frame(); zooms.push(m.getZoom()); still = zooms.at(-1) === zooms.at(-2) ? still + 1 : 0; }
+                m.remove(); el.remove();
+                out[lib + first] = {end: +zooms.at(-1).toFixed(4), down: +Math.min(...zooms.slice(1).map((z, i) => z - zooms[i])).toFixed(4)};
+            }
+            return out;
+        }, mode);
+        check(`[${mode}] the globe: a trackpad pinch at its edge has no step back after a frame with five events, and ends within 0.02 of the zoom of MapLibre GL JS (#5056)`,
+            [1, 5].every(n => edgeSteps['jr' + n].down > -0.001 && edgeSteps['jr' + n].end > 1.1 && Math.abs(edgeSteps['jr' + n].end - edgeSteps['ml' + n].end) < 0.02), JSON.stringify(edgeSteps));
         // On the open part of the globe the same pinch keeps the place under the pointer, as MapLibre GL JS does: also
         // with a pitch and a bearing. (A change of zoom for the latitude after the turn moved the place by 15 and 21 px.)
         const keptPlace = await page.evaluate(async renderer => {

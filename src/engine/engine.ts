@@ -2202,6 +2202,10 @@ export class Engine {
                 // Trackpads report fine-grained deltas, so they are applied directly: any smoothing would feel like lag.
                 const from = tr.zoom;
                 this.zoomAround(zoom, w.x, w.y);
+                // On the globe the zoom also changes with the latitude of the center. The gesture goes on from the zoom on screen, as in
+                // MapLibre GL JS: with the old target, a frame after one with several events zoomed back (#5056).
+                // (An ease to the smallest zoom still ends there.)
+                if (tr.globeness && !tr.flat) { const by = tr.zoom - zoom; if (done || w.target > tr.zoomFloor) w.target += by; if (w.start !== undefined) w.start += by; }
                 if (done) { w.doneAt = now; if (tr.zoom === from) this.emit({type: 'wheelEnd', seq: this.seq}); }
             } else {
                 // (Opposite turns in one frame add up to no turn, which has no target: it ends at once, with no movement, as in MapLibre GL JS, #5681.)
