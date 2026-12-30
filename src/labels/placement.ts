@@ -135,6 +135,11 @@ export interface Placed {
     ax: number; ay: number;
     /** The distance of the anchor from the camera when placed (see `moveLabel`). */
     depth: number;
+    /**
+     * The `camOf` of the placement: `moveLabel` takes the perspective of the placement off with it. The camera of the frame can be flat,
+     * or have another field of view, and gives another perspective at the same distance (#5855).
+     */
+    cam: number;
     /** For text at a point that `text-translate` moved on a tilted map: the distance of its translated anchor from the camera when placed (see `moveLabel`). */
     tdepth?: number;
     /** For a label along a line: the direction of the line on the screen at the anchor when placed (see `lineDir`, `moveLabel`). */
@@ -166,7 +171,11 @@ export const tooFar = (tr: Transform, depth: number, far: number) => !!tr.pitch 
  * The factor of the perspective for the size of labels at a distance `depth` from the camera, as in `placeLabels`. On the
  * globe it applies also at pitch 0, because the sphere away from the center is farther from the camera (#2201).
  */
-export const perspective = (tr: Transform, depth: number) => (tr.pitch || tr.globeness) && depth > 0 ? Math.min(4, 0.5 + 0.5 * tr.cameraDistance / depth) : 1;
+export const perspective = (tr: Transform, depth: number) => ratioAt(camOf(tr), depth);
+/** The distance of the camera from the center, or 0 when labels have no perspective (see `perspective`): the `cam` of a placement and of `ratioAt`. */
+const camOf = (tr: Transform) => tr.pitch || tr.globeness ? tr.cameraDistance : 0;
+/** `perspective` with the camera `cam` of `camOf`. */
+const ratioAt = (cam: number, depth: number) => cam && depth > 0 ? Math.min(4, 0.5 + 0.5 * cam / depth) : 1;
 /**
  * The size of a symbol that lies on the ground, at the distance `depth`, in pixels of the ground for each pixel of its
  * size. As in MapLibre GL JS a far symbol is larger on the ground, by half of what the perspective takes away. On the
@@ -377,13 +386,13 @@ export function moveLabel(tr: Transform, p: Placed, d: Placed, ax: number, ay: n
     // the globe, the turn of the placement or the layers change.)
     const grounds = p.follow || p.lay || p.icon?.lay;
     if (view !== undefined && grounds && d.view === view) return turned;
-    const grow = perspective(tr, depth) / perspective(tr, p.depth);
+    const grow = perspective(tr, depth) / ratioAt(p.cam, p.depth);
     // (Text that `text-translate` moved takes the perspective at its translated anchor, with the translate of this frame,
     // as at its placement (see `tdepth`): `td` and `pd` are its distances from the camera now and when placed.)
     // (One projection of the translated anchor gives that distance and the offset of the translate, `tx` and `ty`.)
     const m = movedAnchor(tr, p.tile, p.src, p.tt && (now[0] ?? p.tt)), tx = m ? m[0] - ax : 0, ty = m ? m[1] - ay : 0, hidden = !!m && m[2] <= 0;
     let td = depth, pd = p.depth, tg = grow;
-    if (p.tdepth !== undefined || !p.follow && m) { td = m ? m[2] : depth; pd = p.tdepth ?? pd; tg = perspective(tr, td) / perspective(tr, pd); }
+    if (p.tdepth !== undefined || !p.follow && m) { td = m ? m[2] : depth; pd = p.tdepth ?? pd; tg = perspective(tr, td) / ratioAt(p.cam, pd); }
     const far = td > 0 ? pd / td : 1, k = p.fixedSize ? p.ground ? far : 1
         : p.ground ? flatSize(tr, td) / flatSize(tr, pd) * far : tg;
     d.size = p.size * k;
@@ -458,7 +467,7 @@ export function moveLabel(tr: Transform, p: Placed, d: Placed, ax: number, ay: n
         const iw = p.icon.tt ? p.icon.move ?? NO_MOVE : was, ix = p.icon.x - p.ax - iw[0], iy = p.icon.y - p.ay - iw[1];
         let di = depth, pi = p.depth, ir = grow;
         const by = now[1] ?? p.icon.tt, im = movedAnchor(tr, p.tile, p.src, by);
-        if (im || p.icon.depth !== undefined) { di = im ? im[2] : depth; pi = p.icon.depth ?? pi; ir = perspective(tr, di) / perspective(tr, pi); }
+        if (im || p.icon.depth !== undefined) { di = im ? im[2] : depth; pi = p.icon.depth ?? pi; ir = perspective(tr, di) / ratioAt(p.cam, pi); }
         // (An icon behind the camera, or one in text that is there, has no size in this frame.)
         const ig = di <= 0 || hidden && !p.icon.tt ? 0 : ilay ? (p.icon.fixedSize ? 1 : flatSize(tr, di)) / ilay[5] : p.icon.fixedSize ? 1 : ir;
         const mx = !p.icon.tt ? tx : im ? im[0] - ax : 0, my = !p.icon.tt ? ty : im ? im[1] - ay : 0;
@@ -1464,7 +1473,7 @@ export function* placing(
                         // (Its boxes go into the grid after its icon is placed: as in MapLibre, an icon is not blocked by its own text.)
                         bentBoxes = !curved || l.ignore || twin ? NO_CIRCLES : curved.boxes;
                         const key = labelKey(L.id, l, it.id, true);
-                        if (curved) bent = {x: ax + mx, y: ay + my, angle: 0, size: (curved.ground ? size / persp / persp : size) * fit, shaped, src: l, curve: curved.curve, glyphsUp: up || undefined, ground: curved.ground, second: curved.second, behind: behind || undefined, key, layer: L.id, tile: it.id, ax, ay, depth, line: lineAngle, follow: size / persp, opacity: 1, alpha, fixedSize: L.fixedSize || undefined, tt, move: tm, boxes: twin ? twin.boxes : curved.boxes};
+                        if (curved) bent = {x: ax + mx, y: ay + my, angle: 0, size: (curved.ground ? size / persp / persp : size) * fit, shaped, src: l, curve: curved.curve, glyphsUp: up || undefined, ground: curved.ground, second: curved.second, behind: behind || undefined, key, layer: L.id, tile: it.id, ax, ay, depth, cam: camOf(tr), line: lineAngle, follow: size / persp, opacity: 1, alpha, fixedSize: L.fixedSize || undefined, tt, move: tm, boxes: twin ? twin.boxes : curved.boxes};
                         // (No icon: the text is all. With an icon, the icon is found below, as for other text.)
                         if (!meta) { if (shaper.commit?.(shaped!) === false) continue; for (let i = 0; i < bentBoxes.length; i++) grid.insertBox(bentBoxes[i], !!l.overlap); if (!of) twins?.set(l, {i: -1, boxes: bent!.boxes, icon: null}); out.push(bent!); continue; }
                     } else if (behind) continue;
@@ -1740,7 +1749,7 @@ export function* placing(
                 if (textBox && !l.ignore && !twin) grid.insertBox(textBox, !!l.overlap);
                 if (iconBox && !of && !l.icon!.ignore) grid.insertBox(iconBox, !!l.icon!.overlap);
                 if (textBox && !line) seen.add(l.text, ax, ay, itemNo);
-                out.push({x: tx, y: ty, angle: textAngle, frame, size, shaped: textBox ? shaped : null, src: l, icon, key: ownKey(key), layer: L.id, tile: it.id, ax, ay, depth, tdepth: tq && textBox ? td : undefined, lay: textBox && l.flat && chosen < vstart ? [gcand[chosen * 2] / tk, gcand[chosen * 2 + 1] / tk, tk] : undefined, line: line ? lineAngle : undefined, glyphsUp: line && glyphsUp || undefined, east: !line && (textBox && turns || ic && !ic.upright && !iflat) ? turns && !tq ? east : eastAngle(tr, it.id, l.x, l.y, lift) : undefined, opacity: 1, justify, alpha, anchor, fixedSize: fixed || undefined, tt: textBox ? tt : undefined, move: textBox ? m : undefined, boxes: textBox ? [textBox] : undefined, iconBox: iconBox ?? undefined});
+                out.push({x: tx, y: ty, angle: textAngle, frame, size, shaped: textBox ? shaped : null, src: l, icon, key: ownKey(key), layer: L.id, tile: it.id, ax, ay, depth, cam: camOf(tr), tdepth: tq && textBox ? td : undefined, lay: textBox && l.flat && chosen < vstart ? [gcand[chosen * 2] / tk, gcand[chosen * 2 + 1] / tk, tk] : undefined, line: line ? lineAngle : undefined, glyphsUp: line && glyphsUp || undefined, east: !line && (textBox && turns || ic && !ic.upright && !iflat) ? turns && !tq ? east : eastAngle(tr, it.id, l.x, l.y, lift) : undefined, opacity: 1, justify, alpha, anchor, fixedSize: fixed || undefined, tt: textBox ? tt : undefined, move: textBox ? m : undefined, boxes: textBox ? [textBox] : undefined, iconBox: iconBox ?? undefined});
             }
         }
         room?.();
