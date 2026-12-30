@@ -164,7 +164,7 @@ test('#map-jr-gl/rasteriser takes @takumi-rs/core on a Node.js preset and @takum
     assert.equal(config.modules.length, 2);
     assert.match(config.typescript.tsConfig.compilerOptions.paths['#map-jr-gl/rasteriser'][0], /types\/nuxt-rasteriser-node\.d\.ts$/);
     const nitro = (preset: string, node: boolean) => {
-        const n = {options: {preset, node, experimental: {} as Record<string, unknown>, virtual: {} as Record<string, () => string>}};
+        const n = {options: {preset, node, experimental: {} as Record<string, unknown>, virtual: {} as Record<string, () => string>}, hooks: {hook: () => {}}};
         config.modules[0](n);
         return {wasm: n.options.experimental.wasm, code: n.options.virtual['#map-jr-gl/rasteriser']()};
     };
@@ -173,6 +173,21 @@ test('#map-jr-gl/rasteriser takes @takumi-rs/core on a Node.js preset and @takum
     assert.equal(node.wasm, undefined);
     assert.match(edge.code, /^export \{getRasteriser\} from ".*nuxt-rasteriser-wasm\.js";$/);
     assert.equal(edge.wasm, true);
+});
+
+test('on an edge preset, Takumi gets the react of the application, or an empty module where it has none (#5943)', async () => {
+    const rollup: any = {plugins: ['own']}, n = {options: {preset: 'cloudflare-module', node: false, experimental: {}, virtual: {}}, hooks: {hook: (name: string, fn: Function) => { assert.equal(name, 'rollup:before'); fn(n, rollup); }}};
+    nitroConfig().modules[0](n);
+    const [plugin, own] = rollup.plugins, takumi = '/app/node_modules/@takumi-rs/helpers/dist/jsx.mjs';
+    assert.deepEqual(own, ['own']);
+    // (Nitro throws for an import that it cannot resolve in such a build.)
+    const find = (id: string, importer: string, installed: boolean) => plugin.resolveId.call({resolve: async (to: string) => { if (!installed) throw new Error('externals are not allowed'); return {id: `/app/node_modules/${to}/index.js`}; }}, id, importer);
+    assert.deepEqual(await find('react', takumi, true), {id: '/app/node_modules/react/index.js'});
+    const none = await find('react', takumi, false);
+    assert.equal(plugin.load(none), 'export default {};');
+    assert.equal(await find('react', '/app/server/routes/page.ts', false), null);
+    assert.equal(await find('csstype', takumi, false), null);
+    assert.equal(plugin.load('/app/node_modules/react/index.js'), null);
 });
 
 test('the type check of the application knows #map-jr-gl/rasteriser, which it reads through the types of the routes (#5370)', () => {

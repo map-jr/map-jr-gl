@@ -96,7 +96,10 @@ function rasteriserForPreset(nitro: any) {
     const edge = nitro.options.node === false;
     const [takumiPackage, file] = edge ? ['@takumi-rs/wasm', 'nuxt-rasteriser-wasm.js'] : ['@takumi-rs/core', 'nuxt-rasteriser-node.js'];
     // (unwasm, the plugin of Nitro for WebAssembly, loads the `.wasm` file of Takumi as a WebAssembly.Module.)
-    if (edge) nitro.options.experimental.wasm = true;
+    if (edge) {
+        nitro.options.experimental.wasm = true;
+        nitro.hooks.hook('rollup:before', (_: any, config: any) => { config.plugins = [optionalReact, config.plugins]; });
+    }
     // (A function: Nitro calls it only when server code imports the module, so the check below runs only then.)
     nitro.options.virtual[RASTERISER] = () => {
         try {
@@ -110,6 +113,21 @@ function rasteriserForPreset(nitro: any) {
         return `export {getRasteriser} from ${JSON.stringify(join(here, file))};`;
     };
 }
+
+/**
+ * Since version 2.25 `@takumi-rs/wasm` loads code with an optional `import('react')`, and the build of Nitro for an edge preset stops
+ * when it cannot resolve an import (#5943). Without `react`, Takumi gets an empty module, which it takes as no React. An
+ * application that has `react` keeps it, and so does each other package.
+ */
+const NO_REACT = '\0map-jr:no-react';
+const optionalReact: any = {
+    name: 'map-jr:optional-react',
+    async resolveId(this: any, id: string, importer?: string) {
+        if (id !== 'react' || !/[\\/]@takumi-rs[\\/]/.test(importer || '')) return null;
+        return await this.resolve(id, importer, {skipSelf: true}).catch(() => null) || NO_REACT;
+    },
+    load: (id: string) => id === NO_REACT ? 'export default {};' : null,
+};
 
 /** The styles of `<MapJrImage>`. A Content Security Policy allows a file of the application, and it blocks `style` attributes (#5365). */
 const IMAGE_CSS = '.map-jr-image{margin:0}.map-jr-image>img{display:block;max-width:100%;height:auto}.map-jr-image-attribution{font:11px/1.4 sans-serif;color:#555;padding:2px 0}';
