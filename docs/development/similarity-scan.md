@@ -65,7 +65,7 @@ add it.
 
 ## Result of 2026-12-30
 
-The scan ran for the release 0.18.4 on the source of `main` at the commit `e2ac27de`, with 50,300 lines of TypeScript in
+The scan ran for the release 0.18.4 on the source of `main` at the commit `3c9146f1`, with 50,368 lines of TypeScript in
 `src/` and 78,913 lines in the source of MapLibre GL JS 6.23.1 (test files and `.d.ts` files left out). The other
 projects are those of 2026-12-29, each still at the latest version, so the table does not change. The draft
 maplibre/maplibre-gl-js#9213 was not compared, because the session that ran the scan could not read that repository on
@@ -75,8 +75,8 @@ GitHub. The same scan of `v0.18.3` was compared with this one.
   lengths. The longest has 94 tokens (`compat-types.ts:510-527`, the `StyleImageInterface` type).
 - **`scripts/similarity-scan.mjs`** found 187 runs of at least 40 tokens, and 186 for `v0.18.3`. The longest has 157
   tokens (`NEUTRAL`, `src/labels/vertical.ts:7`, acknowledged). Five runs are new or have another length: the fields of
-  an object (44 tokens, `src/labels/placement.ts:1793`, and 42, `src/labels/label-shape.ts:22-23`), the parameters of a
-  function (42, `src/tiles/contour.ts:144-145`, and 40, `src/labels/placement.ts:390-409`) and the fields of a type (41,
+  an object (44 tokens, `src/labels/placement.ts:1805`, and 42, `src/labels/label-shape.ts:22-23`), the parameters of a
+  function (42, `src/tiles/contour.ts:144-145`, and 40, `src/labels/placement.ts:397-416`) and the fields of a type (41,
   `src/tiles/tile.ts:164-175`). None is copied code.
 - **Shaders:** the text of the shaders in strings of `src/` has the same 13 runs of at least 30 tokens with the shaders of
   MapLibre GL JS as in `v0.18.3`. The longest has 94 tokens (`hillshade_prepare`). The script that takes the shaders out
