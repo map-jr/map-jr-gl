@@ -62,7 +62,7 @@ export function queryGeoJSON(source: string, spec: GeoJSONOptions & {data: objec
     const groups = new Map<string, {box: number[]; pad: number; move?: [number, number]; sets: QuerySet[]}>();
     for (const s of sets) {
         if (s.kind === 'fill-extrusion') continue;
-        const tilted = pitched?.circles.has(s), b = tilted ? pitched!.box : pitched?.box ?? box, pad = tilted ? 0 : setReach(s) + moveReach(tr, box, s), move = tilted ? undefined : tileShift(tr, s), key = b.join() + ',' + pad + ',' + move;
+        const tilted = pitched?.circles.has(s), b = tilted ? pitched!.box : box, pad = tilted ? 0 : setReach(s) + moveReach(tr, box, s), move = tilted ? undefined : tileShift(tr, s), key = b.join() + ',' + pad + ',' + move;
         groups.set(key, {box: b, pad, move, sets: [...groups.get(key)?.sets ?? [], s]});
     }
     for (const g of groups.values()) for (const t of tilesUnderBox(tr, g.box, {minzoom: 0, maxzoom}, g.pad, g.sets.some(s => pitched?.circles.has(s)), undefined, g.sets.some(s => pitched?.circles.has(s)) ? pitched!.near : undefined)) {
