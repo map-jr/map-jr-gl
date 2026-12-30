@@ -3594,7 +3594,7 @@ export class Map {
         // two fingers moving vertically together to tilt, double-tap to zoom in, two-finger tap to zoom out, and
         // double-tap-then-drag to zoom with one hand.
         type Fingers = {a: {x: number; y: number}; b: {x: number; y: number}; dist: number; angle: number; mid: {x: number; y: number}};
-        let gesture: {mode: 'undecided' | 'pinch' | 'pitch'; mid: {x: number; y: number}; /** The two fingers where they landed, before the last touch move, and now. */ first: Fingers; was: Fingers; last: Fingers; /** Where each axis goes on from. */ zoomFrom: number; turnFrom: number; panFrom: {x: number; y: number}; panning?: boolean; zooming?: boolean; rotating?: boolean; minDist: number; seen: Set<number>; movedAt?: number; start: {x: number; y: number}[]; t0: number; travel: number; three?: boolean; /** A pinch near the live point that the camera follows: it zooms and turns around the point and keeps the follow (#4697). */ follow?: boolean} | null = null;
+        let gesture: {mode: 'undecided' | 'pinch' | 'pitch'; mid: {x: number; y: number}; /** The two fingers where they landed, before the last touch move, and now. */ first: Fingers; was: Fingers; last: Fingers; /** The touch moves before the gesture is decided, from where the fingers landed. */ path: Fingers[]; /** Where each axis goes on from. */ zoomFrom: number; turnFrom: number; panFrom: {x: number; y: number}; panning?: boolean; zooming?: boolean; rotating?: boolean; minDist: number; seen: Set<number>; movedAt?: number; start: {x: number; y: number}[]; t0: number; travel: number; three?: boolean; /** A pinch near the live point that the camera follows: it zooms and turns around the point and keeps the follow (#4697). */ follow?: boolean} | null = null;
         let lastTap: {t: number; x: number; y: number; taken?: boolean} = {t: 0, x: 0, y: 0}, tapDrag: {x: number; y: number; zoomed: boolean} | null = null, suppressClick = false, lastPointerType = 'mouse';
         // With `cooperativeGestures`, a touch that stays one finger is blocked and reported (the hint). The report waits
         // 150 ms from the first finger, because a hand puts its two fingers down one after the other (iOS, #1687), and a
@@ -3687,7 +3687,7 @@ export class Map {
                 // With `cooperativeGestures`, three fingers tilt, as in MapLibre GL JS, which measures the first two (#1762). The
                 // fingers of a hand land one after the other, so the gesture is decided again from where the first two are now.
                 if (three) { samples = []; rest(); } else { pinchZ = this.tr.zoom; pinchB = this.tr.bearing; }
-                gesture = {mode: 'undecided', mid: f.mid, first: f, was: f, last: f, zoomFrom: f.dist, turnFrom: f.angle, panFrom: f.mid, minDist: f.dist, seen: new Set(), start: [{...f.a}, {...f.b}], t0: now, travel: 0, three};
+                gesture = {mode: 'undecided', mid: f.mid, first: f, was: f, last: f, path: [], zoomFrom: f.dist, turnFrom: f.angle, panFrom: f.mid, minDist: f.dist, seen: new Set(), start: [{...f.a}, {...f.b}], t0: now, travel: 0, three};
             } else if (gesture) gesture.three = true; // (a tap of three fingers does not zoom out, as in MapLibre GL JS)
         };
         const move = (e: PointerEvent): void => {
@@ -3727,19 +3727,22 @@ export class Map {
                 const g = gesture, f = twoFingers();
                 g.travel += Math.abs(dx) + Math.abs(dy);
                 // (A touch move arrives as one event for each finger here: `was` is where the fingers were before the first of them.)
-                if (g.seen.has(e.pointerId) || !g.seen.size) { g.seen.clear(); g.was = g.last; }
+                if (g.seen.has(e.pointerId) || !g.seen.size) { g.seen.clear(); g.was = g.last; if (g.mode === 'undecided') g.path.push(g.was); }
                 g.seen.add(e.pointerId);
                 g.last = f;
                 const {first, was} = g;
                 // As in MapLibre GL JS, each axis of a pinch starts once its own threshold is crossed, measured from the start of the
                 // gesture: 0.1 zoom levels for the zoom, 25 px of arc at the smallest distance of the fingers for the turn, and 3 px
                 // of their center for the pan. The touch move that crosses the threshold applies its own change, and the moves before
-                // it apply none (#2679, #2680). An axis can start before the gesture is decided: the pinch then applies the whole
-                // change since that move (#5913).
-                g.minDist = Math.min(g.minDist, f.dist);
-                if (!g.zooming) { g.zoomFrom = was.dist; g.zooming = f.dist > 0 && first.dist > 0 && Math.abs(Math.log2(f.dist / first.dist)) >= this.touchZoomRotate.threshold; }
-                if (!g.rotating) { g.turnFrom = was.angle; g.rotating = Math.abs(wrap(f.angle - first.angle)) * g.minDist / 2 >= 25; }
-                if (!g.panning) { g.panFrom = was.mid; g.panning = Math.hypot(f.mid.x - first.mid.x, f.mid.y - first.mid.y) >= 3; }
+                // it apply none (#2679, #2680). An axis can start before the gesture is decided: the pinch then applies the touch moves
+                // since the start one after the other, because on the globe one large step ends at another place (#5913, #5915).
+                const axes = (f: Fingers, was: Fingers) => {
+                    g.minDist = Math.min(g.minDist, f.dist);
+                    if (!g.zooming) { g.zoomFrom = was.dist; g.zooming = f.dist > 0 && first.dist > 0 && Math.abs(Math.log2(f.dist / first.dist)) >= this.touchZoomRotate.threshold; }
+                    if (!g.rotating) { g.turnFrom = was.angle; g.rotating = Math.abs(wrap(f.angle - first.angle)) * g.minDist / 2 >= 25; }
+                    if (!g.panning) { g.panFrom = was.mid; g.panning = Math.hypot(f.mid.x - first.mid.x, f.mid.y - first.mid.y) >= 3; }
+                };
+                axes(f, was);
                 // Decide what the gesture is once both fingers have moved (events arrive one finger at a time).
                 const [s0, s1] = g.start, moved2 = (k: 0 | 1, at = f) => Math.hypot((k ? at.b : at.a).x - g.start[k].x, (k ? at.b : at.a).y - g.start[k].y), t = came(e);
                 // While one finger rests, the other one makes a pinch after 12 px that zoom or turn the map, when a tilt cannot begin so:
@@ -3793,12 +3796,22 @@ export class Map {
                     // of one touch move arrive one at a time, so their changes are added up in `movePinch`, which goes to the engine
                     // when both have moved, or at the `touchmove` when one of them rests. A pinch or a turn around the center of the map
                     // then does not move it, also on the globe, where two opposite pans do not cancel; #3547, #5894.)
-                    const sum = movePinch ??= {dx: 0, dy: 0, zoom: 0, turn: 0, x: 0, y: 0};
-                    // (A pinch that keeps a follow does not pan, and it zooms and turns around the center of the camera, #4697.)
-                    Object.assign(sum, g.follow ? {x: this.tr.cx, y: this.tr.cy, follow: true} : f.mid);
-                    if (g.panning) { if (!g.follow) { sum.dx += f.mid.x - g.panFrom.x; sum.dy += f.mid.y - g.panFrom.y; } g.panFrom = f.mid; }
-                    if (g.zooming) { if (f.dist > 0 && g.zoomFrom > 0) { const delta = Math.log2(f.dist / g.zoomFrom) * this.touchZoomRotate.rate; pinchZ = zoomIn(delta); sum.zoom += delta; } g.zoomFrom = f.dist; }
-                    if (g.rotating) { if (this.touchZoomRotate.rotation) { const delta = -wrap(f.angle - g.turnFrom) * 180 / Math.PI; pinchB += delta; sum.turn += delta; } g.turnFrom = f.angle; }
+                    const apply = (f: Fingers) => {
+                        const sum = movePinch ??= {dx: 0, dy: 0, zoom: 0, turn: 0, x: 0, y: 0};
+                        // (A pinch that keeps a follow does not pan, and it zooms and turns around the center of the camera, #4697.)
+                        Object.assign(sum, g.follow ? {x: this.tr.cx, y: this.tr.cy, follow: true} : f.mid);
+                        if (g.panning) { if (!g.follow) { sum.dx += f.mid.x - g.panFrom.x; sum.dy += f.mid.y - g.panFrom.y; } g.panFrom = f.mid; }
+                        if (g.zooming) { if (f.dist > 0 && g.zoomFrom > 0) { const delta = Math.log2(f.dist / g.zoomFrom) * this.touchZoomRotate.rate; pinchZ = zoomIn(delta); sum.zoom += delta; } g.zoomFrom = f.dist; }
+                        if (g.rotating) { if (this.touchZoomRotate.rotation) { const delta = -wrap(f.angle - g.turnFrom) * 180 / Math.PI; pinchB += delta; sum.turn += delta; } g.turnFrom = f.angle; }
+                    };
+                    if (g.path.length) {
+                        g.zooming = g.rotating = g.panning = false;
+                        g.minDist = first.dist;
+                        g.path.forEach((at, i, path) => { if (i) { axes(at, path[i - 1]); apply(at); flushPan(); } });
+                        g.path = [];
+                        axes(f, was);
+                    }
+                    apply(f);
                     if (g.seen.size > 1) flushPan();
                 }
                 // (A tilt applies the whole way of the fingers, also the part before it is decided.)
