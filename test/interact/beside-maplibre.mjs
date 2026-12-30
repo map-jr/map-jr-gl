@@ -317,7 +317,9 @@ export default async function besideMapLibre({page, mode}) {
             const url = name => `${location.origin}/no-such-kept-${lib === 'ml' ? 'ml' : 'our'}${name}`;
             const source = name => ({type: 'geojson', data: url(name), cluster: true, clusterRadius: 100});
             const layer = {id: 'p', type: 'circle', source: 'p', paint: {'circle-radius': 9}}, out = {};
-            const make = name => ready({zoom: 2, style: {version: 8, sources: {p: source(name)}, layers: [layer]}}, m => { m.on('error', () => {}); });
+            // (MapLibre GL JS asks for no frame after the error of a source, and fires `load` only in a frame: with none pending,
+            // `load` does not come, #5898. The map of this library has to fire it by itself.)
+            const make = name => ready({zoom: 2, style: {version: 8, sources: {p: source(name)}, layers: [layer]}}, m => { m.on('error', () => { if (lib === 'ml') m.triggerRepaint(); }); });
             const settle = async m => { for (let i = 0; i < 100 && !(m.loaded() && m.areTilesLoaded()); i++) await wait(50); await wait(300); };
             const names = found => [...new Set(found.map(f => f.properties.cluster ? `cluster${f.properties.point_count}` : f.properties.name))].sort().join();
             const or = async fn => { try { return await fn(); } catch { return 'rejects'; } };
