@@ -1837,8 +1837,9 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         });
     };
     // (The map asks for an image that a layer names and that it does not have. The answer waits for the code of the images.)
-    // (An image that still loads is not missing: the answer waits for it, and for one that replaces it meanwhile. When the map asks again
-    // or gets a new style during the wait, this answer never comes, so that a file that fails gives one event, #5868.)
+    // (An image that still loads is not missing: the answer waits for it, and for one that replaces it meanwhile. A file that fails gives one
+    // event, from the last question for its name (toBlob asks too): an older one gets `map-jr:asked-again`, and one of a style that a new style
+    // has replaced gets `map-jr:old-style`, for which only the image of toBlob fires the event. #5868.)
     map.setMissingStyleImageResolver(async (name, later) => {
         const ask = {};
         if (!later) imageAsks.set(name, ask);
@@ -1846,7 +1847,8 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         await styleCode;
         putImages();
         for (let load; load !== adding.get(name);) await (load = adding.get(name));
-        if (!later && imageAsks.get(name) !== ask) await new Promise(() => {});
+        const newest = imageAsks.get(name);
+        return (later || newest === ask ? undefined : newest ? 'map-jr:asked-again' : 'map-jr:old-style') as any;
     });
     // A change that gave the engine work makes the map not idle until the engine reports idle again (#411).
     // (An image of the description that loads or is drawn (`drawing`) is such a change too.)

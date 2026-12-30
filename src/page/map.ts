@@ -1453,8 +1453,8 @@ export class Map {
             if (template || values.length) { if (template && values.length) this.addVariant(e.name, image, template, values); return; }
             // Give the resolver the first chance to supply the image; the event is for anything it leaves unresolved.
             // (A later name of a `coalesce` (`later`) fires no event: the resolvers of the entries give only an image of the style for it.)
-            Promise.resolve(this.imageResolver?.(e.name, e.later)).catch(error => this.fire('error', {error})).then(() => {
-                if (!e.later && !this.imageNames.has(e.name)) this.fire('styleimagemissing', {id: e.name});
+            Promise.resolve(this.imageResolver?.(e.name, e.later)).catch(error => this.fire('error', {error})).then((answer: unknown) => {
+                if (!e.later && answer !== 'map-jr:asked-again' && answer !== 'map-jr:old-style' && !this.imageNames.has(e.name)) this.fire('styleimagemissing', {id: e.name});
             });
         }
         else if (e.type === 'error' && e.flat) { flats.delete(e.flat); this.projectionWarned.add('name'); void this.globeReady(); this.restyle(false); this.fire('error', {error: new Error(e.message)}); }

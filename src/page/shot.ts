@@ -35,8 +35,9 @@ function classOf(this: any): new (o: object) => any {
 /** Asks the resolver of the map and then its listeners for an image, and waits for the one that they give. */
 async function ask(this: any, name: string, later?: boolean) {
     if (this.imageInputs.has(name)) return;
-    await this.imageResolver?.(name, later);
-    if (!this.imageInputs.has(name) && !later && !this.removed) this.fire('styleimagemissing', {id: name});
+    // (`map-jr:asked-again`: the map has asked for the same image since, and that question fires the event, #5868.)
+    const answer = await this.imageResolver?.(name, later);
+    if (answer !== 'map-jr:asked-again' && !this.imageInputs.has(name) && !later && !this.removed) this.fire('styleimagemissing', {id: name});
     for (const end = performance.now() + (this.imageTurns.has(name) ? 5000 : this.listens?.('styleimagemissing') ? 2000 : 0); !this.removed && !this.imageInputs.has(name) && performance.now() < end;) await sleep(50);
 }
 /** A copy of the picture that each video and canvas source shows now. A video that has just started gets up to 5 seconds for its first one. */
