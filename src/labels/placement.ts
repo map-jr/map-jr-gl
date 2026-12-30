@@ -183,7 +183,7 @@ class Sizes {
  * `icon-text-fit` fits it or its size was 0: its place from its anchor before it turns, its size and its `k`, for text that is `r` times as
  * large and an `icon-size` of `sz`, with the perspective of the placement.
  */
-interface Grows { sizes: Sizes; px: number; sz: number; still: [number, number]; fit?: (r: number, sz: number) => IconSpot & {k: number} }
+interface Grows { sizes: Sizes; px: number; sz: number; still: [number, number]; fit?: (r: number, sz: number) => IconSpot }
 
 /**
  * Whether a label whose anchor is at the distance `depth` from the camera is too far away to be drawn. On a tilted map
@@ -515,16 +515,21 @@ export function moveLabel(tr: Transform, p: Placed, d: Placed, ax: number, ay: n
         } else if (p.icon.lay) d.icon.frame = undefined;
         d.icon.w = (fitted ? fitted.iw : p.icon.w) * gr; d.icon.h = (fitted ? fitted.ih : p.icon.h) * gr;
         // (Only for a size by zoom: the width of the halo of an icon follows its size, see `PlacedIcon.k`.)
-        if (G) d.icon.k = (fitted ? fitted.k : p.icon.k) * gr;
-        if (fitted) { d.icon.gx = fitted.gx; d.icon.gy = fitted.gy; }
+        if (G) d.icon.k = (fitted ? fitted.k! : p.icon.k) * gr;
         // (A stretched icon: the odd entries of its pairs are screen pixels.)
-        stretch(fitted ? fitted.gx : p.icon.gx, d.icon.gx, gr); stretch(fitted ? fitted.gy : p.icon.gy, d.icon.gy, gr);
+        d.icon.gx = stretch(fitted ? fitted.gx : p.icon.gx, d.icon.gx, gr); d.icon.gy = stretch(fitted ? fitted.gy : p.icon.gy, d.icon.gy, gr);
     }
     return any;
 }
-/** The pairs of a stretched icon (`PlacedIcon.gx`, `gy`) of `from` in `to`, with the screen pixels (the odd entries) times `k`. */
+/**
+ * The pairs of a stretched icon (`PlacedIcon.gx`, `gy`) of `from`, with the screen pixels (the odd entries) times `k`. They are written into
+ * `to`, the pairs of the last frame of the same icon. It has none after a frame in which the icon had no size: the pairs are new then.
+ */
 function stretch(from: number[] | undefined, to: number[] | undefined, k: number) {
-    if (from && to) for (let i = 1; i < from.length; i += 2) to[i] = from[i] * k;
+    if (!from) return;
+    to ??= from.slice();
+    for (let i = 1; i < from.length; i += 2) to[i] = from[i] * k;
+    return to;
 }
 /**
  * The border of the quad of an icon on the ground of the globe, as fractions of its width and its height: one pixel of
@@ -540,15 +545,27 @@ export const groundBorder = (i: PlacedIcon) => i.gx || i.gy || i.color ? [0, 0] 
  * When `target` is shorter than the parts of the content that do not stretch, the stretch zones get no length and the
  * content keeps the length of those parts: `scale` (1 or more) is how much longer than `target` it is. MapLibre GL JS
  * does this with `minFontScaleX` and `minFontScaleY` of `getIconQuads`, which scale the box about the anchor (#1772).
+ * With `out`, the cut points of an earlier call for the same image, the new ones are written into it.
  */
-export function fitAxis(size: number, zones: [number, number][] | undefined, c0: number, c1: number, target: number, unit: number) {
+export function fitAxis(size: number, zones: [number, number][] | undefined, c0: number, c1: number, target: number, unit: number, out?: number[]) {
     // (An image without stretch zones stretches as a whole. This runs for each fitted icon in each placement.)
-    if (!zones?.length && c0 >= 0 && c0 < c1 && c1 <= size) { const k = Math.max(0, target / unit / (c1 - c0)) * unit; return {len: size * k, off: c0 * k, cuts: [0, 0, size, size * k], scale: 1}; }
+    if (!zones?.length && c0 >= 0 && c0 < c1 && c1 <= size) { const k = Math.max(0, target / unit / (c1 - c0)) * unit; const cuts = out ?? [0, 0, size, 0]; cuts[3] = size * k; return {len: size * k, off: c0 * k, cuts, scale: 1}; }
     const z = zones?.length ? zones : [[0, size] as [number, number]];
-    const stretchIn = (a: number, b: number) => z.reduce((sum, [s, e]) => sum + Math.max(0, Math.min(b, e) - Math.max(a, s)), 0);
-    const sIn = stretchIn(c0, c1), fixed = (c1 - c0 - sIn) * unit, scale = sIn > 0 && target > 0 && fixed > target ? fixed / target : 1;
+    let a = axes.get(z);
+    if (a?.size !== size || a.c0 !== c0 || a.c1 !== c1) axes.set(z, a = axisOf(size, z, c0, c1));
+    const sIn = a.inside, fixed = (c1 - c0 - sIn) * unit, scale = sIn > 0 && target > 0 && fixed > target ? fixed / target : 1;
     const k = sIn > 0 ? Math.max(0, (target * scale / unit - (c1 - c0 - sIn)) / sIn) : 1;
-    const map = (p: number, st = stretchIn(0, p)) => (p - st + st * k) * unit;
+    const map = (p: number, st: number) => (p - st + st * k) * unit, cuts = out ?? a.cuts.slice();
+    for (let i = 0; i < cuts.length; i += 2) cuts[i + 1] = map(cuts[i], a.cuts[i + 1]);
+    return {len: map(size, a.all), off: map(c0, a.before), cuts, scale};
+}
+/**
+ * What `fitAxis` needs of the stretch zones `z` of an image, whatever the size of the icon is: the stretch in the content, before it and in the
+ * whole image, and each cut point with the stretch before it. It is kept for the zones, because a fitted icon is fitted in each frame of a zoom.
+ */
+const axes = new WeakMap<[number, number][], ReturnType<typeof axisOf>>();
+function axisOf(size: number, z: [number, number][], c0: number, c1: number) {
+    const stretchIn = (a: number, b: number) => z.reduce((sum, [s, e]) => sum + Math.max(0, Math.min(b, e) - Math.max(a, s)), 0);
     // (The cuts take the stretch before each of them in one pass over the starts and ends of the zones, in order: a sum
     // over the zones for each cut took 50 s for 64,000 zones; #4069.)
     const ends = z.flatMap(([s, e]) => e > Math.max(0, s) ? [[Math.max(0, s), 1], [e, -1]] : []).sort((a, b) => a[0] - b[0]);
@@ -556,9 +573,9 @@ export function fitAxis(size: number, zones: [number, number][] | undefined, c0:
     let st = 0, at = 0, open = 0, i = 0;
     for (const p of [...new Set([0, ...z.flat(), size])].sort((a, b) => a - b)) {
         for (; i < ends.length && ends[i][0] <= p; i++) { st += open * (ends[i][0] - at); at = ends[i][0]; open += ends[i][1]; }
-        cuts.push(p, map(p, st + open * Math.max(0, p - at)));
+        cuts.push(p, st + open * Math.max(0, p - at));
     }
-    return {len: map(size), off: map(c0), cuts, scale};
+    return {size, c0, c1, inside: stretchIn(c0, c1), before: stretchIn(0, c0), all: stretchIn(0, size), cuts};
 }
 
 export type IconLookup = (name: string) => (SpriteIcon & {custom?: boolean}) | undefined;
@@ -1009,8 +1026,8 @@ class IconInput {
     /** The place of the icon in the last collision box of `screenBox`. */
     spot!: IconSpot;
 }
-/** Where the icon of a label goes and its size (see `iconAt`). */
-interface IconSpot { ix: number; iy: number; iw: number; ih: number; gx?: number[]; gy?: number[] }
+/** Where the icon of a label goes and its size (see `iconAt`). `k` is that of `PlacedIcon`, for `Grows.fit` only. */
+interface IconSpot { ix: number; iy: number; iw: number; ih: number; gx?: number[]; gy?: number[]; k?: number }
 
 /** The anchors of a label that has no `text-variable-anchor`, and the boxes of text along a line that takes no space. Never written. */
 const NO_ANCHORS: readonly string[] = [], NO_CIRCLES: readonly Circle[] = [];
@@ -1112,9 +1129,9 @@ function inUnits(layers: CompiledLayer[]): [CompiledLayer, CompiledLayer?][] {
 
 /**
  * Where the icon of the label of `S` goes and its size, for text of `w` by `h` pixels centered at (tx, ty), with the size
- * `isize` of the icon. (`w` and `h` are the size of the text, and `isize` of the icon; on the ground both have their size there.)
+ * `isize` of the icon. With `out`, the result of an earlier call for the same icon, the new one is written into it. (`w` and `h` are the size of the text, and `isize` of the icon; on the ground both have their size there.)
  */
-function iconAt(S: IconInput, fit: string, tx: number, ty: number, w: number, h: number, isize: number): IconSpot {
+function iconAt(S: IconInput, fit: string, tx: number, ty: number, w: number, h: number, isize: number, out?: IconSpot): IconSpot {
     const ic = S.l.icon!, meta = S.meta, ax = S.ax, ay = S.ay;
     let iw = meta.width / meta.pixelRatio * isize, ih = meta.height / meta.pixelRatio * isize;
     // The anchor names the part of the icon that sits on the point.
@@ -1139,7 +1156,7 @@ function iconAt(S: IconInput, fit: string, tx: number, ty: number, w: number, h:
         const bx = S.centered ? tx : ax, by = S.centered ? ty : ay;
         let left = ix - bx - iw / 2, top = iy - by - ih / 2, cw = iw, ch = ih;
         if (fit !== 'none') {
-            const [pt, pr, pb, pl] = ic.fitPad.map(v => v * isize / S.sz);
+            const q = ic.fitPad, pt = q[0] * isize / S.sz, pr = q[1] * isize / S.sz, pb = q[2] * isize / S.sz, pl = q[3] * isize / S.sz;
             left = tx - bx + ic.offset[0] * isize - (fit === 'height' ? iw / 2 : w / 2 + pl);
             top = ty - by + ic.offset[1] * isize - (fit === 'width' ? ih / 2 : h / 2 + pt);
             if (fit !== 'height') cw = w + pl + pr;
@@ -1153,20 +1170,23 @@ function iconAt(S: IconInput, fit: string, tx: number, ty: number, w: number, h:
             } else if (fw === 'proportional' && fh === 'stretchOnly' && ratio !== 0 && cw / ch > ratio) { const n = Math.ceil(cw / ratio); top *= n / ch; ch = n; }
         }
         // (A content box that is longer than the fitted box grows about the point of the layout.)
-        const [x0, y0, x1, y1] = c ?? [0, 0, meta.width, meta.height], f = fitAxis(meta.width, meta.stretchX, x0, x1, cw, unit), g = fitAxis(meta.height, meta.stretchY, y0, y1, ch, unit);
+        const [x0, y0, x1, y1] = c ?? [0, 0, meta.width, meta.height], f = fitAxis(meta.width, meta.stretchX, x0, x1, cw, unit, out?.gx), g = fitAxis(meta.height, meta.stretchY, y0, y1, ch, unit, out?.gy);
         iw = f.len; ix = bx + left * f.scale - f.off + iw / 2; gx = f.cuts;
         ih = g.len; iy = by + top * g.scale - g.off + ih / 2; gy = g.cuts;
     }
-    return {ix: ix + S.move[0], iy: iy + S.move[1], iw, ih, gx, gy};
+    ix += S.move[0]; iy += S.move[1];
+    if (!out) return {ix, iy, iw, ih, gx, gy};
+    out.ix = ix; out.iy = iy; out.iw = iw; out.ih = ih; out.gx = gx; out.gy = gy;
+    return out;
 }
 /**
  * `iconAt` for an icon with the size of `S` that is fitted to text of `w` by `h` pixels whose center in the layout is (cx, cy) from the
  * anchor, in axes that are turned back by `back` from those of the icon. As in MapLibre GL JS, the icon has its place from the layout,
  * before `text-rotate` or a map turns the text, and `turnTo` turns that place with the icon (#5639, #5649, #5778).
  */
-function laidOut(S: IconInput, fit: string, back: number, cx: number, cy: number, w: number, h: number): IconSpot {
+function laidOut(S: IconInput, fit: string, back: number, cx: number, cy: number, w: number, h: number, out?: IconSpot): IconSpot {
     const c = Math.cos(back), s = Math.sin(back);
-    return iconAt(S, fit, S.ax + cx * c + cy * s, S.ay + cy * c - cx * s, w, h, S.isize);
+    return iconAt(S, fit, S.ax + cx * c + cy * s, S.ay + cy * c - cx * s, w, h, S.isize, out);
 }
 /**
  * The collision box of an icon that is fitted to text on the screen (see `laidOut`), at (sx, sy) from the anchor, the shift to an anchor
@@ -1760,7 +1780,13 @@ export function* placing(
                         // (See `Grows.fit`. The place is from the anchor, or from the shifted text at an anchor of a list.)
                         if (zoomed && (ic.fit !== 'none' || !sz)) {
                             const F = Object.assign(new IconInput(tr, north), S, {ax: 0, ay: 0, move: NO_MOVE}), e = gs * tr.symbolScale, cx = list ? 0 : sx * fu, cy = list ? 0 : sy * fu, tw = (up ? h : w) * fu, th = (up ? w : h) * fu, turned = back;
-                            refit = (r, sz) => { F.isize = sz * e; F.sz = sz || 1; return {...laidOut(F, fit, turned, cx * r, cy * r, tw * r, th * r), k: F.isize / meta.pixelRatio}; };
+                            // (A frame with the sizes of the last one, as while the map pans after a zoom, takes its result again.)
+                            let last: IconSpot | undefined, r0 = 0;
+                            refit = (r, sz) => {
+                                if (last && r === r0 && sz * e === F.isize) return last;
+                                r0 = r; F.isize = sz * e; F.sz = sz || 1; last = laidOut(F, fit, turned, cx * r, cy * r, tw * r, th * r, last); last.k = F.isize / meta.pixelRatio;
+                                return last;
+                            };
                         }
                         // (See `PlacedIcon.lay`. Columns of text do not lie on the ground, so their icon waits for the next placement too.)
                         if (ic.flat && !(up && l.flat)) { const k = iflat ? ratio : 0, c = Math.cos(back) * k, sn = Math.sin(back) * k; lay = [ga + (ic.upright ? north : 0), hx, hy, (spot.ix - S.ax - S.move[0] - hx * c - hy * sn) / gs, (spot.iy - S.ay - S.move[1] - hy * c + hx * sn) / gs, gs]; }

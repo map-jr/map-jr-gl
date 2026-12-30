@@ -75,3 +75,21 @@ for (const projection of ['mercator', 'globe', 'equal-earth']) for (const [size,
         }
     }
 });
+
+test('moveLabel: a stretched icon keeps its cuts after a frame in which its icon-size is 0', () => {
+    const layer = compileLayer({id: 'r', type: 'symbol', source: 'g', layout: {'text-field': 'Main', 'icon-image': 'a', 'icon-text-fit': 'both', 'text-size': 16, 'icon-size': ['step', ['zoom'], 0, 3.3, 1]}} as any)!;
+    const {labels} = buildTile(sliceGeoJSON(prepareGeoJSON({type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: at(0.5, 0.5)}} as any), z, x, y), z, [layer], false);
+    const camera = (zoom: number) => { const tr = new Transform(); tr.width = 800; tr.height = 600; tr.set(at(0.55, 0.6), zoom, 0, 0); return tr; };
+    const run = (zoom: number) => { const tr = camera(zoom); return placeLabels(tr, renderItems(tr, [id], () => ({labels, z})), [layer], new EstimateShaper(), new CollisionGrid(), () => image as any)[0]; };
+    // (From a placement with the icon and from one without it. The copy is the same in all frames, as in the engine.)
+    for (const from of [3.35, 3.28]) {
+        const p = run(from), d: Placed = {...p, icon: {...p.icon!, gx: p.icon!.gx?.slice(), gy: p.icon!.gy?.slice()}}, placed = JSON.stringify([p.icon!.gx, p.icon!.gy]);
+        for (const zoom of [3.34, 3.28, 3.34, 3.36, 3.27, 3.36]) {
+            const tr = camera(zoom), q = tr.projectTile(id, p.src.x, p.src.y), next = run(zoom).icon!;
+            moveLabel(tr, p, d, q[0], q[1], q[2], 0, false, [], new LineLists());
+            assert.equal(!!next.gx, zoom > 3.3);
+            for (const g of ['gx', 'gy'] as const) assert.deepEqual(d.icon![g]?.map(v => +v.toFixed(6)), next[g]?.map(v => +v.toFixed(6)), `${g} at zoom ${zoom}, placed at ${from}`);
+            assert.equal(JSON.stringify([p.icon!.gx, p.icon!.gy]), placed, 'the placement keeps its own cuts');
+        }
+    }
+});
