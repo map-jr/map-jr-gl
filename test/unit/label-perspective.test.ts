@@ -3,6 +3,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {EngineTransform as Transform} from '../../src/geo/engine-transform.ts';
+import * as globe from '../../src/geo/globe.ts';
 import {compileLayer} from '../../src/style/style.ts';
 import {buildTile} from '../../src/tiles/tile.ts';
 import {prepareGeoJSON, sliceGeoJSON} from '../../src/tiles/geojson.ts';
@@ -47,6 +48,39 @@ for (const [name, layout, geometry] of cases) for (const pitch of [60, 85]) test
     console.log(`${name}, pitch ${pitch}: the pan changes the size by ${(step * 100).toFixed(2)} %, the moved label is ${(left * 100).toFixed(2)} % off`);
     assert.ok(Math.abs(step) > 0.01, `the pan changes the size by ${step}`);
     assert.ok(Math.abs(left) < Math.abs(step) / 5, `the moved label is ${(left * 100).toFixed(2)} % off the new placement; the pan changes its size by ${(step * 100).toFixed(2)} %`);
+});
+
+// The camera of the frame can have another perspective at the same distance than that of the placement: a flat map has none, and another
+// field of view has another one. The label kept a wrong size until its next placement (#5855).
+for (const projection of ['mercator', 'globe']) for (const [name, layout, paint] of [
+    ['a label with its icon', {}, {}], ['a label with text-translate and icon-translate', {}, {'text-translate': [30, -40], 'icon-translate': [30, -40]}],
+    ['the icon of a label along a line', {'symbol-placement': 'line-center', 'icon-rotation-alignment': 'viewport'}, {}],
+] as const) test(`moveLabel: ${name} has the size of its next placement when a tilted map becomes flat or the field of view changes (${projection})`, () => {
+    const layer = compileLayer({id: 'r', type: 'symbol', source: 'g', layout: {'text-field': 'Main Street', 'text-size': 16, 'text-offset': [0, 2], 'text-rotation-alignment': 'viewport', 'icon-image': 'a', ...layout}, paint} as any)!;
+    // (On the globe at a low zoom, where the map is a sphere.)
+    const [z, x, y] = projection === 'globe' ? [3, 4, 2] : [14, tx, ty], n = 2 ** z, id = {z, x, y, w: 0, key: `${z}/${x}/${y}`};
+    const at = (u: number, v: number) => [(x + u) / n * 360 - 180, Math.atan(Math.sinh(Math.PI * (1 - 2 * (y + v) / n))) * 180 / Math.PI] as [number, number];
+    const geometry = 'symbol-placement' in layout ? {type: 'LineString', coordinates: [at(0.1, 0.5), at(0.9, 0.5)]} : {type: 'Point', coordinates: at(0.5, 0.5)};
+    const {labels} = buildTile(sliceGeoJSON(prepareGeoJSON({type: 'Feature', properties: {}, geometry} as any), z, x, y), z, [layer], false);
+    const run = ([pitch, fov]: number[]) => {
+        const tr = new Transform();
+        tr.width = 800; tr.height = 600; tr.fov = fov * Math.PI / 180;
+        if (projection === 'globe') { tr.globe = globe as unknown as Transform['globe']; tr.globeStops = [0, 1]; }
+        tr.set(at(0.5, 0.9), z, 0, pitch);
+        const [p] = placeLabels(tr, renderItems(tr, [id], () => ({labels})), [layer], new EstimateShaper(), new CollisionGrid(), () => ({x: 0, y: 0, width: 40, height: 40, pixelRatio: 1}) as any);
+        assert.ok(p?.shaped && p.icon, 'the label is placed with its icon');
+        return {tr, p};
+    };
+    for (const [from, to] of [[[60, 37], [0, 37]], [[0, 37], [60, 37]], [[60, 37], [60, 60]], [[60, 60], [0, 37]]]) {
+        const {p} = run(from), {tr, p: next} = run(to), d = {...p, icon: {...p.icon!}, curve: p.curve?.slice(), ground: p.ground?.slice(), second: p.second?.slice()}, q = tr.projectTile(id, p.src.x, p.src.y);
+        placement.moveLabel(tr, p, d, q[0], q[1], q[2], 0, false, [], new placement.LineLists());
+        const what = `from pitch ${from[0]} and field of view ${from[1]} to ${to}`;
+        // (The corners of a box from its center and its size.)
+        const corners = (b: {x: number, y: number}, w: number, h: number) => [b.x - w / 2, b.y - h / 2, b.x + w / 2, b.y + h / 2];
+        const near = (a: number[], b: number[], part: string) => a.forEach((v, i) => assert.ok(Math.abs(v - b[i]) < 0.35, `${what}: ${part} is at ${a.map(v => v.toFixed(2))}, and its next placement at ${b.map(v => v.toFixed(2))}`));
+        near(corners(d.icon, d.icon.w, d.icon.h), corners(next.icon!, next.icon!.w, next.icon!.h), 'the icon');
+        near(corners(d, d.shaped!.width * d.size / EM, d.size), corners(next, next.shaped!.width * next.size / EM, next.size), 'the text');
+    }
 });
 
 // An icon keeps its place at its anchor between placements: its offset from the anchor grows as the icon does, not as
