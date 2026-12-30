@@ -344,12 +344,13 @@ export async function resolveStyle(style: any, fetchFn: typeof fetch = (...a) =>
         if (raw.type !== 'contour') continue;
         const dem = sources[raw.source];
         if (!dem || dem.type !== 'raster-dem') { bad(new Error(`Contour source "${sourceId}" needs "source" to name a raster-dem source`)); continue; }
-        const zooms = Object.keys(raw.thresholds ?? {}).map(Number);
+        const zooms = Object.keys(raw.thresholds ?? {}).map(Number), P = projectionOf(typeOf(style.projection)), b = Array.isArray(dem.bounds) && dem.bounds.length === 4 && dem.bounds.every(Number.isFinite) ? dem.bounds : undefined;
         // (A style can come from the compat entry or a URL, so this is not a check of `src/page/mistakes.ts`.)
         if (!zooms.length && !noThresholds.has(raw)) { noThresholds.add(raw); console.warn(`[map-jr-gl] E1612 The contour source "${sourceId}" has no "thresholds", so it draws no lines. Give it intervals for each zoom level, for example "thresholds": {"11": [200, 1000], "14": [50, 200]}.`); }
         sources[sourceId] = {
-            type: 'contour', tiles: [`contour://${sourceId}/{z}/{x}/{y}`], minzoom: Math.max(0, Math.min(...zooms, 24)), maxzoom: raw.maxzoom ?? 15, tileSize: 512, attribution: dem.attribution,
+            type: 'contour', tiles: [`contour://${sourceId}/{z}/{x}/{y}`], minzoom: Math.max(0, Math.min(...zooms, 24)), maxzoom: raw.maxzoom ?? 15, tileSize: 512, attribution: dem.attribution, bounds: dem.bounds,
             contour: {
+                bounds: b && [P.x(b[0], b[3]), P.y(b[0], b[3]), P.x(b[2], b[1]), P.y(b[2], b[1])],
                 tiles: dem.tiles, tms: dem.tms, encoding: dem.encoding ?? 'mapbox', demMaxzoom: dem.maxzoom, demMinzoom: dem.minzoom, thresholds: raw.thresholds ?? {}, multiplier: raw.multiplier ?? 1,
                 overzoom: raw.overzoom ?? 1, contourLayer: raw.contourLayer ?? 'contours', elevationKey: raw.elevationKey ?? 'ele', levelKey: raw.levelKey ?? 'level',
             },

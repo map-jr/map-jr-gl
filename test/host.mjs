@@ -7164,6 +7164,31 @@ for (const renderer of renderers) {
             check(missingElevation, lines.west > 3 && lines.east > 3 && met.length > 3 && met.every(n => n === 2) && gone.length > 0, JSON.stringify({...lines, gone}));
         }
 
+        // The elevation source has `bounds` around the west of the view, up to the edge of a tile of zoom 13.
+        const boundedElevation = `[${renderer}] a contour source requests no elevation tile outside the bounds of its elevation source, and draws the lines inside (#5836)`;
+        {
+            const asked = [], X = 2412, west = X / 8192 * 360 - 180;
+            await page.route(/\/t5836\//, route => {
+                const [z, x, y] = new URL(route.request().url()).pathname.split('/').slice(-3).map(parseFloat);
+                asked.push(`${z}/${x}/${y}`);
+                return route.fulfill({contentType: 'image/png', headers: {'cache-control': 'max-age=600'}, body: rgbaPNG(64, 64, (i, j) => { const h = 33768 - 400 * ((y + (j + 0.5) / 64) * 8192 / 2 ** z - 3079); return [h >> 8, h & 255, 0, 255]; })}).catch(() => {});
+            });
+            const lines = await page.evaluate(async ({renderer, origin, west}) => {
+                const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:600px;height:400px'}));
+                const host = t.lib.createMap(el, {style: {version: 8, sources: {}, layers: []}, renderer, attribution: false, initialView: {center: [west, 40.7085], zoom: 14},
+                    sources: {dem: {type: 'raster-dem', tiles: [`${origin}/t5836/{z}/{x}/{y}`], encoding: 'terrarium', tileSize: 256, maxzoom: 14, bounds: [west - 1, 40, west, 41]}, c: {type: 'contour', source: 'dem', thresholds: {0: [20, 100]}}},
+                    layers: [{id: 'c', type: 'line', source: 'c', 'source-layer': 'contours'}]});
+                await t.idle(host, 20000).catch(() => {});
+                const count = async (x0, x1) => (await host.queryFeatures([{x: x0, y: 0}, {x: x1, y: 400}], {layers: ['c']})).length;
+                const out = {west: await count(0, 290), east: await count(310, 600)};
+                host.destroy(); el.remove(); t.gpuDone();
+                return out;
+            }, {renderer, origin, west});
+            await page.unroute(/\/t5836\//);
+            const out = asked.filter(k => +k.split('/')[1] * 8192 / 2 ** k.split('/')[0] >= X);
+            check(boundedElevation, lines.west > 3 && lines.east === 0 && asked.length > 0 && !out.length, JSON.stringify({...lines, asked: asked.length, out}));
+        }
+
         {
         // Images: added, replaced and removed by the description. A symbol layer draws a square of 40 pixels at the centre.
         // (The colour of the square is read from a picture of the page, at two places inside the square.)

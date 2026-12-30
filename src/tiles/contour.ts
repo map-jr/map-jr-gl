@@ -16,6 +16,8 @@ import {tileURL, type SourceInfo} from '../style/style.ts';
 export interface ContourConfig {
     /** Tile URL template, encoding, size and deepest zoom of the elevation source the contours are derived from. */
     tiles: string[]; /** The rows are counted from the south (`scheme: 'tms'`). */ tms?: boolean; encoding: DemEncoding; demMaxzoom: number; demMinzoom: number;
+    /** The `bounds` of the elevation source, in parts of the world: west, north, east, south. No tile outside them is requested. */
+    bounds?: number[];
     /** Intervals by zoom: `{9: [200, 1000], 12: [50, 200]}` draws 200 (minor) and 1000 (major) from zoom 9, and so on. */
     thresholds: Record<string, number[]>;
     /** Elevation is multiplied by this first; 3.28084 turns meters into feet. */
@@ -203,6 +205,8 @@ export async function contourTile(cfg: ContourConfig, z: number, x: number, y: n
     const dz = Math.max(cfg.demMinzoom, Math.min(cfg.demMaxzoom, z - cfg.overzoom)), k = z - dz;
     if (k < 0) return {};
     const src = {tiles: cfg.tiles, tms: cfg.tms} as SourceInfo;
+    // (As `outside` of the engine, so a contour tile that the engine requests has an elevation tile that is not outside.)
+    const outside = (l: number, x: number, y: number, n = 2 ** l, b = cfg.bounds) => !!b && (x + 1 <= b[0] * n || x >= b[2] * n || y + 1 <= b[1] * n || y >= b[3] * n);
     // (Each tile is asked for once, also where the world repeats or the response has expired already.)
     const asked = new Map<string, Promise<DEM | null>>();
     const load = (l: number, tx: number, ty: number) => {
@@ -216,7 +220,7 @@ export async function contourTile(cfg: ContourConfig, z: number, x: number, y: n
     const smooth = z - cfg.overzoom > cfg.demMaxzoom, M = smooth ? 2 : 1;
     /**
      * The heights of `N` x `N` pixels of the zoom `l`, from the pixel (`px`, `py`) of a world of tiles `P` pixels wide: NaN where
-     * no tile gives one. With `own`, the column and row of a tile of this zoom, its edge pixels stand in there.
+     * no tile gives one, as outside the `bounds` of the source. With `own`, the column and row of a tile of this zoom, its edge pixels stand in there.
      */
     const pixels = async (found: number, P: number, l: number, px: number, py: number, N: number, own?: [number, number]): Promise<Float32Array> => {
         const out = new Float32Array(N * N).fill(NaN), tiles: Promise<{x: number; y: number; t?: DEM | null}>[] = [];
@@ -227,7 +231,7 @@ export async function contourTile(cfg: ContourConfig, z: number, x: number, y: n
         };
         // (Known to be needed: it does not wait for the tiles of this zoom.)
         const early = l > found ? above() : undefined;
-        for (let y = Math.max(0, Math.floor(py / P)); y < 2 ** l && y * P < py + N; y++) for (let x = Math.floor(px / P); x * P < px + N; x++) tiles.push(load(l, x, y).then(t => ({x: x * P, y: y * P, t}), () => ({x: x * P, y: y * P})));
+        for (let y = Math.max(0, Math.floor(py / P)); y < 2 ** l && y * P < py + N; y++) for (let x = Math.floor(px / P); x * P < px + N; x++) if (!outside(l, ((x % 2 ** l) + 2 ** l) % 2 ** l, y)) tiles.push(load(l, x, y).then(t => ({x: x * P, y: y * P, t}), () => ({x: x * P, y: y * P})));
         const have = await Promise.all(tiles), gone = have.filter(c => c.t === null), low = gone.length && l > lowest ? await (early ?? above()) : undefined;
         // How far from a missing tile the change to its heights begins, in pixels. A contour tile that does not reach the edge of
         // its elevation tile is farther away than this, so it needs no tile more to know of it.
@@ -253,6 +257,7 @@ export async function contourTile(cfg: ContourConfig, z: number, x: number, y: n
         return out;
     };
     const tx = Math.floor(x / 2 ** k), ty = Math.floor(y / 2 ** k);
+    if (outside(dz, tx, ty)) return {};
     let centre: DEM | null, at = dz;
     // (A request that fails is not a missing tile: it fails this tile, which the map requests again.)
     while (!(centre = await load(at, Math.floor(tx / 2 ** (dz - at)), Math.floor(ty / 2 ** (dz - at))))) if (--at < lowest) return {};
