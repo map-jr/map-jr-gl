@@ -1562,7 +1562,7 @@ async function offsetPictures(mode, what, count, cases) {
             if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
             const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:0;top:0;width:400px;height:400px'}));
             const geometry = layout['symbol-placement'] ? {type: 'LineString', coordinates: view.line ?? [[24, 28], [36, 32]]} : {type: 'Point', coordinates: [30, 30]};
-            const m = new mod.Map({container: el, ...lib === 'ml' ? {} : {renderer: lib}, center: [30, 30], zoom: 4, pitch, bearing: view.bearing ?? 0, attributionControl: false, fadeDuration: 0, pixelRatio: 1, style: {version: 8, projection: {type: view.projection ?? 'mercator'}, glyphs: location.origin + '/test-glyphs-5583/{fontstack}/{range}.pbf',
+            const m = new mod.Map({container: el, ...lib === 'ml' ? {} : {renderer: lib}, center: [30, 30], zoom: view.zoom ?? 4, pitch, bearing: view.bearing ?? 0, attributionControl: false, fadeDuration: 0, pixelRatio: 1, style: {version: 8, projection: {type: view.projection ?? 'mercator'}, glyphs: location.origin + '/test-glyphs-5583/{fontstack}/{range}.pbf',
                 sources: {l: {type: 'geojson', data: geometry}}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}},
                     // (`below`: the paint of a layer with the same layout under it.)
                     ...(below ? [below, paint] : [paint]).map((paint, i) => ({id: 't' + i, type: 'symbol', source: 'l', layout: {'text-field': 'Label', 'text-size': 30, 'text-font': ['Open Sans Semibold,Arial Unicode MS Bold'], ...layout}, paint})),
@@ -1652,10 +1652,22 @@ async function symbolOffsets(mode) {
     // (The icon turns with the line only where the text does.)
     await offsetPictures(mode, 'an icon on a line whose text is upright looks (#5655)', 12, projections.flatMap(projection => Object.entries({'one anchor': {}, 'list of anchors': {'text-variable-anchor': ['left'], 'text-radial-offset': 1}, 'on the ground': {'icon-pitch-alignment': 'map'}})
         .map(([name, layout]) => [`${name}, ${projection}`, {...upright, 'text-offset': [0, 2], 'icon-image': 'blue', 'icon-size': 5, 'icon-pitch-alignment': 'viewport', ...layout}, {}, undefined, [0, 60], {projection, line: [[26, 24], [34, 36]]}])));
+    // (So also where the glyphs are upright along the line, with and without text.)
+    await offsetPictures(mode, 'an icon on a line whose glyphs are upright looks (#5871)', 12, projections.flatMap(projection => Object.entries({'without text': {'text-field': '', 'icon-size': 5}, 'with text': {'text-offset': [0, 2], 'icon-size': 5}, 'fitted': {...fit, 'icon-text-fit-padding': [0, 40, 0, 40]}})
+        .map(([name, layout]) => [`${name}, ${projection}`, {...line, 'text-rotation-alignment': 'viewport-glyph', 'icon-image': 'blue', 'icon-pitch-alignment': 'viewport', ...layout}, {}, undefined, [0, 60], {projection, line: [[26, 24], [34, 36]]}])));
+    // (The last case: the icon has the box of its size at the next level, so the name beside it hides the label.)
+    const grow = [['interpolate', ['linear'], ['zoom'], 4, 0, 6, 10], ['step', ['zoom'], 0, 5, 5], ['interpolate', ['linear'], ['zoom'], 4, ['case', ['has', 'none'], 1, 0], 6, 10]].map(size => ({'icon-image': 'blue', 'icon-size': size}));
+    await offsetPictures(mode, 'the text of a label whose icon-size is 0 and larger at the next level looks (#5874)', 12, [['0 at this level', grow[0]], ['between two levels', grow[1], {zoom: 4.5}], ['a size for each feature', grow[2]], ['on a line', {...line, ...grow[0]}], ['on a line on the globe', {...line, ...grow[1]}, {zoom: 4.5, projection: 'globe'}],
+        ['the box', {...grow[0], 'text-offset': [3, 0]}, {over: {'text-field': 'OO', 'text-offset': [0, 1.2]}}]].map(([name, layout, view]) => [name, layout, {}, undefined, [0, 60], view]));
     // (The icon keeps the size that fits the text. With a list of anchors it is not drawn, because its text has no anchor.)
     const hidden = {...fit, 'text-optional': true, 'icon-allow-overlap': true, 'icon-size': 5, 'icon-text-fit-padding': [10, 10, 10, 10]}, over = {'text-field': 'OO', 'text-allow-overlap': true};
     await offsetPictures(mode, 'a fitted icon whose optional text a collision hides looks (#5665)', 12, projections.flatMap(projection => Object.entries({'fixed anchor': hidden, 'on the ground': {...ground, ...hidden}, 'list of anchors': {...hidden, 'text-variable-anchor': ['left']}})
         .map(([name, layout]) => [`${name}, ${projection}`, layout, {}, undefined, [0, 60], {projection, over}])));
+    // (Text that follows its line: under a name, and on a tilted map where the line is too short for it.)
+    const shown = {...line, 'icon-image': 'blue', 'icon-size': 5, 'text-optional': true, 'icon-allow-overlap': true}, fitted = {...shown, 'icon-text-fit': 'both', 'icon-text-fit-padding': [10, 10, 10, 10]}, screen = {'text-pitch-alignment': 'viewport', 'icon-pitch-alignment': 'viewport'};
+    await offsetPictures(mode, 'an icon on a line whose optional text is hidden looks (#5870)', 12, projections.flatMap(projection => [
+        ...Object.entries({icon: shown, fitted}).map(([name, layout]) => [`${name}, a collision, ${projection}`, layout, {}, undefined, [0, 60], {projection, over: {...upright, ...over}}]),
+        ...Object.entries({icon: shown, fitted}).map(([name, layout]) => [`${name}, no room, ${projection}`, {...layout, ...screen}, {}, undefined, [60], {projection, bearing: 90, line: [[28.2, 30], [31.8, 30]]}])]));
 }
 
 /**

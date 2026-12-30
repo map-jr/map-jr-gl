@@ -319,8 +319,18 @@ test('a fitted icon with an icon-size of 0 has no size, and its text shows as wi
     }
 });
 
-test('an icon on a line whose text is upright does not turn with the line, also without icon-text-fit (#5655)', () => {
-    const turn = 40 * Math.PI / 180, line = {'symbol-placement': 'line-center', 'text-rotation-alignment': 'viewport', 'icon-text-fit': 'none'};
+test('the text of a label whose icon-size is 0 and larger at the next level shows, and the icon has the box of that size (#5874)', () => {
+    const grow = ['interpolate', ['linear'], ['zoom'], z, 0, z + 1, 2], data = ['interpolate', ['linear'], ['zoom'], z, ['*', 0, ['length', 'a']], z + 1, ['+', 1, ['length', 'a']]];
+    for (const pitch of [0, 60]) for (const layout of [{}, {'icon-offset': [10, 5], 'icon-rotate': 30}, list, {'symbol-placement': 'line-center'}, {...laid, 'icon-pitch-alignment': 'map'}]) for (const size of [grow, data]) {
+        const all = {...layout, 'icon-text-fit': 'none'}, what = `${JSON.stringify({...all, 'icon-size': size})}, pitch ${pitch}`, {p} = place({...all, 'icon-size': size}, {}, pitch), {p: next} = place({...all, 'icon-size': 2}, {}, pitch);
+        assert.ok(p.shaped, `${what}: the text shows`);
+        assert.deepEqual([p.icon!.w, p.icon!.h], [0, 0], `${what}: the size of the icon`);
+        p.iconBox!.forEach((v, i) => near(v, next.iconBox![i], `${what}: the box, ${i}`));
+    }
+});
+
+for (const align of ['viewport', 'viewport-glyph']) test(`an icon on a line does not turn with the line where text-rotation-alignment is ${align}, also without icon-text-fit (#5655, #5871)`, () => {
+    const turn = 40 * Math.PI / 180, line = {'symbol-placement': 'line-center', 'text-rotation-alignment': align, 'icon-text-fit': 'none'};
     for (const sphere of [false, true]) for (const pitch of [0, 50]) for (const layout of [{}, list, {'text-field': ''}]) for (const [flat, angle] of [['viewport', 0], ['map', -turn]] as const) {
         const all = {...line, ...layout, 'icon-pitch-alignment': flat}, what = `${JSON.stringify(all)}, pitch ${pitch}${sphere ? ' on the globe' : ''}`;
         const {p} = place(all, {}, pitch, 0, center, sphere), {tr, p: next} = place(all, {}, pitch, 40, center, sphere), d = {...p, icon: {...p.icon!}}, [ax, ay, depth] = tr.projectTile(id, p.src.x, p.src.y);
@@ -360,4 +370,41 @@ test('a fitted icon keeps its size and place when a collision hides its optional
         assert.equal(p, undefined, `pitch ${pitch}: with a list of anchors, nothing is drawn`);
         assert.ok(grid.hitsBox([400, 270, 401, 271]), `pitch ${pitch}: the icon takes its space`);
     }
+});
+
+test('an icon on a line stays when a collision hides its optional text or the text has no room on the line, and has one key with and without it (#5870)', () => {
+    /** The labels of `copies` lines of `length` degrees with the layer `s0` (and `twins` with the same layout under it), under a name that hides the text of the first when it `blocks`. */
+    const lines = (layout: Record<string, unknown>, blocks: boolean, {pitch = 0, bearing = 0, sphere = false, length = 0.016, copies = 1, twins = 0, boxes = undefined as any} = {}) => {
+        const icon = {'symbol-placement': 'line-center', 'icon-image': 'a', 'icon-allow-overlap': true, 'text-field': 'Main Street', ...layout}, name = {'symbol-placement': 'line-center', 'text-rotation-alignment': 'viewport', 'text-field': 'Name', 'text-ignore-placement': !blocks, 'text-allow-overlap': true};
+        const layers = [...Array(twins + 1).fill(icon), name].map((layout, i) => compileLayer({id: 's' + i, type: 'symbol', source: 'g', layout, paint: i && i <= twins ? {'text-translate': [0, 5]} : {}} as any)!);
+        const feature = {type: 'Feature', properties: {}, geometry: {type: 'LineString', coordinates: [-length / 2, length / 2].map(d => [center[0] + d, center[1]])}}, data = sliceGeoJSON(prepareGeoJSON({type: 'FeatureCollection', features: Array(copies).fill(feature)} as any), z, tx, ty), tr = new Transform();
+        tr.width = 800; tr.height = 600; if (sphere) { tr.globe = globe; tr.globeStops = [0, 1]; } tr.set(center, z, bearing, pitch);
+        const placed = placeLabels(tr, renderItems(tr, [id], () => ({labels: buildTile(data, z, layers, false).labels})), layers, new EstimateShaper(), new CollisionGrid(), () => ({x: 0, y: 0, width: 20, height: 20, pixelRatio: 1}) as any, undefined, undefined, undefined, undefined, undefined, boxes);
+        return {tr, all: placed.filter(p => p.src.text === 'Main Street')};
+    };
+    const optional = {'text-optional': true}, fit = {...optional, 'icon-text-fit': 'both', 'icon-text-fit-padding': [4, 8, 2, 6]};
+    for (const layout of [optional, {...optional, 'icon-optional': true}, {...optional, 'text-rotation-alignment': 'viewport-glyph'}, fit, {...fit, 'text-offset': [1, 1]}, {...fit, 'icon-pitch-alignment': 'viewport'}]) for (const pitch of [0, 60]) for (const sphere of [false, true]) {
+        const what = `${JSON.stringify(layout)}, pitch ${pitch}${sphere ? ' on the globe' : ''}`, [p] = lines(layout, true, {pitch, sphere}).all, [whole] = lines(layout, false, {pitch, sphere}).all;
+        assert.ok(p?.icon && !p.shaped && whole?.shaped && whole.icon, `${what}: only the icon shows`);
+        for (const k of ['x', 'y', 'w', 'h', 'angle'] as const) near(p.icon[k], whole.icon[k], `${what}: ${k}`);
+        assert.deepEqual(p.iconBox, whole.iconBox, `${what}: the box`);
+        assert.equal(p.key, whole.key, `${what}: the key, so that the icon does not fade when its text comes back`);
+        // (The icon moves with the map as one with its text.)
+        const {tr} = lines(layout, true, {pitch, sphere, bearing: 30}), [d, w] = [p, whole].map(p => { const d = {...p, icon: {...p.icon!}}, [ax, ay, depth] = tr.projectTile(id, p.src.x, p.src.y); moveLabel(tr, p, d, ax, ay, depth, -Math.PI / 6, false); return d.icon; });
+        for (const k of ['x', 'y', 'w', 'h', 'angle'] as const) near(d[k], w[k], `${what}, while the map turns: ${k}`);
+    }
+    for (const layout of [optional, fit]) {
+        const what = JSON.stringify(layout), far = {...layout, 'text-pitch-alignment': 'viewport'}, [[flat], [tilted]] = [0, 75].map(pitch => lines(far, false, {length: 0.006, bearing: 90, pitch}).all);
+        assert.ok(flat?.shaped, `${what}: the text has room on the line of a flat map`);
+        assert.ok(tilted?.icon && !tilted.shaped, `${what}: the icon shows where the line of a tilted map is too short for the text`);
+        // (Two lines at one place: the text of the first hides that of the second.)
+        const {all: two} = lines(layout, false, {copies: 2});
+        assert.deepEqual([two.length, two.filter(p => p.shaped).length, new Set(two.map(p => p.key)).size], [2, 1, 2], `${what}: two lines at one place have their own keys`);
+        // (A second layer with the same layout shows the same labels.)
+        assert.deepEqual(lines(layout, true, {twins: 1}).all.map(p => [p.layer, !!p.icon, !!p.shaped]), [['s0', true, false], ['s1', true, false]], `${what}: two layers`);
+    }
+    for (const layout of [{}, {'icon-optional': true}]) assert.equal(lines(layout, true).all.length, 0, `${JSON.stringify(layout)}: without text-optional nothing shows`);
+    const boxes: any[] = [];
+    lines(optional, true, {boxes});
+    assert.ok(boxes.length && boxes.every(b => b.kind === 1 && !b.icon), `the circles of the text are rejected, and not the box of the icon: ${JSON.stringify(boxes)}`);
 });
