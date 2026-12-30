@@ -482,13 +482,19 @@ export default async function besideMapLibre({page, mode}) {
             const seen = [], types = ['movestart', 'zoomstart', 'rotatestart', 'pitchstart', 'moveend'], hear = e => seen.push([e.type, m.isMoving(), m.isZooming(), m.isRotating()].join());
             for (const type of types) m.on(type, hear);
             for (const name in moves) { seen.length = 0; await end(moves[name]); await wait(50); out[name] = seen.join(' '); }
-            // A listener of `movestart` can start another animation: each start event fires once.
-            seen.length = 0;
-            m.once('movestart', () => m.rotateTo(20, {duration: 50}));
-            m.zoomTo(5, {duration: 50});
-            for (let i = 0; i < 40 && m.isMoving(); i++) await wait(25);
-            await wait(50);
-            out.replaced = [seen.map(s => s.split(',')[0]).filter(s => /^(zoom|rotate)start/.test(s)).join(), m.getZoom(), Math.round(m.getBearing())];
+            // A listener of a start event can start another animation, stop or jump: each start event fires once, and the animation that it
+            // ends has not moved the camera, also when the listener is slow (#5747).
+            out.replaced = [];
+            const busy = ms => { for (const t = performance.now(); performance.now() - t < ms;); }, turn = () => m.rotateTo(20, {duration: 50});
+            for (const [type, ms, act] of [['movestart', 0, turn], ['movestart', 30, turn], ['zoomstart', 30, turn], ['movestart', 30, () => m.stop()], ['movestart', 30, () => m.jumpTo({center: [2, 2]})]]) {
+                m.jumpTo({center: [1, 1], zoom: 4, bearing: 0}); await wait(50);
+                seen.length = 0;
+                m.once(type, () => { busy(ms); act(); });
+                m.zoomTo(5, {duration: 50});
+                for (let i = 0; i < 400 && m.isMoving(); i++) await wait(25);
+                await wait(50);
+                out.replaced.push([seen.map(s => s.split(',')[0]).filter(s => /^(zoom|rotate)start/.test(s)).join(), m.getZoom(), Math.round(m.getBearing()), Math.round(m.getCenter().lng)]);
+            }
             for (const type of types) m.off(type, hear);
             // The methods of an image source return the source.
             const box = [[-5, 5], [5, 5], [5, -5], [-5, -5]];
@@ -510,7 +516,7 @@ export default async function besideMapLibre({page, mode}) {
             return out;
         });
         for (const key of Object.keys(r.maplibre)) if (JSON.stringify(r.maplibre[key]) === JSON.stringify(r.compat[key])) { delete r.compat[key]; if (key !== 'bounds') delete r.maplibre[key]; }
-        check(`[${mode}] maplibre-compat: LngLatBounds has _sw and _ne, an animation is zooming or rotating in its movestart, remove() clears the hash, the methods of an image source return it, and setTerrain() refuses an unknown source (#5321)`,
+        check(`[${mode}] maplibre-compat: LngLatBounds has _sw and _ne, an animation is zooming or rotating in its movestart, remove() clears the hash, the methods of an image source return it, setTerrain() refuses an unknown source, and an animation that a listener of its start replaces does not move the camera (#5321, #5747)`,
             r.maplibre.bounds?.[0] === 1 && !Object.keys(r.compat).length && Object.keys(r.maplibre).length === 1, JSON.stringify(r));
         await page.unroute(png);
     }
