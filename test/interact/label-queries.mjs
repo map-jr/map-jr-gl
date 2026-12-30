@@ -1548,7 +1548,7 @@ async function overzoomedVector(mode) {
 /**
  * Draws each picture of `cases` with MapLibre GL JS and with the compat entry, and compares the two: `off` is the number of
  * pixels that differ, and `dark` the number of dark pixels of MapLibre GL JS. A case is its name, the layout, the paint, the
- * paint of a layer with the same layout under it, the pitches and the view. The check says that `what` looks as in MapLibre
+ * paint of a layer with the same layout under it, the pitches and the view (`over`: the layout of a name over the label). The check says that `what` looks as in MapLibre
  * GL JS, and passes when all `count` pictures agree. (On a page of its own, because it takes screenshots.)
  */
 async function offsetPictures(mode, what, count, cases) {
@@ -1565,7 +1565,8 @@ async function offsetPictures(mode, what, count, cases) {
             const m = new mod.Map({container: el, ...lib === 'ml' ? {} : {renderer: lib}, center: [30, 30], zoom: 4, pitch, bearing: view.bearing ?? 0, attributionControl: false, fadeDuration: 0, pixelRatio: 1, style: {version: 8, projection: {type: view.projection ?? 'mercator'}, glyphs: location.origin + '/test-glyphs-5583/{fontstack}/{range}.pbf',
                 sources: {l: {type: 'geojson', data: geometry}}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}},
                     // (`below`: the paint of a layer with the same layout under it.)
-                    ...(below ? [below, paint] : [paint]).map((paint, i) => ({id: 't' + i, type: 'symbol', source: 'l', layout: {'text-field': 'Label', 'text-size': 30, 'text-font': ['Open Sans Semibold,Arial Unicode MS Bold'], ...layout}, paint}))]}});
+                    ...(below ? [below, paint] : [paint]).map((paint, i) => ({id: 't' + i, type: 'symbol', source: 'l', layout: {'text-field': 'Label', 'text-size': 30, 'text-font': ['Open Sans Semibold,Arial Unicode MS Bold'], ...layout}, paint})),
+                    ...(view.over ? [{id: 'over', type: 'symbol', source: 'l', layout: {'text-size': 30, 'text-font': ['Open Sans Semibold,Arial Unicode MS Bold'], ...view.over}}] : [])]}});
             m.once('style.load', () => { m.addImage('blue', {width: 10, height: 10, data: new Uint8Array(400).map((_, i) => i % 4 > 1 ? 255 : 0)}); });
             window.done = () => { m.remove(); el.remove(); };
             await new Promise((r, no) => { m.once('idle', r); setTimeout(() => no(new Error(`no idle of ${lib} in 30 s`)), 30000); });
@@ -1651,6 +1652,10 @@ async function symbolOffsets(mode) {
     // (The icon turns with the line only where the text does.)
     await offsetPictures(mode, 'an icon on a line whose text is upright looks (#5655)', 12, projections.flatMap(projection => Object.entries({'one anchor': {}, 'list of anchors': {'text-variable-anchor': ['left'], 'text-radial-offset': 1}, 'on the ground': {'icon-pitch-alignment': 'map'}})
         .map(([name, layout]) => [`${name}, ${projection}`, {...upright, 'text-offset': [0, 2], 'icon-image': 'blue', 'icon-size': 5, 'icon-pitch-alignment': 'viewport', ...layout}, {}, undefined, [0, 60], {projection, line: [[26, 24], [34, 36]]}])));
+    // (The icon keeps the size that fits the text. With a list of anchors it is not drawn, because its text has no anchor.)
+    const hidden = {...fit, 'text-optional': true, 'icon-allow-overlap': true, 'icon-size': 5, 'icon-text-fit-padding': [10, 10, 10, 10]}, over = {'text-field': 'OO', 'text-allow-overlap': true};
+    await offsetPictures(mode, 'a fitted icon whose optional text a collision hides looks (#5665)', 12, projections.flatMap(projection => Object.entries({'fixed anchor': hidden, 'on the ground': {...ground, ...hidden}, 'list of anchors': {...hidden, 'text-variable-anchor': ['left']}})
+        .map(([name, layout]) => [`${name}, ${projection}`, layout, {}, undefined, [0, 60], {projection, over}])));
 }
 
 /**
