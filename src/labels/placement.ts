@@ -397,9 +397,9 @@ export function moveLabel(tr: Transform, p: Placed, d: Placed, ax: number, ay: n
     // of a pixel off until the next placement.)
     const kc = p.curve ? p.ground ? far / tg : tg : k;
     const turns = !!(st || turn), rotate = turns && (!p.src.upright || (!p.shaped && !!p.icon && !p.src.icon!.upright));
-    // (`own`: whether the icon turns. It turns by its own alignment, which can differ from that of its text (#5649). Around upright text on a line
-    // it does not turn with the line, but one with `icon-pitch-alignment: map` turns with the map, as at its placement.)
-    const c0 = p.icon && p.src.icon!, own = turns && !!c0 && !c0.upright && !(p.shaped && p.src.upright && p.line !== undefined && c0.fit !== 'none' && !c0.flat), any = rotate || own;
+    // (`own`: whether the icon turns. It turns by its own alignment, which can differ from that of its text (#5649). In a layer whose text is
+    // upright on a line it does not turn with the line, but one with `icon-pitch-alignment: map` turns with the map, as at its placement.)
+    const c0 = p.icon && p.src.icon!, own = turns && !!c0 && !c0.upright && !(p.src.upright && p.line !== undefined && !c0.flat), any = rotate || own;
     const ca = any ? Math.cos(st) : 1, sa = any ? Math.sin(st) : 0, sc = rotate ? ca : 1, ss = rotate ? sa : 0;
     const tc = sc * k, ts = ss * k;
     // (The offset of the translate is not a part of the label, which turns and grows: it is taken off and added as it is now.)
@@ -1632,7 +1632,7 @@ export function* placing(
                     // (Around text along a line the offset of that text turns with the icon, as in MapLibre GL JS (#5617).)
                     const fx = around ? l.offset[0] * size + away(l.anchor, w, 0, false) : textBox ? gcand[chosen * 2] : 0, fy = around ? l.offset[1] * size + away(l.anchor, h, 0, true) : textBox ? gcand[chosen * 2 + 1] : 0;
                     // (An icon that is fitted to text on a line turns over with the text when `text-keep-upright` keeps the text
-                    // upright. Another icon turns over by `icon-keep-upright`. Around upright text the icon does not turn with the line (`rotateToLine`
+                    // upright. Another icon turns over by `icon-keep-upright`. Where text is upright the icon does not turn with the line (`rotateToLine`
                     // in MapLibre GL JS), and it turns with the map where `icon-pitch-alignment` is `map`.)
                     const along = (fitted ? l.keepUpright : ic.keepUpright) && Math.abs(lineAngle) > Math.PI / 2 ? lineAngle + Math.PI : lineAngle;
                     // (`text-offset` along a line keeps its side and its direction when the text turns over (`followLine`): an icon that turns over
@@ -1644,8 +1644,8 @@ export function* placing(
                     // (`ie`: the angle of the map at the icon, as `east` at the text. An icon on the ground turns with the ground.)
                     const ie = !turns && (ic.upright || iflat) ? north : turns && !tq && !iq ? east : eastAngle(tr, it.id, iq ? iq[0] : l.x, iq ? iq[1] : l.y, lift), turnOfMap = iflat ? north : ie, bt = turns ? ie : 0;
                     // (Along a line, the angle from the line on the screen becomes the angle from the line on the ground, `ga`. As in MapLibre GL
-                    // JS, an icon around upright text on a line does not turn with the line.)
-                    const onLine = line && !ic.upright && !(fitted && l.upright);
+                    // JS, an icon does not turn with the line where text is upright on it, also without `icon-text-fit` (#5655).)
+                    const onLine = line && !ic.upright && !l.upright;
                     const angle = (ic.upright ? 0 : !line ? turnOfMap : onLine ? along : ic.flat ? north : 0) + rot, ga = angle - (onLine ? lineAngle - l.angle! : turnOfMap);
                     let spot!: IconSpot, drawn!: ReturnType<typeof turnTo>, box: Box;
                     const onGround = flat && !!textBox || around && l.flat;

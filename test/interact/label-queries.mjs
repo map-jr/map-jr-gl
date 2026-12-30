@@ -1648,6 +1648,9 @@ async function symbolOffsets(mode) {
     // (The text shows, and no icon: `iconAt`.)
     await offsetPictures(mode, 'the text of a fitted icon with an icon-size of 0 looks (#5769)', 6,
         [['fixed anchor', {...fit, 'icon-size': 0}], ['list of anchors', {...list, 'icon-size': 0}], ['0 at this zoom', {...fit, 'icon-size': ['interpolate', ['linear'], ['zoom'], 4, 0, 6, 1]}]]);
+    // (The icon turns with the line only where the text does.)
+    await offsetPictures(mode, 'an icon on a line whose text is upright looks (#5655)', 12, projections.flatMap(projection => Object.entries({'one anchor': {}, 'list of anchors': {'text-variable-anchor': ['left'], 'text-radial-offset': 1}, 'on the ground': {'icon-pitch-alignment': 'map'}})
+        .map(([name, layout]) => [`${name}, ${projection}`, {...upright, 'text-offset': [0, 2], 'icon-image': 'blue', 'icon-size': 5, 'icon-pitch-alignment': 'viewport', ...layout}, {}, undefined, [0, 60], {projection, line: [[26, 24], [34, 36]]}])));
 }
 
 /**

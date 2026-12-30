@@ -318,3 +318,19 @@ test('a fitted icon with an icon-size of 0 has no size, and its text shows as wi
         assert.ok(p.iconBox!.every(Number.isFinite), `${what}: the box of the icon: ${p.iconBox}`);
     }
 });
+
+test('an icon on a line whose text is upright does not turn with the line, also without icon-text-fit (#5655)', () => {
+    const turn = 40 * Math.PI / 180, line = {'symbol-placement': 'line-center', 'text-rotation-alignment': 'viewport', 'icon-text-fit': 'none'};
+    for (const sphere of [false, true]) for (const pitch of [0, 50]) for (const layout of [{}, list, {'text-field': ''}]) for (const [flat, angle] of [['viewport', 0], ['map', -turn]] as const) {
+        const all = {...line, ...layout, 'icon-pitch-alignment': flat}, what = `${JSON.stringify(all)}, pitch ${pitch}${sphere ? ' on the globe' : ''}`;
+        const {p} = place(all, {}, pitch, 0, center, sphere), {tr, p: next} = place(all, {}, pitch, 40, center, sphere), d = {...p, icon: {...p.icon!}}, [ax, ay, depth] = tr.projectTile(id, p.src.x, p.src.y);
+        // (An icon on the ground of a tilted map or of the globe has a frame, whose angle is not that of the map on the screen.)
+        if (flat === 'viewport' || !next.icon!.frame) near(next.icon!.angle * 50, angle * 50, `${what}: the angle`);
+        // (And so it does while the map turns, before the next placement.)
+        moveLabel(tr, p, d, ax, ay, depth, -turn, false);
+        for (const k of ['x', 'y'] as const) near(d.icon[k], next.icon![k], `${what}, while the map turns: ${k}`);
+        assert.ok(Math.abs(d.icon.angle - next.icon!.angle) < 0.02, `${what}, while the map turns: the angle: ${d.icon.angle}, expected ${next.icon!.angle}`);
+    }
+    // (With text along the line the icon turns with it.)
+    near(place({...line, 'text-rotation-alignment': 'map', 'icon-pitch-alignment': 'viewport'}, {}, 0, 40).p.icon!.angle * 50, -turn * 50, 'with text along the line: the angle');
+});
