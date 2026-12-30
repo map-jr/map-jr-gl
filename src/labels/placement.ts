@@ -1655,6 +1655,8 @@ export function* placing(
                         for (let i = a; i < b; i++) tries[nt++] = i;
                         if (l.overlap) for (let i = a; i < b; i++) tries[nt++] = i + n;
                     }
+                    // (As in MapLibre GL JS, a far label gets no anchor of a list: its text has the one of the placement before, or is hidden.)
+                    if (own === none && anchors.length) { const i = anchors.indexOf(prev?.(key) ?? ''); nt = 0; if (i >= 0) tries[nt++] = i + n; }
                     const va = anchors.length > 0;
                     for (let q = 0; q < nt; q++) {
                         const k = tries[q], i = k % n, overlap = k >= n;
@@ -1696,7 +1698,7 @@ export function* placing(
                 if (hasText && !textBox && !bent && missed) reject(missed, anchors.length > 1 ? 2 : line && !l.upright ? 1 : 0, it.id);
                 // (For `showCollisionBoxes`, a label whose text is rejected shows the box of its icon in red too, as in MapLibre GL JS,
                 // which draws the boxes of every symbol. An icon that `icon-text-fit` fits to that text has no box here.)
-                const dropped = hasText && !textBox && !bent && !(meta && l.textOptional);
+                const dropped = hasText && !textBox && !bent && !(meta && (l.textOptional || own === none));
                 if (dropped && !(rejected && ic && ic.fit === 'none')) continue;
                 if (!textBox) { w = hw; h = hh; }
 

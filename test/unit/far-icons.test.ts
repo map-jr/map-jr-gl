@@ -37,6 +37,10 @@ const cases: Record<string, [Record<string, unknown>, string, string, ((row: str
     'with text-allow-overlap': [{...text, ...over, 'text-allow-overlap': true}, 'it', 'it'],
     'only text-allow-overlap': [{...text, 'text-allow-overlap': true}, '', ''],
     'fitted to optional text': [{...text, ...over, 'text-optional': true, 'icon-text-fit': 'both'}, 'i', 'i'],
+    // (A far label gets no anchor of a list, so its text is hidden, and so is the icon that is fitted to it.)
+    'anchors with text-allow-overlap': [{...text, ...over, 'text-allow-overlap': true, 'text-variable-anchor': ['top', 'bottom']}, 'i', 'i'],
+    'anchors with offsets': [{...text, ...over, 'text-allow-overlap': true, 'text-variable-anchor-offset': ['top', [0, 1], 'bottom', [0, -1]]}, 'i', 'i'],
+    'fitted, with anchors': [{...text, ...over, 'text-allow-overlap': true, 'text-variable-anchor': ['top', 'bottom'], 'icon-text-fit': 'both'}, '', ''],
     'without text beside a feature with text': [{...text, ...over}, '', '', row => row === 'near'],
 };
 
@@ -61,5 +65,14 @@ for (const projection of ['mercator', 'globe', 'equal-earth']) test(`the icon of
         // (As in MapLibre GL JS, a far symbol takes no space.)
         const near = placed.find(p => p.src === labels.r[1])!;
         assert.equal(boxes.length, +(!!near.icon && !layout['icon-ignore-placement']) + +!!near.shaped, `${name}: only the near symbol takes space`);
+    }
+});
+
+test('a far label keeps the anchor of the placement before, as in MapLibre GL JS', () => {
+    for (const fit of ['none', 'both']) {
+        const layer = compileLayer({id: 'r', type: 'symbol', source: 'g', layout: {'icon-image': 'a', 'icon-allow-overlap': true, 'icon-text-fit': fit, 'text-field': 'x', 'text-allow-overlap': true, 'text-variable-anchor': ['top', 'bottom']}, paint: {'icon-color': ['get', 'c']}} as any)!, tr = camera('mercator', 75);
+        const {labels} = buildTile(sliceGeoJSON(prepareGeoJSON({type: 'Feature', properties: {c: '#f00'}, geometry: {type: 'Point', coordinates: at(0.8 - rows.far * tr.cameraDistance / 512 / 16)}} as any), z, x, y), z, [layer], false);
+        const [p] = placeLabels(tr, renderItems(tr, [id], () => ({labels, z})), [layer], new EstimateShaper(), new CollisionGrid(), () => ({x: 0, y: 0, width: 8, height: 8, pixelRatio: 1, sdf: true}) as any, undefined, () => 'bottom');
+        assert.deepEqual([p.anchor, !!p.shaped, !!p.icon], ['bottom', true, true], `icon-text-fit: ${fit}`);
     }
 });
