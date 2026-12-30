@@ -1391,6 +1391,28 @@ export default async function compatApi({page, mode, errors, canWorker, workerCa
     await page.unroute('**/test-5862/bad.svg*', bad);
     check(`[${mode}] compat: after removeImage() of an image that was asked for, styleimagemissing and the resolver are asked for it once again, and not while it is added again (#5862)`,
         JSON.stringify(again) === JSON.stringify({first: 'pin #00ff00', 'given by the listener': 'pin #00ff00', gone: 'pin #ffffff', 'added later': ' #00ff00', 'added again, still loads': ' #0000ff', resolver: ' #00ff00', asked: 1, 'given again': ' #0000ff 0', template: ' #ff00ff 0', 'load fails': ' #00ff00 1', 'load fails, none given': 'pin #ffffff 1'}), JSON.stringify(again));
+    // #5863: `updateImage()` with an SVG template keeps the options of `addImage()`: the icon stays 30 pixels wide, where the picture is 90.
+    const wide = await page.evaluate(async mode => {
+        const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), wait = ms => new Promise(res => setTimeout(res, ms));
+        const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:200px;height:150px'}));
+        const m = new mod.Map({container: el, renderer: mode, attributionControl: false, center: [0, 0], zoom: 1, style: {version: 8, sources: {spot: {type: 'geojson', data: {type: 'Feature', properties: {c: '#ff0000'}, geometry: {type: 'Point', coordinates: [0, 0]}}}},
+            layers: [{id: 'bg', type: 'background', paint: {'background-color': '#ffffff'}}, {id: 'spot', type: 'symbol', source: 'spot', layout: {'icon-image': 'pin', 'icon-allow-overlap': true}}]}});
+        // (The colors at the center and 25 pixels to its right, outside an icon of 30 pixels.)
+        const colors = async () => { const bmp = await createImageBitmap(await m.toBlob()), g = Object.assign(document.createElement('canvas'), {width: 1, height: 1}).getContext('2d'), k = bmp.width / 200;
+            return [0, 25].map(dx => { g.drawImage(bmp, (bmp.width >> 1) + Math.round(dx * k), bmp.height >> 1, 1, 1, 0, 0, 1, 1); return '#' + [...g.getImageData(0, 0, 1, 1).data.slice(0, 3)].map(n => n.toString(16).padStart(2, '0')).join(''); }).join(' '); };
+        const until = async v => { let c = await colors(); for (let i = 0; i < 100 && c !== v; i++) { await wait(100); c = await colors(); } return c; };
+        const template = shape => `<svg xmlns="http://www.w3.org/2000/svg" width="90" height="90">${shape}</svg>`;
+        await m.addImage('pin', template('<rect width="90" height="90" fill="{{c}}"/>'), {width: 30});
+        const before = await until('#ff0000 #ffffff');
+        // (The new picture has a blue square under the color of the feature.)
+        await m.updateImage('pin', template('<rect width="90" height="90" fill="#0000ff"/><rect width="90" height="45" fill="{{c}}"/>'));
+        await m.once('idle');
+        const after = await until('#0000ff #ffffff');
+        m.remove(); el.remove();
+        return [before, after];
+    }, mode).catch(e => ({error: String(e)}));
+    check(`[${mode}] compat: updateImage() with an SVG template keeps the width of the image (#5863)`,
+        wide[0] === '#ff0000 #ffffff' && wide[1] === '#0000ff #ffffff', JSON.stringify(wide));
     // (A name that both styles have is added at once and asked for again by a layer: its failure is one message.)
     const once = await page.evaluate(async mode => {
         const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), wait = ms => new Promise(res => setTimeout(res, ms)), out = {};
