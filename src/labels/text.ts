@@ -23,6 +23,13 @@ type FileGlyph = {bitmap?: Uint8Array; [field: number]: number};
 /** A glyph file: its glyphs by character, the characters that were asked for, its size (0 when only those are left), and when it was last read. */
 interface GlyphFile { glyphs: Map<number, FileGlyph | undefined>; asked: Set<number>; bytes: number; read: number; part?: boolean }
 
+/**
+ * A worker of Firefox. There `importScripts`, `URL.createObjectURL`, `createPolicy` and a new value of `font` of a 2D context wait for the
+ * page, and `drawImage(map.getCanvas())` on the page waits for the engine worker: when both came together, the page stood still for 10 s
+ * and got an empty picture (measured in Firefox 159, #5899). So the worker makes these calls only where it has no other way.
+ */
+export const FIREFOX_WORKER = typeof document === 'undefined' && /Firefox\//.test(globalThis.navigator?.userAgent ?? '');
+
 export const EM = 24;
 export {DEFAULT_FONT} from '../style/resolve.ts';
 export const SDF_BUFFER = 4;
@@ -905,9 +912,10 @@ export class GlyphAtlas extends BaseShaper {
      * and italic) makes the browser look for a font that has it: 5 to 15 ms, and a zoom that brings labels of that style
      * into view would wait for it in one frame (#4532). The engine calls this at each `idle`. One font and one script are
      * looked up in each task while `idle()` is true, so that the lookups do not slow a move; the rest waits for the next call.
-     * Nothing is drawn.
+     * Nothing is drawn. (A worker of Firefox looks up a font when a label needs it: see `FIREFOX_WORKER`.)
      */
     warmScripts(fonts: unknown[], idle: () => boolean = () => true) {
+        if (FIREFOX_WORKER) return;
         this.idle = idle;
         for (const css of new Set([...new Set(fonts.map(names => fontKey(names)))].map(key => this.css(key)))) {
             if (!this.glyphsURL && !this.warmed.has(css)) { this.warmed.add(css); this.lookups.push([css, 'a']); }

@@ -28,7 +28,7 @@ test('the worker exports the short names, and a part imports them under its own 
     assert.throws(() => workerExportNames('export const a = 1;'), /exports something other than/);
 });
 
-test('no built file has an import() of a variable, except the part crs of the worker, whose comments keep bundlers from following it (#5321, #5473)', () => {
+test('no built file has an import() of a variable, except the worker file, whose comments keep bundlers from following it (#5321, #5473, #5899)', () => {
     // (webpack reads such a call as an import of the whole folder. The development server of Vite adds an import statement to a
     // file with an import() of another expression than a template, and a worker file then does not run as a classic script.)
     const files = readdirSync(new URL('../../dist/', import.meta.url)).filter(f => f.endsWith('.js')), found: string[] = [];
@@ -45,7 +45,8 @@ test('no built file has an import() of a variable, except the part crs of the wo
         };
         visit(parseAst(code).body);
     }
-    assert.deepEqual(found, ['map-jr-gl-worker-crs.js: import(/* webpackIgnore: true *//* @vite-ignore */`${u}`)']);
+    // (scripts/compact.mjs chooses the name of the parameter.)
+    assert.deepEqual(found.map(f => f.replace(/\$\{\w+\}/, '${u}')), ['map-jr-gl-worker.js: import(/* webpackIgnore: true *//* @vite-ignore */`${u}`)']);
 });
 
 test('the built worker file sets the short names on MapJrWorker, and no long name', () => {
