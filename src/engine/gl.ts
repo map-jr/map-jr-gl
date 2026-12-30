@@ -2998,7 +2998,7 @@ export class GLRenderer {
                     // Text along a line: an image has its own place and angle on the line, as a glyph has (see `textQuads`),
                     // and sits where it sits in horizontal text relative to the baseline (one pixel times its font-scale after its place, see below), as
                     // in MapLibre GL JS (`getGlyphQuads`); #3963.
-                    const glyphs = rowGlyphs(shaped), curve = l.curve, up = EM * BASELINE * (shaped.lines[0].scale ?? 1), sec = l.second;
+                    const glyphs = rowGlyphs(shaped), curve = l.curve, up = EM * BASELINE * (shaped.lines[0].scale ?? 1), sec = l.second, rc = Math.cos(l.src.rotate), rs = Math.sin(l.src.rotate);
                     for (let i = 0; i < glyphs.length; i++) {
                         const g = glyphs[i], img = g.image ? lookup(g.image) : undefined, along = l.ground?.[i * 3] ?? 1;
                         if (!img || !!img.custom !== custom || !along) continue;
@@ -3008,9 +3008,12 @@ export class GLRenderer {
                         const tint = [img.x, img.y, img.width * 4096 + img.height, -3];
                         // (On the ground each image has the second order of the ground at its origin, as a glyph has: `Placed.second`, #4801.)
                         const fr2 = sec ? [0, 0, 0, 0, ...sec.slice(i * 6, i * 6 + 6)] : undefined;
+                        // (`text-rotate` turns an image about the point about which it would turn a glyph there, as in MapLibre GL JS
+                        // (`getGlyphQuads`): the middle of its advance, 1 and 3 pixels times its font-scale inside the image; #5602.)
+                        const fs = g.scale ?? 1, my = y0 - 3 * fs;
                         room(60);
                         for (const [ux, uy] of [[0, 0], [1, 0], [0, 1], [1, 0], [1, 1], [0, 1]]) {
-                            const dx = (g.scale ?? 1) + ux * w, dy = y0 + uy * h;
+                            const rx = fs + (ux - 0.5) * w, ry = 3 * fs + uy * h, dx = w / 2 + rx * rc - ry * rs, dy = my + rx * rs + ry * rc;
                             vertex(ox + dx * gcos + dy * px + second(fr2, 0, dx, dy), oy + dx * gsin + dy * py + second(fr2, 1, dx, dy), img.x + ux * img.width, img.y + uy * img.height, fade, tint);
                         }
                     }
