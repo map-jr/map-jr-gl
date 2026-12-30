@@ -1015,8 +1015,8 @@ export function svgParts(s: SVGScene): SVGParts {
                     }).join('')}</g>`);
                     else body.push(`<text text-anchor="start" xml:space="preserve" x="${at(0)}" y="${at(1)}"${framed('')} rotate="${chars.map((_, i) => num(c[i * 3 + 2] * 180 / Math.PI)).join(' ')}" ${common}>${sections(line, true)}</text>`);
                     soften();
-                    // An image inside the text has the place and the angle of its glyph on the line, one unit after its place and
-                    // centered on the middle of the line, as the map draws it (see `iconQuads`; #3963), and `text-rotate` turns it as it does there (#5602).
+                    // An image inside the text has the place and the angle of its glyph on the line, 5 units above and 3 pixels times its
+                    // font-scale below the middle of the line, as the map draws it (see `iconQuads`; #3963, #5936), and `text-rotate` turns it as it does there (#5602).
                     if (shaped.images) chars.forEach((ch, i) => {
                         const c = l.curve!, g = l.ground, name = shaped.images![ch.charCodeAt(0) - 0xE100] ?? '', d = s.images?.get(name), r = s.sprite?.icons[name], along = g ? g[i * 3] : 1;
                         if (!(d || r) || !along) return;
@@ -1024,7 +1024,7 @@ export function svgParts(s: SVGScene): SVGParts {
                         const w = line.advances[i] * k, h = d ? w * d.height / d.width : w * r!.height / r!.width, gl = line.glyphs?.[i];
                         // (The image turns about the middle of its advance, 3 pixels times its font-scale above its top.)
                         const fs = gl?.scale ?? 1, rc = Math.cos(src.rotate), rs = Math.sin(src.rotate), rx = fs * k, ry = 3 * fs + h / 2;
-                        const u = w / 2 + rx * rc - ry * rs, v = ((gl?.dy ?? 0) - EM * BASELINE * (line.scale ?? 1)) * k - h / 2 - 3 * fs + rx * rs + ry * rc;
+                        const u = w / 2 + rx * rc - ry * rs, v = ((gl?.dy ?? 0) - 5 - EM * BASELINE * (line.scale ?? 1)) * k - h / 2 + rx * rs + ry * rc;
                         const f = fit(i, [ax, ay, px, py], u, v, w / 2, h / 2), F = [f[0] * rc + f[2] * rs, f[1] * rc + f[3] * rs, f[2] * rc - f[0] * rs, f[3] * rc - f[1] * rs, f[4], f[5]], x = l.x + c[i * 3] + u * f[0] + v * f[2] + f[4], y = l.y + c[i * 3 + 1] + u * f[1] + v * f[3] + f[5];
                         put(name, !d, undefined, x, y, w, h, turn(x, y, a + src.rotate, g && F.slice(0, 4)), alpha('opacity', (l.alpha ?? 1) * (src.op ?? 1)));
                     });

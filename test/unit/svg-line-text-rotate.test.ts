@@ -56,8 +56,8 @@ test('text-rotate turns an image inside text along a line in the SVG, as in the 
         const ox = 100 + curve[3], oy = 50 + curve[4], det = ax * py - ay * px;
         const local = ([x, y]: number[]) => [(py * (x - ox) - px * (y - oy)) / det, (ax * (y - oy) - ay * (x - ox)) / det];
         const plain = corners(0).map(local), pivot = [mu, plain[0][1] - 3];
-        // (With no `text-rotate`, the middle of the image is on the middle of the line.)
-        assert.ok(Math.abs((plain[0][1] + plain[2][1]) / 2 + BASELINE * EM * k) < 0.2, `${name}: ${plain}`);
+        // (With no `text-rotate`, the middle of the image is 5 units above and 3 pixels below the middle of the line, #5936.)
+        assert.ok(Math.abs((plain[0][1] + plain[2][1]) / 2 + (BASELINE * EM + 5) * k - 3) < 0.2, `${name}: ${plain}`);
         for (const rotate of [Math.PI / 4, -0.7, Math.PI]) corners(rotate).map(local).forEach(([u, v], i) => {
             const du = plain[i][0] - pivot[0], dv = plain[i][1] - pivot[1], c = Math.cos(rotate), s = Math.sin(rotate);
             assert.ok(Math.hypot(u - pivot[0] - du * c + dv * s, v - pivot[1] - du * s - dv * c) < 0.2, `${name}, ${rotate}, corner ${i}: ${u}, ${v}`);

@@ -2996,14 +2996,14 @@ export class GLRenderer {
                 };
                 if (l.curve) {
                     // Text along a line: an image has its own place and angle on the line, as a glyph has (see `textQuads`),
-                    // and sits where it sits in horizontal text relative to the baseline (one pixel times its font-scale after its place, see below), as
-                    // in MapLibre GL JS (`getGlyphQuads`); #3963.
+                    // and sits where it sits in horizontal text relative to the baseline (one pixel times its font-scale after its place
+                    // and 5 units above and 3 such pixels lower than the middle of the line, see below), as in MapLibre GL JS (`getGlyphQuads`); #3963, #5936.
                     const glyphs = rowGlyphs(shaped), curve = l.curve, up = EM * BASELINE * (shaped.lines[0].scale ?? 1), sec = l.second, rc = Math.cos(l.src.rotate), rs = Math.sin(l.src.rotate);
                     for (let i = 0; i < glyphs.length; i++) {
                         const g = glyphs[i], img = g.image ? lookup(g.image) : undefined, along = l.ground?.[i * 3] ?? 1;
                         if (!img || !!img.custom !== custom || !along) continue;
                         const ga = curve[i * 3 + 2], gcos = Math.cos(ga) * along, gsin = Math.sin(ga) * along, px = l.ground?.[i * 3 + 1] ?? -gsin, py = l.ground?.[i * 3 + 2] ?? gcos;
-                        const w = g.advance * k, h = g.imageHeight! * k, y0 = ((g.dy ?? 0) - up) * k - h / 2, ox = l.x + curve[i * 3], oy = l.y + curve[i * 3 + 1];
+                        const w = g.advance * k, h = g.imageHeight! * k, y0 = ((g.dy ?? 0) - 5 - up) * k + 3 * (g.scale ?? 1) - h / 2, ox = l.x + curve[i * 3], oy = l.y + curve[i * 3 + 1];
                         // (A turned image samples only its own rectangle of the atlas, as an icon does, so that its neighbors do not bleed in at its edges.)
                         const tint = [img.x, img.y, img.width * 4096 + img.height, -3];
                         // (On the ground each image has the second order of the ground at its origin, as a glyph has: `Placed.second`, #4801.)

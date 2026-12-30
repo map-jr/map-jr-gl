@@ -62,9 +62,9 @@ function errors(lat: number, zoom: number): {svg: number; best: number}[] {
         const [a, b, c, d, e, f] = ms[i / 2];
         return box(i, 0, -em, line.advances[i] * k, 0, (x, y) => [e + a * x + c * y, f + b * x + d * y]);
     });
-    // (The image is centered one pixel of the font-scale after its place, and at the middle of the line: see svg.ts.)
+    // (The image is centered one pixel of the font-scale after its place, and 5 units above and 3 pixels below the middle of the line: see svg.ts.)
     const [ux, uy, uw, uh] = use.slice(0, 4).map(Number), [a, b, c, d, e, f] = use[4].split(' ').map(Number), w = line.advances[1] * k, h = w * dot.height / dot.width;
-    const cu = k + w / 2, cv = ((line.glyphs[1].dy ?? 0) - EM * BASELINE * (line.scale ?? 1)) * k;
+    const cu = k + w / 2, cv = ((line.glyphs[1].dy ?? 0) - 5 - EM * BASELINE * (line.scale ?? 1)) * k + 3;
     assert.ok(Math.abs(uw - w) < 0.01 && Math.abs(uh - h) < 0.01, `the image is ${uw} by ${uh} pixels, ${w} by ${h} expected`);
     const image = box(1, cu - w / 2, cv - h / 2, cu + w / 2, cv + h / 2, (x, y) => { const sx = ux + x - (cu - w / 2), sy = uy + y - (cv - h / 2); return [e + a * sx + c * sy, f + b * sx + d * sy]; });
     return [...glyphs, image];
