@@ -37,6 +37,8 @@ export function button(group: HTMLElement, name: string, label: string, icon: st
     return group.appendChild(b);
 }
 
+/** The lowest zoom at the center of the map: below `getMinZoom()` on the globe away from the equator (`low` of geo.ts). */
+export const lowest = (map: Map) => (map as unknown as {tr: {low(): number}}).tr.low();
 /** The camera methods of the compat entry take the fields of the events of the move. The core ignores them. */
 type EventMap = {[k in 'zoomIn' | 'zoomOut' | 'easeTo' | 'jumpTo']: (o: object, data: {originalEvent: Event}) => unknown};
 const stops = new WeakMap<Element, () => void>();
@@ -135,7 +137,7 @@ export class NavigationControl implements Control {
         }
         this.update = () => {
             if (zoomIn) zoomIn.disabled = map.getZoom() >= map.getMaxZoom();
-            if (zoomOut) zoomOut.disabled = map.getZoom() <= map.getMinZoom();
+            if (zoomOut) zoomOut.disabled = map.getZoom() <= lowest(map);
             // (When the page draws the compass as the background of the span, the span turns, as in MapLibre GL JS.)
             // (As in MapLibre GL JS, the roll turns the compass on the screen, outside the tilt of the pitch.)
             const roll = this.roll ? map.getRoll() : 0, bearing = map.getBearing();

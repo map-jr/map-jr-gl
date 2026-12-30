@@ -423,7 +423,7 @@ export class Transform {
         // On the globe a new center without a zoom keeps the size of the globe on the screen, and the zoom changes
         // with the latitude instead, as in MapLibre GL JS. (`constrain` applies the floor of the zoom after it has kept
         // a flat world in view, which can move the center back and the zoom with it; #2816.)
-        if (zoom !== undefined) this.zoom = clamp(zoom, this.minZoom, this.maxZoom);
+        if (zoom !== undefined) this.zoom = clamp(zoom, this.low(), this.maxZoom);
         else if (center && globenessAt(this.globeStops, this.zoom)) this.zoom = Math.min(this.zoom + keepSize(this.scaleLat(lat0), this.scaleLat()), this.maxZoom);
         this.constrain(zoom !== undefined);
         if (bearing !== undefined) this.bearing = ((bearing + 180) % 360 + 360) % 360 - 180;
@@ -439,9 +439,15 @@ export class Transform {
      */
     scaleLat(lat = this.lat) { const p0 = this.globe?.p0; return p0 === undefined ? lat : p0 + (lat - p0) * (1 - globenessAt(this.globeStops, this.zoom)); }
 
-    /** The lowest zoom: `minZoom`, or the zoom at which the world is as tall as the view (not on a globe, which can be smaller than the view). */
+    /**
+     * The zoom of `minZoom` at the center: on the globe it falls with the latitude, so that the smallest planet has one size on
+     * the screen, as in MapLibre GL JS (#5885). A flat projection has no such change: its center goes to the equator there.
+     */
+    low(min = this.minZoom) { return min + (!this.flat && globenessAt(this.globeStops, min) ? keepSize(0, this.lat) : 0); }
+
+    /** The lowest zoom: `low`, or the zoom at which the world is as tall as the view (not on a globe, which can be smaller than the view). */
     // (A world that does not repeat, as that of `identity`, can be less tall than the view, as in MapLibre GL JS.)
-    get zoomFloor() { return globenessAt(this.globeStops, this.minZoom) || !this.proj.wraps ? this.minZoom : Math.max(this.minZoom, Math.log2(this.height / TILE_SIZE)); }
+    get zoomFloor() { return globenessAt(this.globeStops, this.minZoom) || !this.proj.wraps ? this.low() : Math.max(this.minZoom, Math.log2(this.height / TILE_SIZE)); }
 
     /** Keeps the view on the map, and inside `maxBounds` if there are any (as MapLibre GL JS does). */
     /** A function that replaces this constraint (`setTransformConstrain` of the compat entry). */
@@ -842,5 +848,5 @@ export function aboveSeaLevel(tr: Transform) {
     if (d * Math.cos(p) / ppm + tr.elevation >= 0) return;
     const across = d * Math.sin(p) / ppm, up = -tr.elevation;
     tr.pitch = Math.atan2(across, up) * 180 / Math.PI;
-    tr.zoom = Math.max(tr.minZoom, tr.zoom + Math.log2(d / ppm / Math.hypot(across, up)));
+    tr.zoom = Math.max(tr.low(), tr.zoom + Math.log2(d / ppm / Math.hypot(across, up)));
 }

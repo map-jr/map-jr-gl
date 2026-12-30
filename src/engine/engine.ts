@@ -332,7 +332,7 @@ function flight(tr: Transform, to: Transform, [rho, speed, screenSpeed, minZoom,
     const cos = (lat: number) => Math.cos(lat * Math.PI / 180), arc = () => Math.acos(clamp(Math.sin(tr.lat * Math.PI / 180) * Math.sin(to.lat * Math.PI / 180) + cos(tr.lat) * cos(to.lat) * cos(to.lng - tr.lng), -1, 1));
     const u1 = globe ? arc() * world / (2 * Math.PI * cos(Math.min(Math.abs(tr.scaleLat()), 85.051129))) : Math.hypot((to.mx - tr.mx) * world, (to.my - tr.my) * world);
     const w0 = Math.max(tr.width - pl - pr, tr.height - pt - pb), w1 = w0 / 2 ** (z1 - z0);
-    if (minZoom > -99) rho = Math.sqrt(w0 / 2 ** (Math.max(z(to, tr.minZoom), Math.min(z(to, minZoom), z0, z1)) - z0) / u1 * 2);
+    if (minZoom > -99) rho = Math.sqrt(w0 / 2 ** (Math.max(z(to, to.low()), Math.min(z(to, Math.max(minZoom, to.minZoom)), z0, z1)) - z0) / u1 * 2);
     const rho2 = rho * rho, zr = (i: number) => {
         const b = (w1 * w1 - w0 * w0 + (i ? -1 : 1) * rho2 * rho2 * u1 * u1) / (2 * (i ? w1 : w0) * rho2 * u1);
         return Math.log(Math.sqrt(b * b + 1) - b);
@@ -384,7 +384,7 @@ function pose(tr: Transform, e: Ease, k: number) {
     if (e.around && e.anchor) tr.setLocationAt(e.anchor[0], e.anchor[1], e.around[0], e.around[1]);
     else if (e.way && tr.globe) { [tr.lng, tr.lat] = tr.globe.globeWay(e.way, part); if (b) { tr.lng += b[0]; tr.lat += b[1]; } tr.constrain(); }
     else { [tr.lng, tr.lat] = tr.toLngLat(v[0], v[1]); tr.constrain(); }
-    if (e.globe) { tr.zoom = clamp(v[2] + keepSize(0, tr.scaleLat()), tr.minZoom, tr.maxZoom); tr.constrain(); }
+    if (e.globe) { tr.zoom = clamp(v[2] + keepSize(0, tr.scaleLat()), tr.low(), tr.maxZoom); tr.constrain(); }
 }
 const defaultEasing = bezier(0.25, 0.1, 0.25, 1), inertiaEasing = bezier(0, 0, 0.3, 1);
 const WHEEL_STEP = 4.000244140625, WHEEL_RATE = 1 / 450, TRACKPAD_RATE = 1 / 100;
@@ -1099,7 +1099,7 @@ export class Engine {
         // that needs it (a part of the worker, `map-jr-gl-worker-globe.js`, or a chunk for the engine on the main
         // thread; #2006), and frames wait for it (see `frame`).
         // A switch from Mercator to the globe waits until the tiles that the globe draws are cut (see `holdGlobe` in globe.ts).
-        const stops = globeStops(style.projection?.type);
+        const stops = globeStops(style.projection?.type), had = this.tr.globeStops;
         this.tr.flat = flatName(style.projection?.type);
         if (stops && !this.tr.globeStops && this.tiles.size) {
             // (A frame comes at the end of the wait also when no tile arrives, so that the map switches then.)
@@ -1109,6 +1109,8 @@ export class Engine {
         // A change of the projection loads the tiles again: the slopes of elevation tiles and the GeoJSON sources depend on it.
         const proj = projectionOf(style.projection?.type);
         if (proj !== this.tr.proj) { for (const [key, t] of this.tiles) this.dropTile(key, t); this.tr.proj = this.renderer.proj = proj; this.tr.constrain(); }
+        // (The next projection can have a higher smallest zoom than the globe, and keeps the world in view: #5885.)
+        else if (had) this.tr.constrain();
         // (A flat projection has its own code for the path of the globe, the part `reproject`. It takes the grid of the
         // image tiles from the part of the globe, so both load.)
         const flat = flatName(style.projection?.type), code = stops ? flat ?? 'globe' : this.globeName;
@@ -2204,8 +2206,8 @@ export class Engine {
                 this.zoomAround(zoom, w.x, w.y);
                 // On the globe the zoom also changes with the latitude of the center. The gesture goes on from the zoom on screen, as in
                 // MapLibre GL JS: with the old target, a frame after one with several events zoomed back (#5056).
-                // (An ease to the smallest zoom still ends there.)
-                if (tr.globeness && !tr.flat) { const by = tr.zoom - zoom; if (done || w.target > tr.zoomFloor) w.target += by; if (w.start !== undefined) w.start += by; }
+                // (The smallest zoom changes in the same way, so an ease to it still ends there.)
+                if (tr.globeness && !tr.flat) { const by = tr.zoom - zoom; w.target += by; if (w.start !== undefined) w.start += by; }
                 if (done) { w.doneAt = now; if (tr.zoom === from) this.emit({type: 'wheelEnd', seq: this.seq}); }
             } else {
                 // (Opposite turns in one frame add up to no turn, which has no target: it ends at once, with no movement, as in MapLibre GL JS, #5681.)

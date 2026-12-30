@@ -2101,7 +2101,7 @@ export class Map {
         // middle of the element shows the middle of the picture then too.)
         fit(true);
         tr.minZoom = minZoom; tr.maxZoom = maxZoom;
-        const zoom = Math.max(minZoom, Math.min(tr.zoom + Math.log2(Math.max(w / box.width, h / box.height, bounds ? 0 : 1)), maxZoom)), s = 2 ** (zoom - tr.zoom);
+        const zoom = Math.max(tr.low(), Math.min(tr.zoom + Math.log2(Math.max(w / box.width, h / box.height, bounds ? 0 : 1)), maxZoom)), s = 2 ** (zoom - tr.zoom);
         // (The middle of the picture is the middle of the element. The map center is off that middle by half of the padding.)
         const x = box.width / 2 + (tr.cx - box.width / 2) / s, y = box.height / 2 + (tr.cy - box.height / 2) / s;
         const at = x === tr.cx && y === tr.cy ? [tr.lng, tr.lat] as [number, number] : tr.unproject(x, y);
@@ -3541,7 +3541,7 @@ export class Map {
             report ??= setTimeout(() => { report = undefined; if (!seq.two) this.gate?.('touch_pan', e); }, wait);
         };
         /** The zoom of the gesture after `delta` more levels, inside the limits of the map. */
-        const zoomIn = (delta: number) => Math.max(this.tr.minZoom, Math.min(this.tr.maxZoom, pinchZ + delta));
+        const zoomIn = (delta: number) => Math.max(this.tr.low(), Math.min(this.tr.maxZoom, pinchZ + delta));
         /** An angle in radians between -π and π. */
         const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
         const zoomStep = (by: number, x: number, y: number) => this.easeTo({zoom: this.stepZoom(by), aroundPoint: this.aroundTap(x, y), duration: 300});

@@ -189,7 +189,7 @@ export function land(tr: Transform, lng: number, lat: number, height: number) {
     // (The distances from the camera, in distances to the center before.)
     const flat = 1 + (tr.elevation - height) * tr.pixelsPerMetre / Math.cos(tr.pitch * RAD) / tr.cameraDistance;
     const far = Math.hypot(...up.map((x, i) => x * (1 + height / EARTH) - f.cam[i])) * f.radius / tr.cameraDistance;
-    tr.zoom = clamp(tr.zoom + Math.log2(cos(tr.scaleLat(lat)) / cos(tr.scaleLat()) / (tr.flat ? flat : flat + (far - flat) * t)), tr.minZoom, tr.maxZoom);
+    tr.zoom = clamp(tr.zoom + Math.log2(cos(tr.scaleLat(lat)) / cos(tr.scaleLat()) / (tr.flat ? flat : flat + (far - flat) * t)), -99, tr.maxZoom);
     if (!tr.flat) {
         // (The new zoom can draw more of the globe.)
         const now = tr.globeness, bearing = Math.atan2(ahead[0] * Math.cos(a) - ahead[2] * Math.sin(a), ahead[1] * c - (ahead[0] * Math.sin(a) + ahead[2] * Math.cos(a)) * s) / RAD;
@@ -198,6 +198,7 @@ export function land(tr: Transform, lng: number, lat: number, height: number) {
         tr.bearing += turnOf(tr.bearing, bearing) * now;
     }
     tr.lng = lng; tr.lat = lat; tr.elevation = height;
+    tr.zoom = Math.max(tr.zoom, tr.low());
 }
 
 /** The rays of the screen as a 3×3 matrix (columns): the ray through screen pixels x, y is `rays · (x, y, 1)`, not of unit length. */
@@ -272,7 +273,7 @@ export function turnTo(tr: Transform, lng: number, lat: number, px: number, py: 
         if (Math.abs(dl) < 1e-9 && Math.abs(dp) < 1e-9) break;
         tr.lng = ((tr.lng + dl + 540) % 360 + 360) % 360 - 180;
         tr.lat = clamp(tr.lat + dp, -85.051129, 85.051129);
-        if (keepSize) tr.zoom = clamp(zoom0 + sizeZoom(lat0, tr.lat), tr.minZoom, tr.maxZoom);
+        if (keepSize) tr.zoom = clamp(zoom0 + sizeZoom(lat0, tr.lat), tr.low(), tr.maxZoom);
     }
 }
 
@@ -299,7 +300,7 @@ export function zoomAround(tr: Transform, zoom: number, px: number, py: number) 
     const w = Math.max(remap(Math.abs(dLng), 45, 85, 0, 1), horizon) ** 0.25;
     tr.lng = ((tr.lng + diff(tr.lng, toLng) * w) % 360 + 540) % 360 - 180;
     tr.lat = clamp(tr.lat + diff(tr.lat, toLat) * w, -90, 90);
-    tr.zoom = clamp(zoom0 + sizeZoom(lat0, tr.lat), tr.minZoom, tr.maxZoom);
+    tr.zoom = clamp(zoom0 + sizeZoom(lat0, tr.lat), tr.low(), tr.maxZoom);
     tr.constrain();
 }
 
@@ -366,7 +367,7 @@ export function drag(tr: Transform, x0: number, y0: number, x1: number, y1: numb
     // (The caller keeps the center inside the latitudes that the zoom allows: see `constrain`.)
     tr.lat = clamp(lat, -90, 90);
     // (Past the edge of Mercator the radius stays that of 85.05°, so the zoom stays too: see `keepSize` in geo.ts.)
-    tr.zoom = clamp(oldZoom + sizeZoom(oldLat, tr.lat), tr.minZoom, tr.maxZoom);
+    tr.zoom = clamp(oldZoom + sizeZoom(oldLat, tr.lat), tr.low(), tr.maxZoom);
 }
 
 

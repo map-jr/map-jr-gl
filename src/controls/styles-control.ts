@@ -5,7 +5,7 @@ import type {Map} from '../page/map.ts';
 import type {MapDescription, MapInstance, ViewInput} from '../page/host.ts';
 import {createMap} from '../page/host.ts';
 import {cls, ui, type Control} from './controls.ts';
-import {button, group, removeButtons, svg} from './controls-more.ts';
+import {button, group, lowest, removeButtons, svg} from './controls-more.ts';
 import type {StylesOptions, StyleEntry} from '../control-specs.ts';
 import type {StyleSpecification} from '../compat/compat-types.ts';
 import {applySSROverrides} from '../style/style.ts';
@@ -333,7 +333,7 @@ export class StylesControl implements Control {
         const p = this.options.preview, v = instance.state.get().view;
         if (this.fixed()) return {center: p!.center!, zoom: p!.zoom};
         const map = (instance as unknown as {_map: Map})._map, c = map.getContainer(), side = Math.min(c.clientWidth, c.clientHeight);
-        const zoom = side > S ? Math.min(v.zoom, Math.max(v.zoom - Math.log2(side / S), map.getMinZoom())) : v.zoom;
+        const zoom = side > S ? Math.min(v.zoom, Math.max(v.zoom - Math.log2(side / S), lowest(map))) : v.zoom;
         return {center: v.center, zoom, bearing: v.bearing, pitch: v.pitch};
     }
 

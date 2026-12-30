@@ -913,6 +913,40 @@ export default async function globe({page, mode, workerCan}) {
         }, mode);
         check(`[${mode}] the globe: a trackpad pinch at its edge has no step back after a frame with five events, and ends within 0.02 of the zoom of MapLibre GL JS (#5056)`,
             [1, 5].every(n => edgeSteps['jr' + n].down > -0.001 && edgeSteps['jr' + n].end > 1.1 && Math.abs(edgeSteps['jr' + n].end - edgeSteps['ml' + n].end) < 0.02), JSON.stringify(edgeSteps));
+        // The smallest zoom falls with the latitude, so that the smallest planet has one size on the screen, as in MapLibre GL JS
+        // (#5885): each kind of move ends there, and a change to Mercator right after it comes back to the limits of Mercator. (The
+        // button to zoom out is disabled there. In MapLibre GL JS 6.23 it is disabled only at the equator.)
+        const lowest = await page.evaluate(async renderer => {
+            const out = {}, wait = n => new Promise(f => setTimeout(f, n));
+            for (const lib of ['ml', 'jr']) {
+                const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
+                if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:400px;z-index:99'}));
+                const m = new mod.Map({container: el, ...lib !== 'ml' && {renderer}, center: [10, 0], zoom: 1, minZoom: 0, attributionControl: false, style: {version: 8, projection: {type: 'globe'}, sources: {}, layers: [{id: 'bg', type: 'background'}]}});
+                m.addControl(new mod.NavigationControl());
+                await new Promise(r => { m.once('idle', r); setTimeout(r, 15000); });
+                const c = m.getCanvas(), r = c.getBoundingClientRect(), z = () => +m.getZoom().toFixed(3), end = go => new Promise(f => { m.once('moveend', () => f(z())); go(); setTimeout(() => f('no moveend'), 10000); });
+                for (const lat of [0, 30, -60]) {
+                    const o = out[lib + lat] = {}, from = () => m.jumpTo({center: [10, lat], zoom: 0.5});
+                    from(); m.jumpTo({zoom: -3}); o.jump = z();
+                    await wait(100); if (lib !== 'ml') o.off = el.querySelector('.maplibregl-ctrl-zoom-out').disabled;
+                    from(); o.ease = await end(() => m.easeTo({zoom: -3, duration: 100}));
+                    from(); o.fly = await end(() => m.flyTo({center: [40, lat / 2], zoom: -3, duration: 100}));
+                    from(); await wait(300);
+                    for (let still = 0, was; still < 20; still = Math.abs(was - (was = m.getZoom())) < 1e-5 ? still + 1 : 0) {
+                        if (!still) c.dispatchEvent(new WheelEvent('wheel', {bubbles: true, cancelable: true, deltaY: 100.006103515625, deltaMode: 0, clientX: r.left + 200, clientY: r.top + 200}));
+                        await wait(20);
+                    }
+                    o.wheel = z();
+                    from(); m.setMinZoom(1); o.raised = z(); m.setMinZoom(0);
+                    m.jumpTo({center: [10, lat], zoom: -3}); m.setProjection({type: 'mercator'}); await wait(300); o.mercator = z(); m.setProjection({type: 'globe'}); await wait(300);
+                }
+                m.remove(); el.remove();
+            }
+            return out;
+        }, mode);
+        check(`[${mode}] the globe: each kind of move ends at the smallest zoom that MapLibre GL JS has at the latitude, and the button to zoom out is disabled there (#5885)`,
+            [0, 30, -60].every(lat => { const {off, ...jr} = lowest['jr' + lat], ml = lowest['ml' + lat]; return off && Object.keys(ml).every(k => Math.abs(jr[k] - ml[k]) < 0.003); }) && lowest.jr30.jump < -0.2 && lowest['jr-60'].wheel < -0.99, JSON.stringify(lowest));
         // On the open part of the globe the same pinch keeps the place under the pointer, as MapLibre GL JS does: also
         // with a pitch and a bearing. (A change of zoom for the latitude after the turn moved the place by 15 and 21 px.)
         const keptPlace = await page.evaluate(async renderer => {
