@@ -3738,12 +3738,12 @@ export class Map {
                 // Decide what the gesture is once both fingers have moved (events arrive one finger at a time).
                 const [s0, s1] = g.start, moved2 = (k: 0 | 1, at = f) => Math.hypot((k ? at.b : at.a).x - g.start[k].x, (k ? at.b : at.a).y - g.start[k].y), t = came(e);
                 // While one finger rests, the other one makes a pinch after 12 px that zoom or turn the map, when a tilt cannot begin so:
-                // it moves sideways, or the fingers are one above the other (in a whole touch move, where the other finger has had its
-                // event), or it has moved for 100 ms, as in MapLibre GL JS (#5913).
-                const alone = (at: Fingers) => (g.zooming || g.rotating) && Math.max(moved2(0, at), moved2(1, at)) >= 12 && Math.min(moved2(0, at), moved2(1, at)) < 2;
-                g.movedAt ??= t;
+                // it moves sideways, or the fingers are one above the other, or it has moved for 100 ms since its first 2 px, as in
+                // MapLibre GL JS (#5913). (In the last whole touch move, `was`: the event of the finger that seems to rest can still come.)
+                const alone = (g.zooming || g.rotating) && Math.max(moved2(0, was), moved2(1, was)) >= 12 && Math.min(moved2(0, was), moved2(1, was)) < 2;
+                if (Math.max(moved2(0), moved2(1)) >= 2) g.movedAt ??= t;
                 if (g.mode === 'undecided' && g.travel > 8 && ((moved2(0) > 3 && moved2(1) > 3) || g.travel > 40
-                    || alone(f) && (Math.abs(f.mid.x - first.mid.x) > Math.abs(f.mid.y - first.mid.y) || t - g.movedAt >= 100) || Math.abs(s0.y - s1.y) > Math.abs(s0.x - s1.x) && alone(was))) {
+                    || alone && (Math.abs(was.mid.x - first.mid.x) > Math.abs(was.mid.y - first.mid.y) || t - g.movedAt! >= 100 || Math.abs(s0.y - s1.y) > Math.abs(s0.x - s1.x)))) {
                     // Tilt: both fingers travel vertically in the same direction while staying side by side. (Each by 2 px,
                     // as in MapLibre GL JS: the finger whose event comes second has moved less far here, and a slow tilt became a pan.)
                     const da = f.a.y - s0.y, db = f.b.y - s1.y, sideways = Math.abs(f.a.x - s0.x) + Math.abs(f.b.x - s1.x);
