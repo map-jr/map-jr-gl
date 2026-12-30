@@ -953,6 +953,8 @@ export default async function globe({page, mode, workerCan}) {
         const fingers = {
             in: [0.4125, 10, 30, 0], out: [4.5875, 10, 30, 0], turn: [2.5, 10, 30, -72.1927], pan: [2.3934, -0.3975, 36.4513, 0],
             corner: [4.02, 3.6146, 34.1178, 0], all: [3.6789, 7.3424, 26.9689, -34.3775], rest: [3.822, 9.0551, 29.9983, 0],
+            // (Away from the middle, the globe turns about its center until the fingers also zoom, #5914.)
+            away: [2.5, 10, 30, -34.3775], awayZoom: [2.9915, 7.6933, 35.7392, -34.3775],
         };
         const touched = await page.evaluate(async renderer => {
             const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), out = {}, wait = n => new Promise(f => setTimeout(f, n));
@@ -965,6 +967,7 @@ export default async function globe({page, mode, workerCan}) {
             const ways = {
                 in: i => two(200, 200, 170 - 13 * i), out: i => two(200, 200, 40 + 13 * i), turn: i => two(200, 200, 90, 0.14 * i), pan: i => two(150 + 8 * i, 180 + 6 * i, 60),
                 corner: i => two(130, 140, 30 + 6 * i, 0.6), all: i => two(180 + 4 * i, 220 - 3 * i, 50 + 6 * i, 0.1 * i), rest: i => [[160 - 8 * Math.min(i, 5), 200], [240 + 8 * i, 200]],
+                away: i => two(120, 130, 60, 0.1 * i), awayZoom: i => two(120, 130, 60 + 6 * Math.max(0, i - 5), 0.1 * i),
             };
             for (const [name, at] of Object.entries(ways)) {
                 m.jumpTo({center: [10, 30], zoom: 2.5, bearing: 0}); await wait(60);
@@ -1033,7 +1036,7 @@ export default async function globe({page, mode, workerCan}) {
         check(`[${mode}] a pinch where one finger rests from the start keeps its beginning, a late second finger and a slanted pair tilt, and a tap of two fingers zooms out (#5913)`,
             ['globe', 'mercator'].every(type => Object.entries({fast: [3.8785, 0], slow: [3.7515, 0], closer: [2.0747, 0], late: [2.5, 27], tap: [1.5, 0], slant: [2.5, 48.25]}).every(([k, v]) => v.every((n, i) => Math.abs(touched.rests[type][k][i] - n) < 0.01))), JSON.stringify(touched.rests));
         if (mode === 'main') check(`[${mode}] a pinch is drawn in the frame after the touch move, also when one finger rests (#5894)`, /^1{8,}$/.test(touched.lags.alone) && /^1{8,}$/.test(touched.lags.rests), JSON.stringify(touched.lags));
-        check(`[${mode}] the globe: a pinch, a turn and a pan of two fingers end at the camera of MapLibre GL JS, and a pinch about the middle keeps the center (#5894)`,
+        check(`[${mode}] the globe: a pinch, a turn and a pan of two fingers end at the camera of MapLibre GL JS, and a pinch or a turn keeps the center until it zooms away from the middle (#5894, #5914)`,
             Object.entries(fingers).every(([k, v]) => v.every((n, i) => Math.abs(touched[k][i] - n) < 0.01)), JSON.stringify(touched));
         // On the open part of the globe the same pinch keeps the place under the pointer, as MapLibre GL JS does: also
         // with a pitch and a bearing. (A change of zoom for the latitude after the turn moved the place by 15 and 21 px.)

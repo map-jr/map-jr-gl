@@ -54,7 +54,8 @@ export type Command =
     | ({type: 'ease'; duration: number; /** The time of the call on the page (`Date.now()`): the ease starts then and not when the engine handles the command, which a busy worker does late (#4765). Not `performance.timeOrigin` plus a time: each thread fixes its `timeOrigin` at its start (#4524). */ at?: number; around?: [number, number]; easing?: number[] | EasingName; fly?: number[]; /** `preload` of the move, in milliseconds: the camera waits at the start for the tiles of the end view and the coarse tiles of the path of a flight, at most this long (#4114). */ wait?: number; /** The zoom to add to the zoom that the engine has when it starts the ease (the inertia of a pinch, #2812). It replaces `zoom`. */ zoomBy?: number; /** The live point (source and id) that the ease aims at in each frame, for `follow` with the options of `moveTo` (#4586). It does not end the follow. */ chase?: [string, string | number]; /** The ease sets no center and does not end the follow of a live point, which places the center in each frame: a zoom, a turn or a tilt while the camera follows (#4697, #4698). */ keep?: boolean} & CameraOptions)
     /** Moves the map by a screen distance. With `x`, `y` (where the pointer now is) the ground first grabbed stays under the pointer, tilt, terrain and all. */
     | {type: 'pan'; dx: number; dy: number; x?: number; y?: number}
-    | {type: 'zoom'; delta: number; x: number; y: number}
+    /** `turn`: the globe turns by these degrees about its center, and then zooms about the place that was under the point. */
+    | {type: 'zoom'; delta: number; x: number; y: number; turn?: number}
     | {type: 'wheel'; delta: number; x: number; y: number; kind: 'wheel' | 'trackpad'; /** The zoom where a turn that the engine before had begun ends (see `wheel` of the event `camera`). */ target?: number; snap?: number; from?: number; /** The rates that the application set: of a trackpad and of a mouse wheel. */ rates?: [number?, number?]}
     | {type: 'rotate'; delta: number; pitch?: number; roll?: number; x?: number; y?: number}
     | {type: 'fling'; dx: number; dy: number; ms: number; bearing?: number}
@@ -1598,7 +1599,7 @@ export class Engine {
                 this.unadjust();
                 this.centreGiven = false;
                 this.stop();
-                this.zoomAround(tr.zoom + c.delta, c.x, c.y);
+                this.zoomAround(tr.zoom + c.delta, c.x, c.y, c.turn);
                 break;
             case 'wheel': {
                 this.centreGiven = false;
@@ -1951,18 +1952,18 @@ export class Engine {
     /** Sets the view whose tiles are requested early. A newer movement replaces the view of an older one. */
     private aim(to: Transform) { this.target = to; }
 
-    private zoomAround(zoom: number, x: number, y: number) {
+    private zoomAround(zoom: number, x: number, y: number, turn = 0) {
         const tr = this.tr;
         let [lng, lat] = tr.unproject(x, y);
         // A point outside the world of a flat projection has no place: `unproject` gives a point of the edge, which would move the center by up
         // to half a turn at each step of a pinch. As in a drag (reproject.ts), the view zooms about its center then (#2813, #2924).
         // (The globe zooms as MapLibre GL JS does: see `zoomAround` of globe.ts.)
         if (tr.globeness) {
-            if (!tr.flat) return tr.globe!.zoomAround(tr, zoom, x, y);
+            if (!tr.flat) return tr.globe!.zoomAround(tr, zoom, x, y, turn);
             const [sx, sy] = tr.project(lng, lat);
             if (!(Math.hypot(sx - x, sy - y) < 1)) { x = tr.cx; y = tr.cy; [lng, lat] = tr.unproject(x, y); }
         }
-        tr.set(undefined, zoom);
+        tr.set(undefined, zoom, tr.bearing + turn);
         tr.setLocationAt(lng, lat, x, y);
     }
 

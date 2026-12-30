@@ -3536,8 +3536,13 @@ export class Map {
                 // (As in MapLibre GL JS, the place that was under the center of the fingers comes under their new center. On the globe
                 // the pan is the way of the fingers after the zoom.)
                 if (!globe) slide();
-                if (p.zoom) this.post({type: 'zoom', delta: p.zoom, x, y});
-                if (p.turn) postTurn({type: 'rotate', delta: p.turn, ...!p.follow && {x, y}});
+                // As in MapLibre GL JS, the globe turns about its center, and a zoom of the same move then goes about the place that was
+                // under the fingers before the turn (#5914).
+                if (globe && p.zoom && p.turn) postTurn({type: 'zoom', delta: p.zoom, turn: p.turn, x, y});
+                else {
+                    if (p.zoom) this.post({type: 'zoom', delta: p.zoom, x, y});
+                    if (p.turn) postTurn({type: 'rotate', delta: p.turn, ...!globe && !p.follow && {x, y}});
+                }
                 if (globe) slide();
             } finally { send(); }
         };
@@ -3554,7 +3559,7 @@ export class Map {
         };
         const noPanFrame = () => { cancelAnimationFrame(panFrame); panFrame = 0; };
         /** Posts a turn of a gesture, and keeps its number. */
-        const postTurn = (c: Extract<Command, {type: 'rotate'}>) => { this.post(c); this.turned = (c as {seq?: number}).seq!; };
+        const postTurn = (c: Extract<Command, {type: 'rotate' | 'zoom'}>) => { this.post(c); this.turned = (c as {seq?: number}).seq!; };
         /** Ends the drag that `dragPan.disable()` stopped, with no inertia, as MapLibre GL JS does in the next frame. */
         const endPan = () => {
             startPan();
