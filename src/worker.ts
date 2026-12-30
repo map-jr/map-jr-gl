@@ -29,15 +29,18 @@ export {buildTile, earcut, eachPolygon, overlaps, toGL} from './tiles/tile.ts';
 export {decodeVectorTile} from './tiles/mvt.ts';
 export {GEOJSON_LAYER, GEOJSON_PREFIX} from './geo/geo.ts';
 export {VARIANT} from './style/markers.ts';
+import {FIREFOX_WORKER} from './labels/text.ts';
 export {BASELINE, EM, RTL, RUNS, UPRIGHT, graphemes} from './labels/text.ts';
 
 /** One worker script, two roles: a tile parser, or the host of the whole rendering engine. */
-const scope = self as unknown as {onmessage: ((e: MessageEvent) => void) | null; postMessage(m: unknown): void; importScripts(url: string): void; MapJrPart?: {v?: string}};
+const scope = self as unknown as {onmessage: ((e: MessageEvent) => void) | null; postMessage(m: unknown): void; importScripts(url: string): void; MapJrPart?: {v?: string}; MapJrImport?(url: string): Promise<unknown>};
 
 /**
  * Loads a part from the URL that the page gave (`partUrls` in loader.ts). The file is fetched and run from a blob,
  * so that the worker goes on with other tiles while it downloads. Where that is not allowed (no CORS on another origin,
  * a policy without `blob:`), `importScripts` loads it from its URL.
+ *
+ * In Firefox `import()` loads it first, because it does not wait for the page (see `FIREFOX_WORKER`). build.mjs adds the call to the worker file.
  */
 let partUrls: Partial<Record<PartName, string>> = {};
 /**
@@ -56,6 +59,8 @@ const current = () => { const p = scope.MapJrPart; scope.MapJrPart = undefined; 
 const fromUrl = async (partName: PartName) => {
     const code = await fromPage.get(partName)?.code;
     scope.MapJrPart = undefined;
+    const from = code || partUrls[partName];
+    if (from && scope.MapJrImport && FIREFOX_WORKER) try { await scope.MapJrImport(from); return current(); } catch { /* the ways below */ }
     if (code) try { scope.importScripts(trustedScriptURL(code)); return current(); } catch { /* the fetch below */ }
     const url = partUrls[partName];
     if (!url) throw new Error(`[map-jr-gl] E21846 The worker could not load map-jr-gl-worker-${partName}.js, the part of the worker for ${partName}: it has no URL. Set workerUrl to an http(s) URL of map-jr-gl-worker.js.`);

@@ -39,6 +39,37 @@ const beside = async (page, mode, scenario, parts = 1) => {
 const same = (r, ok = true) => ok && JSON.stringify(r.maplibre) === JSON.stringify(r.compat);
 
 export default async function besideMapLibre({page, mode}) {
+    // #5800: on a turned or tilted flat map, a query of a rectangle gives the fills and lines that the rectangle touches, not those of the
+    // box around its ground. The answer at once and the answer of the map agree.
+    {
+        const r = await beside(page, mode, async ({ready, wait, lib}) => {
+            const squares = [], out = {};
+            for (let i = -12; i <= 12; i++) for (let j = -12; j <= 12; j++) {
+                const x = i * 4, y = j * 4;
+                squares.push({type: 'Feature', id: squares.length + 1, properties: {}, geometry: {type: 'Polygon', coordinates: [[[x - 1, y - 1], [x + 1, y - 1], [x + 1, y + 1], [x - 1, y + 1], [x - 1, y - 1]]]}});
+            }
+            const lines = {type: 'FeatureCollection', features: squares.filter((_, i) => !(i % 7)).map(f => ({...f, geometry: {type: 'LineString', coordinates: f.geometry.coordinates[0].slice(0, 3)}}))};
+            const m = await ready({style: {version: 8, sources: {s: {type: 'geojson', data: {type: 'FeatureCollection', features: squares}}, l: {type: 'geojson', data: lines}}, layers: [
+                {id: 'f', type: 'fill', source: 's'}, {id: 'moved', type: 'fill', source: 's', paint: {'fill-translate': [15, 0], 'fill-opacity': 0.3}},
+                {id: 'w', type: 'line', source: 'l', paint: {'line-width': 20, 'line-offset': 10}}]}});
+            const boxes = {all: [[0, 0], [400, 300]], part: [[150, 100], [250, 200]], top: [[50, 0], [200, 160]], thin: [[120, 40], [120, 260]], point: [130, 170]};
+            for (const [bearing, pitch] of [[30, 0], [45, 60], [90, 80]]) {
+                m.jumpTo({bearing, pitch});
+                await new Promise(done => { m.once('idle', done); setTimeout(done, 20000); });
+                for (const [name, box] of Object.entries(boxes)) {
+                    const ids = found => ['f', 'moved', 'w'].map(id => [...new Set(found.filter(f => f.layer.id === id).map(f => f.id))].sort((a, b) => a - b).join()).join('/');
+                    const answer = m.queryRenderedFeatures(box);
+                    const drawn = ids(await answer);
+                    out[`${bearing} ${pitch} ${name}`] = drawn;
+                    // (The compat entry has some answers at once: they are the same.)
+                    if (lib !== 'ml' && answer.length && ids(answer) !== drawn) out[`${bearing} ${pitch} ${name} at once`] = ids(answer);
+                }
+            }
+            return out;
+        });
+        const wrong = typeof r.compat === 'string' || typeof r.maplibre === 'string' ? [r.compat, r.maplibre] : Object.keys({...r.maplibre, ...r.compat}).filter(k => r.maplibre[k] !== r.compat[k]).map(k => `${k}: ${r.compat[k]} (MapLibre GL JS ${r.maplibre[k]})`);
+        check(`${mode}: a rectangle on a turned or tilted map finds the fills and lines that MapLibre GL JS finds (#5800)`, !wrong.length, wrong.slice(0, 6).join('; '));
+    }
     // #5481: `animate: false` moves the camera during the call, whatever `duration` says, and each method takes it.
     {
         const r = await beside(page, mode, async ({ready}) => {

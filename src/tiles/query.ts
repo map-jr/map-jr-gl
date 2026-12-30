@@ -37,8 +37,11 @@ export interface TileQuery {
     sourceLayers?: string[];
     filter?: unknown;
     geometry?: boolean;
-    /** A rectangle in tile units to search, in place of the position. */
-    box?: [number, number, number, number];
+    /**
+     * A rectangle in tile units to search, in place of the position. On a turned or tilted map, the first four numbers
+     * are the box around the ground of the rectangle of the screen, and the rest are the corners of that ground (x, y).
+     */
+    box?: number[];
     /** Several questions in one pass: for each, a style layer's name, source layer, filters and tolerance in tile units. */
     sets?: QuerySet[];
 }
@@ -117,10 +120,7 @@ export const tileShift = (tr: Transform, s: QuerySet): [number, number] | undefi
 };
 
 /** The rectangle of a tile (in tile units) that a set is tested with: moved back by its shift in pixels, as MapLibre GL JS does. */
-export const shiftBox = (box: number[], move: number[] | undefined, scale: number): [number, number, number, number] => {
-    const [x, y] = move ? [move[0] * scale, move[1] * scale] : [0, 0];
-    return [box[0] - x, box[1] - y, box[2] - x, box[3] - y];
-};
+export const shiftBox = (box: number[], move: number[] | undefined, scale: number): number[] => move ? box.map((v, i) => v - move[i & 1] * scale) : box;
 
 /**
  * How many pixels of the screen the tiles under a rectangle grow by for a set that is drawn moved: its shift, which on a
@@ -174,6 +174,22 @@ function segmentDistSq(px: number, py: number, ax: number, ay: number, bx: numbe
     return (px - ax - t * dx) ** 2 + (py - ay - t * dy) ** 2;
 }
 
+/** True if the segment a-b is at most the square root of `r2` from the convex area whose corners are `q` from number 4 on. */
+function segmentNearArea(ax: number, ay: number, bx: number, by: number, q: number[], r2: number) {
+    let left = false, right = false;
+    for (let i = 4, j = q.length - 2; i < q.length; j = i, i += 2) {
+        const x = q[j], y = q[j + 1], u = q[i], v = q[i + 1];
+        const a = (u - x) * (ay - y) - (v - y) * (ax - x), b = (u - x) * (by - y) - (v - y) * (bx - x);
+        const c = (bx - ax) * (y - ay) - (by - ay) * (x - ax), d = (bx - ax) * (v - ay) - (by - ay) * (u - ax);
+        if (a * b < 0 && c * d < 0) return true;
+        if (Math.min(segmentDistSq(ax, ay, x, y, u, v), segmentDistSq(bx, by, x, y, u, v), segmentDistSq(u, v, ax, ay, bx, by)) <= r2) return true;
+        if (a > 0) left = true;
+        if (a < 0) right = true;
+    }
+    // (The point a is in the area: it is on the same side of each edge.)
+    return left !== right;
+}
+
 /** True if the segment a-b touches the rectangle. */
 function segmentInBox(ax: number, ay: number, bx: number, by: number, x0: number, y0: number, x1: number, y1: number) {
     if ((ax >= x0 && ax <= x1 && ay >= y0 && ay <= y1) || (bx >= x0 && bx <= x1 && by >= y0 && by <= y1)) return true;
@@ -194,13 +210,13 @@ export function fromWorld(P: Proj, found: QueriedFeature[]) {
 export function touches(type: number, c: number[], ends: number[], px: number, py: number, radius: number, box?: number[]): boolean {
     const r2 = radius * radius, x0 = box ? box[0] - radius : 0, y0 = box ? box[1] - radius : 0, x1 = box ? box[2] + radius : 0, y1 = box ? box[3] + radius : 0;
     // For a box, "inside" asks if one corner of the box is in the polygon: that finds a polygon that contains the whole box.
-    const qx = box ? box[0] : px, qy = box ? box[1] : py;
+    const area = box && box.length > 4 ? box : undefined, qx = area ? area[4] : box ? box[0] : px, qy = area ? area[5] : box ? box[1] : py;
     const lo = box ? y0 : py - radius, hi = box ? y1 : py + radius;
     let inside = false, start = 0;
     for (const end of ends) {
         if (type === 1) {
             const x = c[start * 2], y = c[start * 2 + 1];
-            if (box ? x >= x0 && x <= x1 && y >= y0 && y <= y1 : (x - px) ** 2 + (y - py) ** 2 <= r2) return true;
+            if (box ? x >= x0 && x <= x1 && y >= y0 && y <= y1 && (!area || segmentNearArea(x, y, x, y, area, r2)) : (x - px) ** 2 + (y - py) ** 2 <= r2) return true;
         } else {
             for (let i = start, j = type === 3 ? end - 1 : start; i < end; j = i++) {
                 const ay = c[j * 2 + 1], by = c[i * 2 + 1];
@@ -208,7 +224,7 @@ export function touches(type: number, c: number[], ends: number[], px: number, p
                 // water of a tile has thousands of them.)
                 if (ay < lo && by < lo || ay > hi && by > hi) continue;
                 const ax = c[j * 2], bx = c[i * 2];
-                if (i !== j && (box ? segmentInBox(ax, ay, bx, by, x0, y0, x1, y1) : segmentDistSq(px, py, ax, ay, bx, by) <= r2)) return true;
+                if (i !== j && (box ? segmentInBox(ax, ay, bx, by, x0, y0, x1, y1) && (!area || segmentNearArea(ax, ay, bx, by, area, r2)) : segmentDistSq(px, py, ax, ay, bx, by) <= r2)) return true;
                 // Even-odd crossing test over all rings handles holes and multi-polygons alike.
                 if (type === 3 && (ay > qy) !== (by > qy) && qx < (bx - ax) * (qy - ay) / (by - ay) + ax) inside = !inside;
             }
@@ -565,12 +581,12 @@ function groundIn(tr: Transform, box: number[]): number[][] {
     const {cp, sp, d, ppm} = tr.terms, [low, high] = (tr.groundRange ?? [tr.ground, tr.ground]).map(h => d * cp - (h - tr.elevation) * ppm);
     // (Farther than the map draws: the tiles that are asked are those of the view.)
     const far = 1e3, line = sp ? (low / far - d * cp) / sp : -Infinity;
-    let rays = raysOf(tr, box);
-    // (A side of the rectangle that crosses the line where the lowest ground is that far has a line of sight there too.)
-    for (let i = 0; i < 4; i++) {
-        const a = rays[i], b = rays[(i + 1) % 4];
-        if (a[1] < line !== b[1] < line) rays.push([a[0] + (b[0] - a[0]) * (line - a[1]) / (b[1] - a[1]), line]);
-    }
+    // (A side of the rectangle that crosses the line where the lowest ground is that far has a line of sight there too.
+    // It stands between the corners of that side: without terrain the points then go around the ground.)
+    let rays = raysOf(tr, box).flatMap((a, i, all) => {
+        const b = all[(i + 1) % 4];
+        return a[1] < line !== b[1] < line ? [a, [a[0] + (b[0] - a[0]) * (line - a[1]) / (b[1] - a[1]), line]] : [a];
+    });
     // (Flat ground is only on one side of that line: below it, or above it when the camera is under the ground.)
     if (!tr.heightAt) rays = rays.filter(r => low < 0 ? r[1] <= line : r[1] >= line);
     // (At `t` a line of sight is t * d deep in the view and `t * down` below the camera.)
@@ -648,16 +664,19 @@ export function tilesUnderBox(tr: Transform, box: number[], src: {minzoom: numbe
         for (let i = 0; i <= nx; i++) for (let j = 0; j <= ny; j++) { const [lng, lat] = tr.unproject(x0 + (x1 - x0) * i / nx, y0 + (y1 - y0) * j / ny); c.push([tr.proj.x(lng, lat), tr.proj.y(lng, lat)]); }
         return around(c);
     };
-    const [west, east, north, south] = area(box), out: {z: number; x: number; y: number; box: [number, number, number, number]; scale: number}[] = [];
+    const [west, east, north, south] = area(box), out: {z: number; x: number; y: number; box: number[]; scale: number}[] = [];
     // (A reach without a bound, as a query of all features has, chooses no more tiles. A pad is at most the canvas and
     // one tile, as in `pitchedCircles`.)
     pad = pad < Infinity ? Math.min(pad, Math.max(tr.width, tr.height) + 512 * 2 ** (tr.zoom % 1)) : 0;
     const grown = [box[0] - pad, box[1] - pad, box[2] + pad, box[3] + pad], ground = terrain ? groundIn(tr, grown) : [], [left, right, top, bottom] = !pad || terrain ? [west, east, north, south] : tr.pitch && !tr.globeness ? wider(area(grown), pad) : area(grown);
+    // (On a turned or tilted map the ground of a rectangle is not the box around it: a tile tests with the ground too. A
+    // point keeps its box, and the circles of a tilted map are tested on the screen afterwards.)
+    const corners = !terrain && !tr.globeness && !circles && (tr.bearing || tr.pitch || tr.roll) && (box[0] < box[2] || box[1] < box[3]) ? groundIn(tr, box) : [];
     const asked = new Set<string>();
     for (const {z, x, y, w, key} of coverOf(tr, src, lod)) {
         const n = 2 ** z, scale = EXTENT / (512 * 2 ** (tr.zoom - z));
         /** `tx`: the column of the tile in the world of the rectangle. `all`: the tile gives its features of all longitudes. */
-        const add = (tx: number, all?: boolean) => out.push({z, x, y, scale, box: [all ? -EXTENT : (west * n - tx) * EXTENT, (north * n - y) * EXTENT, all ? 2 * EXTENT : (east * n - tx) * EXTENT, (south * n - y) * EXTENT]});
+        const add = (tx: number, all?: boolean) => out.push({z, x, y, scale, box: [all ? -EXTENT : (west * n - tx) * EXTENT, (north * n - y) * EXTENT, all ? 2 * EXTENT : (east * n - tx) * EXTENT, (south * n - y) * EXTENT, ...corners.flatMap(([cx, cy]) => [(cx * n - tx) * EXTENT, (cy * n - y) * EXTENT])]});
         if (terrain) { if (meets(ground, [x / n + w, y / n, (x + 1) / n + w, (y + 1) / n])) add(x + w * n); continue; }
         if (y < Math.min(Math.floor(top * n), n - 1) || y > Math.floor(bottom * n)) continue;
         const x0 = Math.floor(left * n), x1 = Math.floor(right * n);

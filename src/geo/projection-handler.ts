@@ -32,7 +32,7 @@ const scriptURL = (url: string) => {
 };
 /**
  * `import()` of a URL. No module of src/ has the call, because this module is also in files of the page, and webpack reads an
- * `import()` of a variable there as an import of the whole folder. build.mjs adds the call to the file of the worker's part, as
+ * `import()` of a variable there as an import of the whole folder. build.mjs adds the call to the worker file, as
  * `MapJrImport` (#5473). Where it is missing (the worker of the standalone build), a script made at run time has it.
  */
 const importModule = (url: string) => {

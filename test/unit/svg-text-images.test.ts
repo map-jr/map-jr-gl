@@ -3,7 +3,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {EngineTransform as Transform} from '../../src/geo/engine-transform.ts';
 import {renderSVG} from '../../src/server/svg.ts';
-import {EstimateShaper, EM, lineMiddle} from '../../src/labels/text.ts';
+import {BASELINE, EstimateShaper, EM, lineMiddle} from '../../src/labels/text.ts';
 
 test('renderToSVG draws images inside format text', () => {
     const tr = new Transform(); tr.width = 200; tr.height = 100; tr.set([0, 0], 2, 0, 0);
@@ -22,4 +22,34 @@ test('renderToSVG draws images inside format text', () => {
     assert.ok(Math.abs(x + w - (100 + line.width / 2 * k + 1)) < 0.1, `the image ends one pixel after the line: x ${x}, line ends at ${100 + line.width / 2 * k}`);
     // (Its middle is 5 units above the middle of its line plus its `dy`, and 3 pixels lower, as the map puts it; #4039.)
     assert.ok(Math.abs(y + h / 2 - (50 + (lineMiddle(shaped, 0) + line.glyphs!.at(-1)!.dy! - 5) * k + 3)) < 0.1, `the image is on the line as the map puts it: ${y + h / 2}`);
+});
+
+/** The place of an image of font-scale 2 in the SVG, at text-size 40: in a label at a point, and in the same text along a line that is straight and level, whose glyphs start where those of the label at the point do. */
+function places(): {point: number[]; line: number[]} {
+    const tr = new Transform(); tr.width = 400; tr.height = 200; tr.set([0, 0], 2, 0, 0);
+    const shaper = new EstimateShaper();
+    shaper.images = () => ({width: 20, height: 10, pixelRatio: 1});
+    const shaped = shaper.shape('Exit\uE000arrow\uE001', '400\u0000Noto Sans', 10, 0, 1.2, 40), size = 40, k = size / EM, line = shaped.lines[0], n = line.chars.length;
+    // (The image with the font-scale 2 of a section, as `markStyles` gives it.)
+    line.glyphs = line.glyphs!.map((g, i) => i < n - 1 ? g : {...g, scale: 2});
+    const src = {font: '400\u0000Noto Sans', haloWidth: 0, halo: [0, 0, 0, 0], color: [0, 0, 0, 1], spacing: 0, justify: 0, rotate: 0};
+    const images = new Map([['arrow', {svg: '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="10"/>', width: 20, height: 10}]]);
+    let pen = -line.width / 2 * k;
+    const curve = line.advances.flatMap(a => { const x = pen; pen += a * k; return [x, (lineMiddle(shaped, 0) + BASELINE * EM) * k, 0]; });
+    const [point, along] = [{}, {curve}].map(extra => {
+        const label = {x: 200, y: 100, angle: 0, size, shaped, src, key: 'k', layer: 'l', tile: 't', ax: 200, ay: 100, depth: 1, opacity: 1, ...extra};
+        const svg = renderSVG({tr, layers: [], items: new Map(), labels: [label as any], images, fontFamily: 'sans-serif'});
+        return /<use href="#i0" x="([\d.-]+)" y="([\d.-]+)"/.exec(svg)!.slice(1).map(Number);
+    });
+    return {point, line: along};
+}
+
+test('renderToSVG draws an image inside text along a line at the height of the map (#5936)', () => {
+    const {point, line} = places();
+    assert.ok(Math.abs(line[1] - point[1]) < 0.1, `y ${line[1]} along a line and ${point[1]} at a point`);
+});
+
+test('renderToSVG draws an image inside text along a line as far along as the map (#5939)', () => {
+    const {point, line} = places();
+    assert.ok(Math.abs(line[0] - point[0]) < 0.1, `x ${line[0]} along a line and ${point[0]} at a point`);
 });
