@@ -3947,8 +3947,8 @@ export class Map {
             // in MapLibre GL JS, they end in the next frame, after `dragend` when both fingers lift in this one.)
             if (gesture && gesture.mode !== 'undecided' && pointers.size === 1 && this.dragged) axesFrame = requestAnimationFrame(() => { axesFrame = 0; if (pointers.size === 1 && this.dragging && !this.removed) this.endAxes(); });
             if (gesture) {
-                // Two fingers down and up again quickly, without moving: zoom out.
-                if (gesture.mode === 'undecided' && !gesture.three && came(e) - gesture.t0 < 300 && gesture.travel < 12 && this.touchZoomRotate.isEnabled()) this.actOn(e, () => zoomStep(-1, gesture!.mid.x, gesture!.mid.y));
+                // Two fingers down and up again quickly, without moving: zoom out. (A touch that the browser cancels is no tap; #5960.)
+                if (e.type === 'pointerup' && gesture.mode === 'undecided' && !gesture.three && came(e) - gesture.t0 < 300 && gesture.travel < 12 && this.touchZoomRotate.isEnabled()) this.actOn(e, () => zoomStep(-1, gesture!.mid.x, gesture!.mid.y));
                 lastMid = gesture.mid; lastFollow = !!gesture.follow;
                 gesture = null;
                 pinched = true;
@@ -3975,8 +3975,8 @@ export class Map {
             this.dragging = false;
             // (A move that the engine has not reported yet gets its `move` here, so that `drag` follows a `move`, #2157.)
             lastDrag(e);
-            // (A second touch that the browser took for a scroll of the page is no double tap.)
-            if (e.type === 'pointercancel' && moved > 3) tapDrag = null;
+            // (A second touch that the browser cancels, also for a scroll of the page, is no double tap; #5960.)
+            if (e.type !== 'pointerup') tapDrag = null;
             if (tapDrag) {
                 // (In MapLibre GL JS a double tap that zooms cancels its second `click` and the `dblclick`. The browser sends both when the
                 // tap does not zoom, or when a listener took the first touch, #5504.)
