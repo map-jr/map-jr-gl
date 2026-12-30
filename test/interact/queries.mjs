@@ -1,10 +1,18 @@
 // The checks of queryRenderedFeatures and querySourceFeatures of circles, lines and fills, sparse vector tiles,
 // GeoJSON clusters. test/interact.mjs runs them in each renderer, on the page of the demo (see
 // docs/development.md).
-import {browser, check} from './setup.mjs';
+import {browser, check, idle} from './setup.mjs';
 
 export default async function queries({page, mode}) {
     // queryRenderedFeatures, as in MapLibre but with a promise: at a point, in a box, and with a list of layers.
+    // (The second point is 0.01° to the east and must be on the screen, so the check sets its view and puts back the
+    // one that the areas before it left; #5760.)
+    const left = await page.evaluate(() => {
+        const m = window.map, c = m.getCenter(), view = {center: [c.lng, c.lat], zoom: m.getZoom(), bearing: m.getBearing(), pitch: m.getPitch()};
+        m.jumpTo({center: [-74.0065, 40.7085], zoom: 14.3, bearing: 0, pitch: 0});
+        return view;
+    });
+    await idle(page);
     const rendered = await page.evaluate(async () => {
         const m = window.map, c = m.getCenter(), p = m.project(c);
         m.addSource('asked', {type: 'geojson', data: {type: 'FeatureCollection', features: [
@@ -26,6 +34,7 @@ export default async function queries({page, mode}) {
         m.removeSource('asked');
         return out;
     });
+    await page.evaluate(view => window.map.jumpTo(view), left);
     check(`[${mode}] queryRenderedFeatures: a point, a box, all layers (top layer first), a filter; querySourceFeatures; a layer removed during a query`,
         rendered.removed === 0 && rendered.noLayer === 0 && rendered.point.join() === '7' && rendered.layer === 'asked' && rendered.geometry === 'Point' && rendered.box.join() === '7,8' && rendered.all > 10 && rendered.top === 'asked' && rendered.filtered.join() === '8' && rendered.source === 2, JSON.stringify(rendered));
 
