@@ -48,8 +48,11 @@ test('the lines of two contour tiles meet at the edge of the bounds, with a miss
 });
 
 test('bounds around the world, bounds that are not four numbers and no bounds leave out no tile', async () => {
-    for (const b of [[-180, -90, 180, 90], [-180, -85.0511, 180, 85.0511], undefined, null, [1, 2], ['a', 'b', 'c', 'd'], 'here', 5]) {
-        const cfg = (await source(b)).contour!;
+    const world = [[-180, -90, 180, 90], [-180, -85.0511, 180, 85.0511]];
+    for (const b of [...world, undefined, null, [1, 2], ['a', 'b', 'c', 'd'], ['7', '40', '8', '41'], [null, null, null, null], 'here', 5]) {
+        const {bounds, contour} = await source(b), cfg = contour!;
+        // (The engine asks for no contour tile outside the `bounds` of the source, so bounds that cannot be read are not passed on.)
+        assert.deepEqual(bounds, world.includes(b as number[]) ? b : undefined, String(b));
         assert.deepEqual((await lines(cfg, 15, 0, 1605)).asked, ['14/0/802', '14/0/803', '14/16383/802', '14/16383/803'], String(b));
     }
 });
