@@ -320,8 +320,8 @@ Keep out of: `src/compat/compat-map.ts` (another worker, #7).
     fix is clearly above zero.
   - The run of the merge queue passes. Read it after the merge, and reopen the issue when the check fails again.
   - The labels `run: interact` and `run: host` (#4417) run the browser jobs of the check on the pull request. Ask for
-    three runs of the job of the check: add the label, wait for the run (the label is removed when it starts), and add it
-    again.
+    three runs of the job of the check: add the label, wait until the workflow has removed it (when the run starts),
+    and add it again. The runs run beside each other.
 - **`Fixes #N` closes the issue at the merge, also when a part is left.** After each merge, check the state of the
   issue, and reopen it with a body that says what is left (#532, #555 and #637 on 2026-11-17).
 - **Turn on auto-merge for one pull request in each command.** A loop that merged two pull requests in one command
