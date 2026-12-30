@@ -61,6 +61,13 @@ for (const [name, has] of Object.entries(cases)) test(`contours: the lines meet 
     }
 });
 
+test('contours: the lines of two tiles meet at their corner on the first and the last row of the world', async () => {
+    for (const z of [14, 15]) for (const y of [0, 2 ** z - 1]) {
+        const x0 = 402 * 2 ** (z - 14), tiles = await Promise.all(Array.from({length: 12}, (_, i) => lines(() => true, z, x0 - 6 + i, y)));
+        for (let i = 1; i < tiles.length; i++) assert.deepEqual(ends(tiles[i]!, 0, 0), ends(tiles[i - 1]!, 0, E), `${z}/${x0 - 6 + i}/${y}`);
+    }
+});
+
 test('contours: a line has no step where it goes from one zoom of the elevation to a lower one', async t => {
     P = 256;
     t.after(() => { P = 64; });

@@ -249,12 +249,13 @@ export async function contourTile(cfg: ContourConfig, z: number, x: number, y: n
             out[i] = v;
         }
         if (own) {
-            // A tile whose request failed, or a row past the first or last row of the world: the edge pixels of this tile
-            // stand in. (Next to a missing tile, such a row has no heights, so that two contour tiles read the same there.)
+            // For a tile whose request failed, the edge pixels of this tile stand in, and for a row past the first or last
+            // row of the world, the pixels of that row. (Next to a missing tile, such a row has no heights, so that two contour tiles read the same there.)
             const within = (v: number, o: number) => Math.max(o * P, Math.min((o + 1) * P - 1, v));
             const standsIn = (x: number, y: number) => { out[(y - py) * N + x - px] = out[(within(y, own[1]) - py) * N + within(x, own[0]) - px]; };
             for (const c of have) if (c.t === undefined) for (let y = Math.max(py, c.y); y < Math.min(py + N, c.y + P); y++) for (let x = Math.max(px, c.x); x < Math.min(px + N, c.x + P); x++) standsIn(x, y);
-            if (!gone.length) for (let y = py; y < py + N; y++) if (y < 0 || y >= 2 ** l * P) for (let x = px; x < px + N; x++) standsIn(x, y);
+            // (In the row at the edge of the world, each column keeps its own pixel, so that two contour tiles read the same past it.)
+            if (!gone.length) for (let y = py; y < py + N; y++) if (y < 0 || y >= 2 ** l * P) for (let x = px; x < px + N; x++) out[(y - py) * N + x - px] = out[(within(y, own[1]) - py) * N + x - px];
         }
         return out;
     };
