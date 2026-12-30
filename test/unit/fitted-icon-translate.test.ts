@@ -308,3 +308,13 @@ test('a fitted icon with text-rotate or icon-rotate has one place on a flat and 
         near(tilted.icon!.x, flat.icon!.x, `${what}: x at pitch 1`); near(tilted.icon!.y, flat.icon!.y, `${what}: y at pitch 1`);
     }
 });
+
+test('a fitted icon with an icon-size of 0 has no size, and its text shows as without an icon (#5769)', () => {
+    for (const pitch of [0, 60]) for (const layout of [{'text-anchor': 'left'}, list, {...laid, ...list}, {'icon-text-fit': 'width'}]) for (const size of [0, ['interpolate', ['linear'], ['zoom'], z, 0, z + 1, 1]]) {
+        const what = `${JSON.stringify({...layout, size})}, pitch ${pitch}`, {p} = place({...layout, 'icon-size': size}, {}, pitch), {p: other} = place({...layout, 'icon-text-fit': 'none'}, {}, pitch);
+        assert.ok(p.shaped, `${what}: the text shows`);
+        assert.deepEqual([p.x, p.y, p.size], [other.x, other.y, other.size], `${what}: the text`);
+        assert.deepEqual([p.icon!.w, p.icon!.h], [0, 0], `${what}: the size of the icon`);
+        assert.ok(p.iconBox!.every(Number.isFinite), `${what}: the box of the icon: ${p.iconBox}`);
+    }
+});

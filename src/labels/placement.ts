@@ -1079,7 +1079,8 @@ function iconAt(S: IconInput, fit: string, tx: number, ty: number, w: number, h:
     let iy = ay + ic.offset[1] * isize + away(ic.anchor, ih, 0, true);
     let gx: number[] | undefined, gy: number[] | undefined;
     const c = meta.content;
-    if (fit !== 'none' || c && ic.fit !== 'none') {
+    // (At an `icon-size` of 0 the icon has no size to fit, and its text shows without it: #5769.)
+    if (isize && (fit !== 'none' || c && ic.fit !== 'none')) {
         // Stretch the icon around the text, e.g. a road shield around its number. Only the image's
         // stretch ranges grow; its content box ends up around the padded text. As in MapLibre, the
         // icon's own anchor is not used: an axis that is not fitted has the size of the icon, centered on the text. The

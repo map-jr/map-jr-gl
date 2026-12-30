@@ -1645,6 +1645,9 @@ async function symbolOffsets(mode) {
         ['fitted, both turn, one-sided padding', {...ground, ...fit, 'text-anchor': 'center', 'icon-text-fit-padding': [0, 60, 0, 0], 'icon-rotate': 20}, {}, undefined, [0], {bearing: 30}]]);
     await offsetPictures(mode, 'a fitted icon with text-rotate or icon-rotate looks (#5778)', 6,
         ['text-rotate', 'icon-rotate'].map(name => [`fitted, ${name}`, {...fit, 'text-anchor': 'center', [name]: 30, 'text-offset': [4, 0]}, {}, undefined, [0, 1, 50]]));
+    // (The text shows, and no icon: `iconAt`.)
+    await offsetPictures(mode, 'the text of a fitted icon with an icon-size of 0 looks (#5769)', 6,
+        [['fixed anchor', {...fit, 'icon-size': 0}], ['list of anchors', {...list, 'icon-size': 0}], ['0 at this zoom', {...fit, 'icon-size': ['interpolate', ['linear'], ['zoom'], 4, 0, 6, 1]}]]);
 }
 
 /**
