@@ -8853,6 +8853,50 @@ for (const renderer of renderers) {
         const allOn = {moved: await dragMoved(), zoomed: await wheelZoomed()};
         check(`[${renderer}] interactive: {scrollZoom: false} stops the wheel and keeps the drag, {dragPan: false} stops the drag and keeps the wheel, and {} turns every gesture on (#2412)`,
             noWheel.moved && !noWheel.zoomed && noWheel.grab && !noDrag.moved && noDrag.zoomed && allOn.moved && allOn.zoomed, JSON.stringify({noWheel, noDrag, allOn}));
+        // Two opposite turns of the wheel in one task are no turn: the map gets idle and draws no more frames. During the ease of an earlier turn they leave its target as it is (#5681).
+        const opposite = await page.evaluate(async renderer => {
+            const wait = ms => new Promise(r => setTimeout(r, ms)), out = {};
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px;z-index:1000'}));
+            const m = window.t.lib.createMap(el, {renderer, attribution: false, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}, initialView: {center: [0, 0], zoom: 3}});
+            await m.once('idle');
+            let seen = [], renders = 0;
+            for (const type of ['movestart', 'moveend']) m.listen(type, () => seen.push(type));
+            m.listen('render', () => renders++);
+            const zoom = () => m.state.get().view.zoom, turn = (...deltas) => { for (const deltaY of deltas) el.querySelector('canvas').dispatchEvent(new WheelEvent('wheel', {bubbles: true, cancelable: true, clientX: 200, clientY: 100, deltaY})); };
+            // (At rest: idle, and no frame in 500 ms. The fault drew frames until the next turn.)
+            const rest = async () => { for (let i = 0; i < 20; i++) { await wait(300); renders = 0; await wait(500); if (!renders && m.state.get().idle) return true; } return false; };
+            const run = async act => {
+                m.moveTo({zoom: 3, animate: false});
+                const ready = await rest();
+                seen = [];
+                await act();
+                return {ready, rest: await rest(), starts: seen.filter(t => t === 'movestart').length, ends: seen.filter(t => t === 'moveend').length, zoom: +zoom().toFixed(4)};
+            };
+            for (const [kind, d] of [['wheel', 100.006103515625], ['trackpad', 2]]) {
+                const usual = await run(() => turn(-d)), pair = await run(() => turn(-d, d));
+                seen = [];
+                turn(-d);
+                out[kind] = {usual, pair, after: {rest: await rest(), starts: seen.filter(t => t === 'movestart').length, ends: seen.filter(t => t === 'moveend').length, zoom: +zoom().toFixed(4)}};
+            }
+            // (On a busy machine the ease of 200 ms can end before the engine gets the pair, which is then a second movement: the gesture is made again.)
+            for (let i = 0, late = true; late && i < 10; i++) {
+                out.during = await run(async () => {
+                    const moved = m.once('zoom'), at = performance.now();
+                    turn(-100.006103515625);
+                    await moved;
+                    late = performance.now() - at > 100;
+                    turn(-100.006103515625, 100.006103515625);
+                });
+                late ||= out.during.starts === 2 && out.during.ends === 2;
+                out.during.late = late;
+            }
+            m.destroy(); el.remove();
+            return out;
+        }, renderer);
+        check(`[${renderer}] two opposite turns of the wheel in one task fire as many moveend as movestart, the map gets idle and draws no more frames, a turn after them zooms as usual, and an ease under way reaches its target with one moveend (#5681)`,
+            [opposite.wheel, opposite.trackpad].every(({usual, pair, after}) => pair.ready && pair.rest && pair.starts === pair.ends && pair.zoom === 3
+                && [usual, after].every(r => r.rest && r.starts === 1 && r.ends === 1) && usual.zoom > 3.01 && after.zoom === usual.zoom)
+            && opposite.during.rest && !opposite.during.late && opposite.during.starts === 1 && opposite.during.ends === 1 && opposite.during.zoom === opposite.wheel.usual.zoom, JSON.stringify(opposite));
         // (The wheel zoomed the map in and the drags moved it: later checks start from the view of before.)
         await page.evaluate(v => { const t = window.t; t.host.update(t.spec = {...t.spec, interactive: undefined}); t.host.moveTo({center: v.center, zoom: v.zoom, bearing: v.bearing, pitch: v.pitch, animate: false}); }, viewBefore);
         await page.waitForTimeout(800);
