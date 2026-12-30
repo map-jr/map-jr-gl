@@ -1391,6 +1391,39 @@ export default async function compatApi({page, mode, errors, canWorker, workerCa
     await page.unroute('**/test-5862/bad.svg*', bad);
     check(`[${mode}] compat: after removeImage() of an image that was asked for, styleimagemissing and the resolver are asked for it once again, and not while it is added again (#5862)`,
         JSON.stringify(again) === JSON.stringify({first: 'pin #00ff00', 'given by the listener': 'pin #00ff00', gone: 'pin #ffffff', 'added later': ' #00ff00', 'added again, still loads': ' #0000ff', resolver: ' #00ff00', asked: 1, 'given again': ' #0000ff 0', template: ' #ff00ff 0', 'load fails': ' #00ff00 1', 'load fails, none given': 'pin #ffffff 1'}), JSON.stringify(again));
+    // #5790: `load` and `idle` wait for the answer of the resolver of missing images, as in MapLibre GL JS, and at most 10 s, which has no
+    // counterpart there. The maps are on the page together, so that each shows that it waits only for its own resolver.
+    const waited = await page.evaluate(async mode => {
+        const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), wait = ms => new Promise(res => setTimeout(res, ms));
+        const pixels = {width: 8, height: 8, data: new Uint8ClampedArray(256).fill(255)};
+        const style = (...names) => ({version: 8, sources: {spot: {type: 'geojson', data: {type: 'Point', coordinates: [0, 0]}}},
+            layers: names.map(name => ({id: name, type: 'symbol', source: 'spot', layout: {'icon-image': name, 'icon-allow-overlap': true}}))});
+        const run = async (first, resolver, next) => {
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:0;top:0;width:200px;height:150px'})), log = [];
+            const m = new mod.Map({container: el, renderer: mode, attributionControl: false, center: [0, 0], zoom: 1, style: first});
+            const idle = () => new Promise(res => { m.once('idle', () => res()); setTimeout(() => { log.push('no idle in 30 s'); res(); }, 30000); });
+            for (const type of ['load', 'idle', 'error']) m.on(type, () => log.push(type));
+            m.on('styleimagemissing', e => log.push(`missing ${e.id}`));
+            m.setMissingStyleImageResolver(async name => { await resolver(name, m); log.push(`answer ${name}`); });
+            await idle();
+            if (next) { log.push('setStyle'); m.setStyle(next); await idle(); }
+            const out = log.join(', ');
+            m.remove(); el.remove();
+            return out;
+        };
+        const add = async (name, m) => { await wait(name === 'b' ? 1500 : 700); m.addImage(name, pixels); }, never = () => new Promise(() => {});
+        const cases = {
+            'first load': run(style('b'), add), 'new style': run(style(), add, style('b')), 'two images': run(style('a', 'b'), add),
+            'gives nothing': run(style('a'), () => wait(700)), rejects: run(style('a'), async () => { await wait(700); throw new Error('no image'); }),
+            'never answers': run(style('a'), never), 'never answers for the style before': run(style('a'), name => name === 'a' ? never() : wait(700), style('c')),
+        };
+        return Object.fromEntries(await Promise.all(Object.entries(cases).map(async ([name, log]) => [name, await log])));
+    }, mode).catch(e => ({error: String(e)}));
+    check(`[${mode}] compat: load and idle wait for the answer of the resolver of missing images, and not for ever (#5790)`, JSON.stringify(waited) === JSON.stringify({
+        'first load': 'answer b, load, idle', 'new style': 'load, idle, setStyle, answer b, idle', 'two images': 'answer a, answer b, load, idle',
+        'gives nothing': 'answer a, missing a, load, idle', rejects: 'error, missing a, load, idle',
+        'never answers': 'load, idle', 'never answers for the style before': 'load, idle, setStyle, answer c, missing c, idle',
+    }), JSON.stringify(waited));
     // #5863: `updateImage()` with an SVG template keeps the options of `addImage()`: the icon stays 30 pixels wide, where the picture is 90.
     const wide = await page.evaluate(async mode => {
         const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), wait = ms => new Promise(res => setTimeout(res, ms));
