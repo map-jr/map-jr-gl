@@ -11,7 +11,7 @@ import {Evented} from '../page/evented.ts';
 import {zoomCurveErrors, unknownMapOption, fontsMistake, mistake} from '../page/mistakes.ts';
 import {httpError, withCode} from '../tiles/requests.ts';
 import {defaults as loadDefaults} from '../page/loader.ts';
-import {absolute, baseOf, fromPage, LAYER_TYPES} from '../style/resolve.ts';
+import {absolute, baseOf, before, fromPage, LAYER_TYPES} from '../style/resolve.ts';
 import type {SpriteInput} from '../page/host.ts';
 import {coverTiles, levelsVary, lodZoom} from '../geo/tile-cover.ts';
 import {Transform, demLevel, clamp, MIN_TILE_SIZE, sides, toLngLat, globenessAt, TILE_SIZE, FOV, EARTH_CIRCUMFERENCE, type LngLatLike} from '../geo/geo.ts';
@@ -1876,22 +1876,22 @@ export class Map extends CoreMap {
     /** The code for queries on the page, loaded when the style has a GeoJSON source with its data in the style. */
     private syncQuery?: typeof import('./sync-query.ts');
     /**
-     * The data of a GeoJSON source, when the page has it: the data is in the style, or the page has fetched it for a
-     * query before. If not, the page fetches it now (the browser has it in its cache already) and then fires the data
-     * events of the source, so that code that listens for them asks again.
+     * The data of a GeoJSON source, when the map has it: the data is in the style, or its URL has answered. While a
+     * `setData` with a URL loads, or after it failed, it is the data from before. A query makes no request of its own
+     * (#5763): the map fires the data events of the source when its data comes.
      */
     private geoData(id: string): object | undefined {
-        const spec = this.rawStyle?.sources[id], kept = this.geoKept.get(id);
-        if (!spec?.data || typeof spec.data === 'object') return spec?.data;
-        if (kept?.from === spec.data) return kept!.data;
-        const entry: {from: string; data?: object} = {from: spec.data};
-        this.geoKept.set(id, entry);
-        Promise.all([this.fetchAs('Source')(absolute(spec.data, baseOf(spec, this.styleBase))).then(r => r.json()), import('./sync-query.ts')]).then(([data, m]) => {
-            entry.data = data; this.syncQuery = m;
+        const spec = this.rawStyle?.sources[id];
+        let data = spec?.data;
+        if (typeof data === 'string') data = before(spec, absolute(data, baseOf(spec, this.styleBase))).old;
+        // (The code for queries loads now. Code that listens for the data events then asks again.)
+        if (data && !this.syncQuery) void import('./sync-query.ts').then(m => {
+            if (this.syncQuery) return;
+            this.syncQuery = m;
             this.dataEvents(id, {isSourceLoaded: true, sourceDataType: 'content'});
-        }, () => {});
+        });
+        return data as object | undefined;
     }
-    private geoKept = new globalThis.Map<string, {from: string; data?: object}>();
     /**
      * Returns a promise of the source's features in the current view. The features are all the features of those tiles, as in MapLibre GL JS, and
      * also

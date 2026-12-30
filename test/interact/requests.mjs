@@ -90,17 +90,17 @@ export default async function requests({page, mode}) {
             });
             seen.demLoaded = m.areTilesLoaded();
             m.removeLayer('drawn'); m.removeSource('drawn');
-            // The compat entry fetches the data of a GeoJSON source for querySourceFeatures: the URL of a protocol that has
-            // another URL inside reaches the protocol as it is written.
+            // The URL of a protocol that has another URL inside reaches the protocol as it is written, and querySourceFeatures
+            // makes no request of its own for it (#5763).
             m.addSource('drawn', {type: 'geojson', data: 'drawn://https://example.com/points.json'});
-            m.querySourceFeatures('drawn');
-            for (let i = 0; i < 30 && urls.length < 2; i++) await new Promise(r => setTimeout(r, 100));
+            for (let i = 0; i < 30 && !urls.length; i++) await new Promise(r => setTimeout(r, 100));
+            await m.querySourceFeatures('drawn');
             m.removeSource('drawn');
         } finally { mod.removeProtocol('drawn'); }
         return {asked, seen, urls, keptWhole: kept.length > 0 && kept.every(b => b.width === 64)};
     });
-    check(`[${mode}] addProtocol: a raster and a raster-dem tile have the request type image, and an ImageBitmap, an HTMLImageElement and bytes are drawn; querySourceFeatures asks for the URL of a GeoJSON source as written (#603)`,
-        Object.values(drawn.asked).length === 4 && Object.values(drawn.asked).every(a => a === 'image image/webp,*/*') && drawn.seen.bitmap === '255,0,0' && drawn.seen.element === '0,255,0' && drawn.seen.bytes === '0,0,255' && drawn.seen.demLoaded && drawn.keptWhole && drawn.urls.length === 2 && drawn.urls.every(u => u === 'drawn://https://example.com/points.json'), JSON.stringify(drawn));
+    check(`[${mode}] addProtocol: a raster and a raster-dem tile have the request type image, and an ImageBitmap, an HTMLImageElement and bytes are drawn; the URL of a GeoJSON source is asked for as written, one time (#603, #5763)`,
+        Object.values(drawn.asked).length === 4 && Object.values(drawn.asked).every(a => a === 'image image/webp,*/*') && drawn.seen.bitmap === '255,0,0' && drawn.seen.element === '0,255,0' && drawn.seen.bytes === '0,0,255' && drawn.seen.demLoaded && drawn.keptWhole && drawn.urls.length === 1 && drawn.urls.every(u => u === 'drawn://https://example.com/points.json'), JSON.stringify(drawn));
     // loadImage goes through the map's request path: a URL of addProtocol is answered by the protocol, and transformRequest
     // sees the request (with the request type Image) and can rewrite its URL (#650).
     {

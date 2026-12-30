@@ -301,6 +301,81 @@ export default async function besideMapLibre({page, mode}) {
         await page.unroute(answers);
     }
 
+    // #5763: the queries and the cluster methods read the data that the map has for a URL: no second request, also from a server that forbids the cache.
+    {
+        const answers = `${origin}/no-such-kept-*`, asked = {};
+        // (A URL: `<library><case><letter>-<ms>`. `x` answers 404. `B` has five points and the others three. A second answer of a URL has other names.)
+        await page.route(answers, async route => {
+            const [, name, ms] = /kept-(\w+)-(\d+)/.exec(route.request().url());
+            const nth = asked[name] = (asked[name] ?? 0) + 1;
+            await new Promise(r => setTimeout(r, +ms));
+            const features = Array.from({length: name.includes('B') ? 5 : 3}, (_, i) => ({type: 'Feature', id: i + 1, properties: {name: `${name.replace(/^(ml|our)/, '')}-${nth}-${i}`}, geometry: {type: 'Point', coordinates: [i * 0.01, 0]}}));
+            const headers = {'access-control-allow-origin': '*', 'cache-control': 'no-store'};
+            await route.fulfill(name.includes('x') ? {status: 404, body: 'none', headers} : {status: 200, contentType: 'application/json', body: JSON.stringify({type: 'FeatureCollection', features}), headers}).catch(() => {});
+        });
+        const r = await beside(page, mode, async ({lib, ready, wait}) => {
+            const url = name => `${location.origin}/no-such-kept-${lib === 'ml' ? 'ml' : 'our'}${name}`;
+            const source = name => ({type: 'geojson', data: url(name), cluster: true, clusterRadius: 100});
+            const layer = {id: 'p', type: 'circle', source: 'p', paint: {'circle-radius': 9}}, out = {};
+            const make = name => ready({zoom: 2, style: {version: 8, sources: {p: source(name)}, layers: [layer]}}, m => { m.on('error', () => {}); });
+            const settle = async m => { for (let i = 0; i < 100 && !(m.loaded() && m.areTilesLoaded()); i++) await wait(50); await wait(300); };
+            const names = found => [...new Set(found.map(f => f.properties.cluster ? `cluster${f.properties.point_count}` : f.properties.name))].sort().join();
+            const or = async fn => { try { return await fn(); } catch { return 'rejects'; } };
+            const ask = async m => {
+                // (A first question loads the code for queries.)
+                m.querySourceFeatures('p'); await wait(200);
+                const now = names([...m.querySourceFeatures('p')]), found = await m.querySourceFeatures('p');
+                const s = m.getSource('p'), id = found.find(f => f.properties.cluster)?.properties.cluster_id ?? 1;
+                return [now, names(found), names([...m.queryRenderedFeatures()]), await or(async () => names(await s.getClusterLeaves(id, 10, 0))),
+                    await or(async () => (await s.getClusterChildren(id)).length), await or(() => s.getClusterExpansionZoom(id))];
+            };
+            const set = async (m, name) => { m.getSource('p').setData(url(name)); await wait(100); await settle(m); };
+            const run = async (name, data, steps) => { const m = await make(data); await settle(m); await steps?.(m); await settle(m); out[name] = await ask(m); return m; };
+            await run('style', 'A1-0');
+            await run('setData', 'A2-0', m => set(m, 'B2-0'));
+            await run('failed after good', 'A3-0', async m => { await set(m, 'B3-0'); await set(m, 'x3-0'); });
+            await run('failed first', 'x4-0');
+            await run('failed first, then setData fails', 'x5-0', m => set(m, 'x5b-0'));
+            await run('failed first, then setData', 'x6-0', m => set(m, 'B6-0'));
+            await run('updateData', 'A7-0', m => m.getSource('p').updateData({add: [{type: 'Feature', id: 9, properties: {name: 'added'}, geometry: {type: 'Point', coordinates: [0, 0.01]}}]}));
+            await run('one of two maps', 'A8-0');
+            await run('two of two maps', 'A8-0');
+            await run('removed and added', 'A9-0', m => { m.removeLayer('p'); m.removeSource('p'); m.addSource('p', source('A9-0')); m.addLayer(layer); });
+            // (The clusters of the first answer are built, and the same URL then gives other names.)
+            await run('the same URL again', 'A11-0', async m => { await ask(m); await set(m, 'A11-0'); });
+            // (The answer of the new URL comes after the questions.)
+            const m = await run('before a slow setData', 'A10-0');
+            m.getSource('p').setData(url('B10-20000'));
+            await wait(100);
+            out['while setData loads'] = await ask(m);
+            return out;
+        });
+        const requests = lib => JSON.stringify(Object.entries(asked).filter(([name]) => name.startsWith(lib)).map(([name, n]) => [name.slice(lib.length), n]).sort());
+        const off = Object.keys(r.maplibre ?? {}).filter(k => JSON.stringify(r.maplibre[k]) !== JSON.stringify(r.compat[k]));
+        check(`[${mode}] maplibre-compat: querySourceFeatures() and the cluster methods read the data that the map has for a URL, as MapLibre GL JS does, with no second request (#5763)`,
+            Object.keys(r.maplibre ?? {}).length === 13 && !off.length && requests('our') === requests('ml') && asked.ourA1 === 1 && asked.ourB2 === 1, JSON.stringify({off: off.map(k => [k, r.maplibre[k], r.compat[k]]), r: typeof r.compat === 'string' ? r : undefined, ml: requests('ml'), our: requests('our')}));
+        const main = await page.evaluate(async renderer => {
+            const {createMap} = await import('/dist/map-jr-gl.js'), el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px'}));
+            const url = name => `${location.origin}/no-such-kept-${name}`, wait = ms => new Promise(r => setTimeout(r, ms));
+            const d = {renderer, initialView: {center: [0, 0], zoom: 2}, onError: () => {}, style: {version: 8, sources: {p: {type: 'geojson', data: url('mainA-0'), cluster: true, clusterRadius: 100}}, layers: [{id: 'p', type: 'circle', source: 'p'}]}};
+            const map = createMap(el, d);
+            const ask = async () => {
+                await wait(300);
+                for (let i = 0; i < 100 && !map.state.get().idle; i++) await wait(50);
+                const [f] = await map.queryFeatures({x: 200, y: 150});
+                return (await map.clusterLeaves('p', f.properties.cluster_id)).map(f => f.properties.name).join();
+            };
+            const style = await ask();
+            map.update({...d, data: {p: url('mainx-0')}});
+            const failed = await ask();
+            map.destroy(); el.remove();
+            return [style, failed];
+        }, mode).catch(e => [e.message]);
+        check(`[${mode}] main API: clusterLeaves() reads the data of a URL with no second request, also after a URL that failed (#5763)`,
+            main.join() === [1, 2].map(() => 'mainA-1-0,mainA-1-1,mainA-1-2').join() && asked.mainA === 1 && asked.mainx === 1, JSON.stringify({main, asked}));
+        await page.unroute(answers);
+    }
+
     // updateData() on a source whose data is a URL. A URL answers one time and then with 404, so that a second request for it shows.
     {
         const answers = `${origin}/no-such-diff-*`, asked = {};
@@ -333,8 +408,7 @@ export default async function besideMapLibre({page, mode}) {
             }
             return out;
         }`);
-        const once = r => JSON.stringify({...r, asked}), // (`againN` is queried after its URL failed: the array of queryRenderedFeatures() reads the URL for itself then.)
-        single = () => Object.entries(asked).every(([name, n]) => n === 1 || name === 'againN');
+        const once = r => JSON.stringify({...r, asked}), single = () => Object.values(asked).every(n => n === 1);
 
         // #5762: after a URL that failed, the diff applies to the data that the source still has.
         const failed = await diffs(({url, wait, dot, all}) => {
