@@ -1842,8 +1842,6 @@ export class Map {
     }
     /** @internal Called when `easeTo` has sent an animation (not a jump). The compat entry starts the movement here. */
     protected easeStarted(_c: Extract<Command, {type: 'ease'}>) {}
-    /** Fires the start events that wait for the `movestart` of an animation (the compat entry). */
-    protected fireStarts?(): void;
     /** @internal Starts a movement now, with `movestart`, instead of at the first report of the engine. */
     protected begin(on?: () => void) { this.easedDuringDrag = false; this.beganAt = this.seq; on?.(); if (!this.moving) { this.moving = true; this.fire('movestart'); } }
     /** @internal Ends an ease that runs during a gesture, with its end events: the gesture goes on (#2591). */
@@ -3349,7 +3347,6 @@ export class Map {
     private moveEnded() { this.fire('moveend'); if (!this.removed && this._still()) this.pass({type: 'repaint'}); }
     /** Ends a movement: the end events of zoom, rotate, pitch and roll, then `moveend`. */
     private settle() {
-        this.fireStarts?.();
         this.moving = false; this.easedDuringDrag = false;
         this.eased = undefined; // (the ease, if one ran, has ended: a restart does not run it again)
         // (All of them end before the first event: isRotating() is false in zoomend, as in MapLibre GL JS, #5321.)
