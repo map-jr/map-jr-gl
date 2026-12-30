@@ -1,6 +1,6 @@
 import {heightsChanged} from '../geo/geo.ts';
 import {EngineTransform as Transform} from '../geo/engine-transform.ts';
-import {aboveSeaLevel, EXTENT, MIN_TILE_SIZE, TILE_SIZE, bezier, flatName, flats, globeStops, groundHeight, clamp, demLevel, keepSize, projectionOf, tileOrder, type HeightGrid, type LngLatLike, type TileID} from '../geo/geo.ts';
+import {aboveSeaLevel, EXTENT, MIN_TILE_SIZE, TILE_SIZE, bezier, flatName, flats, globeStops, groundHeight, clamp, demLevel, keepSize, projectionOf, tileOrder, type HeightGrid, type Hold, type LngLatLike, type TileID} from '../geo/geo.ts';
 import {compileFor, geo, IMAGE_OR, mergeFeatureState, parseColor, pickImage, sizeT, warnOnce, type Feature, type MapStates} from '../style/expr.ts';
 import {VARIANT, variantName} from '../style/markers.ts';
 import {layerRules} from './rules.ts';
@@ -354,7 +354,7 @@ function flight(tr: Transform, to: Transform, [rho, speed, screenSpeed, minZoom,
  * the end view (see `cover`). With `preload` of the move, the camera waits at its start until `hold` (a time of the clock)
  * while one of them loads (#4114); `held`: it waited in the last frame.
  */
-type Ease = {/** The limits of the camera changed during the ease: each frame is kept inside them. */ limited?: boolean; from: number[]; to: number[]; start: number; duration: number; around?: [number, number]; anchor?: [number, number]; easing?: number[] | EasingName; fly?: number[]; globe?: boolean; way?: number[]; route?: [string, TileID, string, number][]; ahead?: string[]; hold?: number; held?: boolean; /** See `chase` of the command `ease`. */ chase?: [string, string | number]; /** See `keep` of the command `ease`. */ keep?: boolean; /** The ease started with no place to aim at, because its point had no data yet. */ bare?: boolean; /** The distance of the camera from where the ease would put it when its point came, and the progress then (see `animate`). */ lead?: number[]; /** The camera at the end, without `around`. */ end: Transform; /** The progress in the last frame. */ k: number;
+type Ease = {/** The limits of the camera changed during the ease: each frame is kept inside them. */ limited?: boolean; from: number[]; to: number[]; start: number; duration: number; around?: [number, number]; anchor?: Hold; easing?: number[] | EasingName; fly?: number[]; globe?: boolean; way?: number[]; route?: [string, TileID, string, number][]; ahead?: string[]; hold?: number; held?: boolean; /** See `chase` of the command `ease`. */ chase?: [string, string | number]; /** See `keep` of the command `ease`. */ keep?: boolean; /** The ease started with no place to aim at, because its point had no data yet. */ bare?: boolean; /** The distance of the camera from where the ease would put it when its point came, and the progress then (see `animate`). */ lead?: number[]; /** The camera at the end, without `around`. */ end: Transform; /** The progress in the last frame. */ k: number;
     /** A change of the end during the ease (see `bend`): what is added to the values of `from` and `to` (the center in degrees on the globe). It goes from `from` at the progress `k` to `to` at the end. */ bend?: {from: number[]; to: number[]; k: number};
     /** The padding of the description, when `bend` changes it on the way: a move that ends early ends with it. */ inset?: [number, number, number, number]; /** The height of the center at the progress `k`, from which it goes to the new `centerElevation`. */ rise?: {from: number; k: number}};
 /** The part of the way from the progress `from` to the end at the progress `k`. */
@@ -381,7 +381,7 @@ function pose(tr: Transform, e: Ease, k: number) {
     tr.zoom = e.limited && !e.globe ? clamp(v[2], tr.zoomFloor, tr.maxZoom) : v[2];
     tr.padding = [v[5], v[6], v[7], v[8]];
     tr.set(undefined, undefined, v[3], v[4], v[9]);
-    if (e.around && e.anchor) tr.setLocationAt(e.anchor[0], e.anchor[1], e.around[0], e.around[1]);
+    if (e.anchor) tr.setLocationAt(...e.anchor);
     else if (e.way && tr.globe) { [tr.lng, tr.lat] = tr.globe.globeWay(e.way, part); if (b) { tr.lng += b[0]; tr.lat += b[1]; } tr.constrain(); }
     else { [tr.lng, tr.lat] = tr.toLngLat(v[0], v[1]); tr.constrain(); }
     if (e.globe) { tr.zoom = clamp(v[2] + keepSize(0, tr.scaleLat()), tr.low(), tr.maxZoom); tr.constrain(); }
@@ -733,7 +733,7 @@ export class Engine {
     private groundWaits = false;
     /** 3D terrain: an elevation tile that the ground needs is still loading in this frame. */
     private demLoading = false;
-    private grab: {lng: number; lat: number; at: number; seq: number} | null = null;
+    private grab: {lng: number; lat: number; /** The height of the place in meters. */ h: number; /** The last point of a drag that moves the center (see `hold` of `Transform`). */ to?: [number, number]; at: number; seq: number} | null = null;
     /** 3D terrain: the center was set by the API rather than reached by a gesture, so it keeps its position. */
     private centreGiven = true;
     private unplacedSince = 0;
@@ -1557,12 +1557,12 @@ export class Engine {
                 this.ease = {
                     from: [tr.mx, tr.my, z(tr), tr.bearing, tr.pitch, ...tr.padding, tr.roll], to: [to.mx, to.my, z(to), tr.bearing + db, to.pitch, ...padding, tr.roll + short(to.roll - tr.roll)],
                     start: this.frozen ?? (c.at === undefined ? performance.now() : Math.min(performance.now(), c.at - Date.now() + performance.now())), duration: Math.max(1, fly ? fly[5] : c.duration), around: c.around, easing: c.easing, fly: fly && fly[2] ? fly : undefined,
-                    anchor: c.around ? tr.unproject(c.around[0], c.around[1]) : undefined, globe,
+                    anchor: c.around ? tr.hold(...c.around, to) : undefined, globe,
                     way: globe ? [tr.lng, tr.lat, ((to.lng - tr.lng) % 360 + 540) % 360 - 180, to.lat - tr.lat] : undefined, chase: c.chase, bare: c.chase && !c.center, keep,
                     end: Object.assign(new Transform(), to), k: 0, inset, rise,
                 };
                 // (With `around`, the end differs from `to` in its center: the point under `around` stays there.)
-                if (c.around && this.ease.anchor) to.setLocationAt(this.ease.anchor[0], this.ease.anchor[1], c.around[0], c.around[1]);
+                if (this.ease.anchor) to.setLocationAt(...this.ease.anchor);
                 this.aim(to);
                 if (this.ease.fly) this.route(this.ease);
                 if (c.wait! > 0 && !busy) { this.ease.ahead = this.cover(to); this.ease.hold = this.clock() + c.wait!; }
@@ -1580,13 +1580,11 @@ export class Engine {
                 if (tr.globeness) { tr.globe!.drag(tr, c.x - c.dx, c.y - c.dy, c.x, c.y); tr.constrain(); this.grab = null; break; }
                 // A drag holds on to the ground (and its height) where it began; each move puts that point under the pointer.
                 // (A new drag is recognized by a pause, or by the pointer not being where the held point is.)
-                const held = this.grab && now - this.grab.at < 300 ? tr.project(this.grab.lng, this.grab.lat) : null;
-                if (!held || Math.hypot(held[0] - (c.x - c.dx), held[1] - (c.y - c.dy)) > 24) {
-                    const [lng, lat] = tr.unproject(c.x - c.dx, c.y - c.dy);
-                    this.grab = {lng, lat, at: now, seq: this.seq};
-                }
-                tr.setLocationAt(this.grab!.lng, this.grab!.lat, c.x, c.y);
-                this.grab!.at = now;
+                // (A drag that moves the center, see `hold`, does so to its end, so that a drag back to its start puts the map back.)
+                const x = c.x - c.dx, y = c.y - c.dy, g = this.grab, held = g && now - g.at < 300 ? g.to ?? tr.project(g.lng, g.lat) : null, on = held && Math.hypot(held[0] - x, held[1] - y) <= 24;
+                const [lng, lat, px, py, h] = on ? g!.to ? tr.holdAt() : [g!.lng, g!.lat, x, y, g!.h] : tr.hold(x, y, tr, true);
+                tr.setLocationAt(lng, lat, c.x + (px - x), c.y + (py - y), h);
+                this.grab = {lng, lat, h, to: px === x && py === y ? undefined : [c.x, c.y], at: now, seq: on ? g!.seq : this.seq};
                 break;
             }
             case 'zoom':
@@ -1608,9 +1606,9 @@ export class Engine {
             case 'rotate': {
                 this.unadjust(); this.arrived = false;
                 // With a point (the center of the fingers of a pinch) the turn keeps the place under that point, as MapLibre GL JS does (#2678).
-                const at = c.x === undefined ? undefined : tr.unproject(c.x, c.y!);
+                const at = c.x === undefined ? undefined : tr.hold(c.x, c.y!);
                 tr.set(undefined, undefined, tr.bearing + c.delta, tr.pitch + (c.pitch ?? 0), c.roll === undefined ? undefined : tr.roll + c.roll);
-                if (at) tr.setLocationAt(at[0], at[1], c.x!, c.y!);
+                if (at) tr.setLocationAt(...at);
                 break;
             }
             case 'fling': {
@@ -1947,17 +1945,17 @@ export class Engine {
 
     private zoomAround(zoom: number, x: number, y: number) {
         const tr = this.tr;
-        let [lng, lat] = tr.unproject(x, y);
+        const at = tr.hold(x, y);
         // A point outside the world of a flat projection has no place: `unproject` gives a point of the edge, which would move the center by up
         // to half a turn at each step of a pinch. As in a drag (reproject.ts), the view zooms about its center then (#2813, #2924).
         // (The globe zooms as MapLibre GL JS does: see `zoomAround` of globe.ts.)
         if (tr.globeness) {
             if (!tr.flat) return tr.globe!.zoomAround(tr, zoom, x, y);
-            const [sx, sy] = tr.project(lng, lat);
-            if (!(Math.hypot(sx - x, sy - y) < 1)) { x = tr.cx; y = tr.cy; [lng, lat] = tr.unproject(x, y); }
+            const [sx, sy] = tr.project(at[0], at[1]);
+            if (!(Math.hypot(sx - x, sy - y) < 1)) at.splice(0, 4, ...tr.unproject(tr.cx, tr.cy), tr.cx, tr.cy);
         }
         tr.set(undefined, zoom);
-        tr.setLocationAt(lng, lat, x, y);
+        tr.setLocationAt(...at);
     }
 
     /** The places in the texture of images: the place of an image that the map has no more goes to later images (#27). */

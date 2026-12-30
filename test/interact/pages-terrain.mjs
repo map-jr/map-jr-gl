@@ -413,4 +413,56 @@ export default async function pagesTerrain() {
         } catch (e) { check(`[${mode}] 3D terrain: the check of render during the hold ran (#3946)`, false, String(e.message).split('\n')[0]); }
         await page.close();
     }
+    // #5801: a drag of 12 px and a turn of the wheel that start in the sky, or on a mountain that is higher than the camera, move the map as
+    // in MapLibre GL JS: the drag moves the center by pixels, and the wheel in the sky zooms about the center. (The drag threw the map away.)
+    for (const mode of renderers) {
+        const page = await browser.newPage({viewport: {width: 400, height: 300}});
+        await page.goto(origin + `/?renderer=${mode}&nomarkers`);
+        await page.waitForFunction(() => window.mapLoaded, null, {timeout: 30000});
+        try {
+            await page.evaluate(async ([mode]) => {
+                const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+                mod.addProtocol('dem5801', async request => {
+                    const [z, x, y] = request.url.slice(10).split('/').map(Number), n = 2 ** z, c = new OffscreenCanvas(64, 64), g = c.getContext('2d'), img = g.createImageData(64, 64);
+                    for (let j = 0; j < 64; j++) for (let i = 0; i < 64; i++) {
+                        // (The center of the map is on a hill of 800 m, with a peak of 4000 m north of it.)
+                        const lng = ((x + (i + 0.5) / 64) / n - 0.5) * 360, lat = (0.5 - (y + (j + 0.5) / 64) / n) * 360, hill = (m, at) => m * Math.exp(-((lng / 0.015) ** 2) - ((lat - at) / 0.015) ** 2), v = Math.round(hill(4000, 0.09) + hill(800, 0.05)) + 32768, k = (j * 64 + i) * 4;
+                        img.data[k] = v >> 8; img.data[k + 1] = v & 255; img.data[k + 3] = 255;
+                    }
+                    g.putImageData(img, 0, 0);
+                    return {data: await (await c.convertToBlob()).arrayBuffer()};
+                });
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px;z-index:99'}));
+                const style = {version: 8, sources: {dem: {type: 'raster-dem', tiles: ['dem5801://{z}/{x}/{y}'], tileSize: 64, encoding: 'terrarium', maxzoom: 11}}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#9c9'}}], terrain: {source: 'dem'}};
+                const m = window.skyMap = new mod.Map({container: el, renderer: mode, style, center: [0, 0.05], zoom: 13, pitch: 75, maxPitch: 85, attributionControl: false});
+                await new Promise(r => m.once('load', r));
+            }, [mode]);
+            const look = () => page.evaluate(() => { const c = window.skyMap.getCenter(); return [c.lng, c.lat, window.skyMap.getZoom()]; });
+            const put = () => page.evaluate(() => new Promise(r => { const m = window.skyMap; setTimeout(r, 5000); m.once('idle', r); m.jumpTo({center: [0, 0.05], zoom: 13, pitch: 75}); m.triggerRepaint(); }));
+            /** Waits for the end of the move that `act` starts, and gives the pixels that the center moved, and the change of the zoom. */
+            const run = async act => {
+                await put();
+                const from = await look();
+                await page.evaluate(() => { window.ended = new Promise((r, no) => { window.skyMap.once('moveend', () => r()); setTimeout(() => no(Error('no moveend')), 20000); }); window.ended.catch(() => {}); });
+                await act();
+                await page.evaluate(() => window.ended);
+                const to = await look();
+                return {px: Math.round(Math.hypot(to[0] - from[0], to[1] - from[1]) * 512 * 2 ** 13 / 360), zoom: +(to[2] - from[2]).toFixed(2)};
+            };
+            const wrong = [], got = {};
+            for (const [name, x, y] of [['sky', 60, 8], ['mountain above the camera', 200, 8], ['slope as high as the camera', 200, 36]]) {
+                const drag = got[`${name}, drag`] = await run(async () => {
+                    await page.mouse.move(x, y); await page.mouse.down();
+                    for (let i = 1; i <= 6; i++) { await page.mouse.move(x + i, y + i * 2); await page.waitForTimeout(30); }
+                    await page.waitForTimeout(300); // (no inertia)
+                    await page.mouse.up();
+                });
+                if (!(drag.px > 0 && drag.px < 300 && Math.abs(drag.zoom) < 1)) wrong.push(`${name}, drag`);
+                const wheel = got[`${name}, wheel`] = await run(async () => { await page.mouse.move(x, y); await page.mouse.wheel(0, -300); });
+                if (!(wheel.px < (y === 8 ? 2 : 400) && wheel.zoom > 0.1 && wheel.zoom < 2)) wrong.push(`${name}, wheel`);
+            }
+            check(`[${mode}] 3D terrain: a drag and a wheel from the sky, or from a mountain above the camera, do not throw the map away (#5801)`, !wrong.length, JSON.stringify({wrong, got}));
+        } catch (e) { check(`[${mode}] 3D terrain: the check of a drag from the sky ran (#5801)`, false, String(e.message).split('\n')[0]); }
+        await page.close();
+    }
 }

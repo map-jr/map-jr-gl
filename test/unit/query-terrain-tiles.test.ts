@@ -69,3 +69,30 @@ test('3D terrain: a point in the sky finds nothing, above low ground and above a
     // A rectangle around the top of the mountain has it.
     assert.ok(tilesUnderBox(tr, [390, top - 5, 410, top + 5], src).length);
 });
+
+// A drag, a zoom and a turn put back what `hold` gives: a point in the sky took a far place of the ground, and ground higher than the camera
+// a place that no plane shows at that pixel, so that a drag of a few pixels threw the map away (#5801).
+test('3D terrain: a gesture at any point of the screen moves the map a little, and one that changes nothing leaves it (#5801)', () => {
+    const peak = (mx: number, my: number, tr: Transform) => 4000 * Math.exp(-(((mx - tr.mx) / 8e-5) ** 2) - ((my - tr.my + 2.5e-4) / 8e-5) ** 2);
+    for (const zoom of [12, 13, 14.5]) for (const pitch of [40, 60, 80, 85]) {
+        const tr = make(zoom, pitch, 0), at0 = {mx: tr.mx, my: tr.my} as Transform;
+        tr.heightAt = (mx, my) => peak(mx, my, at0); tr.groundRange = [0, 4000]; tr.elevation = tr.heightAt(tr.mx, tr.my);
+        for (let px = 20; px < 800; px += 95) for (let py = 4; py < 600; py += 35) {
+            const view = `zoom ${zoom}, pitch ${pitch}, ${px},${py}`, copy = (z = zoom) => { const t = Object.assign(new Transform(), tr); t.set(undefined, z); return t; };
+            const moved = (t: Transform) => Math.hypot(t.mx - tr.mx, t.my - tr.my) * tr.worldSize;
+            const [lng, lat, x, y, h] = tr.hold(px, py), still = copy();
+            still.setLocationAt(lng, lat, x, y, h);
+            assert.ok(moved(still) < 1e-3, `${view}: a move that changes nothing moves the map by ${moved(still)}`);
+            const near = copy(zoom + 1);
+            near.setLocationAt(...tr.hold(px, py, near));
+            // (On flat ground a zoom about a point at the horizon moves the center by half of the way to it.)
+            const flat = copy(), edge = flat.screenToMerc(px, 0, 0), far = Math.hypot(edge[0] - tr.mx, edge[1] - tr.my) * tr.worldSize;
+            assert.ok(moved(near) <= far, `${view}: a zoom moves the map by ${moved(near)}, and the horizon is ${far} away`);
+            // A point in the sky holds the center, and so does ground above the camera.
+            const ground = tr.groundAt(px, py), camera = tr.elevation + tr.cameraDistance * Math.cos(pitch * Math.PI / 180) / tr.pixelsPerMetre;
+            if (!ground || ground[2] > camera) assert.deepEqual([x, y], [tr.cx, tr.cy], view);
+            // A drag also holds the center on ground a little lower than the camera, and a zoom the plane at the height of the center.
+            else if (ground[2] - tr.elevation > 0.91 * (camera - tr.elevation)) assert.deepEqual([tr.hold(px, py, tr, true).slice(2), h], [[tr.cx, tr.cy, tr.elevation], tr.elevation], view);
+        }
+    }
+});

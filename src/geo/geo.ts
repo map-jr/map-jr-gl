@@ -287,6 +287,9 @@ export function globeStops(type: unknown): number[] | null {
  */
 export type DeepWalk = (gap: (t: number) => number, rise: number, a: number, ga: number, b: number, gb: number) => [number, number] | undefined;
 
+/** What a gesture holds: see `hold` of `Transform`. */
+export type Hold = [lng: number, lat: number, px: number, py: number, height: number];
+
 /**
  * Camera state plus the pure maths that turns it into screen positions.
  * No DOM access: the same class runs in the browser, a worker and on the server.
@@ -720,6 +723,25 @@ export class Transform {
         const flat = exact && !this.globeness && (!this.heightAt || (this.pitch <= 90 && this.rolled(px - this.cx, py - this.cy, true)[1] < -this.horizon()));
         const [mx, my] = flat ? this.screenToMerc(px, py, this.flatZ, true) : this.screenToGround(px, py);
         return this.toLngLat(mx, flat ? my : clamp(my, 0, 1));
+    }
+
+    /**
+     * What a zoom, a turn or a drag at a point of the screen holds, for `setLocationAt`: the place there, the point and the height of the
+     * place in meters. With 3D terrain, a point in the sky holds the center of the view. Ground that is about as high as the camera (at the
+     * zoom and the pitch of `to`) or higher holds the plane at the height of the center, because the plane at its own height is seen from
+     * its edge or from below; a drag, and a point above the horizon, hold the center then. MapLibre GL JS has the same limit
+     * (`_terrainGestureElevation`) (#5801).
+     */
+    hold(px: number, py: number, to: Transform = this, drag = false): Hold {
+        if (!this.heightAt || this.globeness) return [...this.unproject(px, py), px, py, 0];
+        const h = this.groundAt(px, py)?.[2] ?? Infinity;
+        if ((h - this.elevation) * this.pixelsPerMetre * 2 ** (to.zoom - this.zoom) < 0.9 * this.cameraDistance * to.terms.cp) return this.holdAt(px, py, h);
+        return drag || h === Infinity || this.rolled(px - this.cx, py - this.cy, true)[1] < -this.horizon() ? this.holdAt() : this.holdAt(px, py);
+    }
+    /** The point of the plane at a height, and not of the ground, so that `setLocationAt` puts it back at the same pixels also near the horizon (see `hold`). */
+    holdAt(px = this.cx, py = this.cy, h = this.elevation): Hold {
+        const [mx, my] = this.screenToMerc(px, py, (h - this.elevation) * this.pixelsPerMetre);
+        return [...this.toLngLat(mx, clamp(my, 0, 1)), px, py, h];
     }
 
     /** Move the camera so that `lngLat` sits under screen point (px, py). Used for zoom-around-cursor. */
