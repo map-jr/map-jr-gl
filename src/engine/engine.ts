@@ -1521,7 +1521,7 @@ export class Engine {
                 }
                 if (c.center) this.unfollow();
                 if (c.tell) this.easeSent = true;
-                if (c.padding) tr.padding = c.padding; if (c.fov) tr.fov = c.fov; tr.set(c.center, c.zoom, c.bearing, c.pitch, c.roll); if (c.center || c.zoom !== undefined) this.centreGiven = true;
+                if (c.padding) tr.padding = c.padding; if (c.fov) { tr.fov = c.fov; this.invalidate(); } tr.set(c.center, c.zoom, c.bearing, c.pitch, c.roll); if (c.center || c.zoom !== undefined) this.centreGiven = true;
                 // (A turn or a tilt by a call is not a gesture: over 3D terrain the camera solves the pitch and the zoom again, as in MapLibre GL JS, #1486.)
                 if (!c.gesture && (c.bearing !== undefined || c.pitch !== undefined)) this.lastTilt = `${tr.bearing},${tr.pitch}`;
                 if (c.elevation !== undefined && (this.heldElevation = c.elevation) === null) this.centreGiven = true;
@@ -3159,7 +3159,7 @@ export class Engine {
             for (const [key, t] of old.slice(0, over)) this.dropTile(key, t);
         }
 
-        const camera = `${tr.padding},${tr.lng},${tr.lat},${tr.zoom},${tr.bearing},${tr.pitch},${tr.roll},${tr.fov},${Math.round(tr.elevation)},${this.exaggeration}`, cameraChanged = camera !== this.lastCamera;
+        const camera = `${tr.padding},${tr.lng},${tr.lat},${tr.zoom},${tr.bearing},${tr.pitch},${tr.roll},${Math.round(tr.elevation)},${this.exaggeration}`, cameraChanged = camera !== this.lastCamera;
         // (The first camera of the map is not a movement: a map that starts is at rest, and the wait for a camera that
         // has just stopped would hold up the first `idle` by a fifth of a second, #436.)
         // (Nor is a new height of the ground under the camera, which comes with the elevation data of 3D terrain and not
