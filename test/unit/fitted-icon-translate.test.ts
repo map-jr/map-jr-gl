@@ -319,8 +319,8 @@ test('a fitted icon with an icon-size of 0 has no size, and its text shows as wi
     }
 });
 
-test('an icon on a line whose text is upright does not turn with the line, also without icon-text-fit (#5655)', () => {
-    const turn = 40 * Math.PI / 180, line = {'symbol-placement': 'line-center', 'text-rotation-alignment': 'viewport', 'icon-text-fit': 'none'};
+for (const align of ['viewport', 'viewport-glyph']) test(`an icon on a line does not turn with the line where text-rotation-alignment is ${align}, also without icon-text-fit (#5655, #5871)`, () => {
+    const turn = 40 * Math.PI / 180, line = {'symbol-placement': 'line-center', 'text-rotation-alignment': align, 'icon-text-fit': 'none'};
     for (const sphere of [false, true]) for (const pitch of [0, 50]) for (const layout of [{}, list, {'text-field': ''}]) for (const [flat, angle] of [['viewport', 0], ['map', -turn]] as const) {
         const all = {...line, ...layout, 'icon-pitch-alignment': flat}, what = `${JSON.stringify(all)}, pitch ${pitch}${sphere ? ' on the globe' : ''}`;
         const {p} = place(all, {}, pitch, 0, center, sphere), {tr, p: next} = place(all, {}, pitch, 40, center, sphere), d = {...p, icon: {...p.icon!}}, [ax, ay, depth] = tr.projectTile(id, p.src.x, p.src.y);

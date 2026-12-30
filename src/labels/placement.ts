@@ -91,7 +91,7 @@ export interface Placed {
     alpha?: number;
     /** Text following a line: for each glyph, where its baseline starts relative to the label's anchor, and its rotation (x, y, angle triples). */
     curve?: number[];
-    /** The glyphs of `curve` stay upright on the screen (`text-rotation-alignment: viewport-glyph`): their angle, and on the ground their axes of `ground`, stay as placed when the map turns. */
+    /** The glyphs of `curve` stay upright on the screen (`text-rotation-alignment: viewport-glyph`): their angle, and on the ground their axes of `ground`, stay as placed when the map turns. Also set for an icon on a line without text, which does not turn with the line then. */
     glyphsUp?: boolean;
     /**
      * Text following a line on a tilted map lies on the ground. For each glyph: the length on the screen of one pixel of
@@ -397,9 +397,9 @@ export function moveLabel(tr: Transform, p: Placed, d: Placed, ax: number, ay: n
     // of a pixel off until the next placement.)
     const kc = p.curve ? p.ground ? far / tg : tg : k;
     const turns = !!(st || turn), rotate = turns && (!p.src.upright || (!p.shaped && !!p.icon && !p.src.icon!.upright));
-    // (`own`: whether the icon turns. It turns by its own alignment, which can differ from that of its text (#5649). In a layer whose text is
-    // upright on a line it does not turn with the line, but one with `icon-pitch-alignment: map` turns with the map, as at its placement.)
-    const c0 = p.icon && p.src.icon!, own = turns && !!c0 && !c0.upright && !(p.src.upright && p.line !== undefined && !c0.flat), any = rotate || own;
+    // (`own`: whether the icon turns. It turns by its own alignment, which can differ from that of its text (#5649). In a layer whose text or
+    // glyphs are upright on a line it does not turn with the line, but one with `icon-pitch-alignment: map` turns with the map, as at its placement.)
+    const c0 = p.icon && p.src.icon!, own = turns && !!c0 && !c0.upright && !((p.src.upright || p.glyphsUp) && p.line !== undefined && !c0.flat), any = rotate || own;
     const ca = any ? Math.cos(st) : 1, sa = any ? Math.sin(st) : 0, sc = rotate ? ca : 1, ss = rotate ? sa : 0;
     const tc = sc * k, ts = ss * k;
     // (The offset of the translate is not a part of the label, which turns and grows: it is taken off and added as it is now.)
@@ -1634,18 +1634,17 @@ export function* placing(
                     // (Around text along a line the offset of that text turns with the icon, as in MapLibre GL JS (#5617).)
                     const fx = around ? l.offset[0] * size + away(l.anchor, w, 0, false) : textBox ? gcand[chosen * 2] : fitted && !list ? gcand[0] : 0, fy = around ? l.offset[1] * size + away(l.anchor, h, 0, true) : textBox ? gcand[chosen * 2 + 1] : fitted && !list ? gcand[1] : 0;
                     // (An icon that is fitted to text on a line turns over with the text when `text-keep-upright` keeps the text
-                    // upright. Another icon turns over by `icon-keep-upright`. Where text is upright the icon does not turn with the line (`rotateToLine`
-                    // in MapLibre GL JS), and it turns with the map where `icon-pitch-alignment` is `map`.)
+                    // upright. Another icon turns over by `icon-keep-upright`. As in MapLibre GL JS (`rotateToLine`), any icon turns with the line only
+                    // where `text-rotation-alignment` is `map` (#5655, #5871). Else it turns with the map where `icon-pitch-alignment` is `map`.)
+                    const onLine = line && !ic.upright && !l.upright && !glyphsUp;
                     const along = (fitted ? l.keepUpright : ic.keepUpright) && Math.abs(lineAngle) > Math.PI / 2 ? lineAngle + Math.PI : lineAngle;
                     // (`text-offset` along a line keeps its side and its direction when the text turns over (`followLine`): an icon that turns over
                     // takes it back, to stay around the text (#5618). `sx` and `sy` are the center of the drawn icon; the box keeps `fx` and `fy`.)
-                    const over = around && !ic.upright && along !== lineAngle ? 2 * size : 0, sx = fx - over * l.offset[0], sy = fy - over * l.offset[1];
+                    const over = around && onLine && along !== lineAngle ? 2 * size : 0, sx = fx - over * l.offset[0], sy = fy - over * l.offset[1];
                     const up = fitted && shaped === vshaped, rot = ic.rotate * Math.PI / 180 + (up ? Math.PI / 2 : 0), X = ax + move[0], Y = ay + move[1];
                     // (`ie`: the angle of the map at the icon, as `east` at the text. An icon on the ground turns with the ground.)
                     const ie = !turns && (ic.upright || iflat) ? north : turns && !tq && !iq ? east : eastAngle(tr, it.id, iq ? iq[0] : l.x, iq ? iq[1] : l.y, lift), turnOfMap = iflat ? north : ie, bt = turns ? ie : 0;
-                    // (Along a line, the angle from the line on the screen becomes the angle from the line on the ground, `ga`. As in MapLibre GL
-                    // JS, an icon does not turn with the line where text is upright on it, also without `icon-text-fit` (#5655).)
-                    const onLine = line && !ic.upright && !l.upright;
+                    // (Along a line, the angle from the line on the screen becomes the angle from the line on the ground, `ga`.)
                     const angle = (ic.upright ? 0 : !line ? turnOfMap : onLine ? along : ic.flat ? north : 0) + rot, ga = angle - (onLine ? lineAngle - l.angle! : turnOfMap);
                     let spot!: IconSpot, drawn!: ReturnType<typeof turnTo>, box: Box;
                     const onGround = flat || around && l.flat;
@@ -1738,7 +1737,7 @@ export function* placing(
                 // Features with the same text at the same position keep separate keys, in their order in the tile.
                 const same = keys.get(key) ?? 0;
                 keys.set(key, same + 1);
-                out.push({x: tx, y: ty, angle: textAngle, frame, size, shaped: textBox ? shaped : null, src: l, icon, key: same ? key + '#' + same : key, layer: L.id, tile: it.id, ax, ay, depth, tdepth: tq && textBox ? td : undefined, lay: textBox && l.flat && chosen < vstart ? [gcand[chosen * 2] / tk, gcand[chosen * 2 + 1] / tk, tk] : undefined, line: line ? lineAngle : undefined, east: !line && (textBox && turns || ic && !ic.upright && !iflat) ? turns && !tq ? east : eastAngle(tr, it.id, l.x, l.y, lift) : undefined, opacity: 1, justify, alpha, anchor, fixedSize: fixed || undefined, tt: textBox ? tt : undefined, move: textBox ? m : undefined, boxes: textBox ? [textBox] : undefined, iconBox: iconBox ?? undefined});
+                out.push({x: tx, y: ty, angle: textAngle, frame, size, shaped: textBox ? shaped : null, src: l, icon, key: same ? key + '#' + same : key, layer: L.id, tile: it.id, ax, ay, depth, tdepth: tq && textBox ? td : undefined, lay: textBox && l.flat && chosen < vstart ? [gcand[chosen * 2] / tk, gcand[chosen * 2 + 1] / tk, tk] : undefined, line: line ? lineAngle : undefined, glyphsUp: line && glyphsUp || undefined, east: !line && (textBox && turns || ic && !ic.upright && !iflat) ? turns && !tq ? east : eastAngle(tr, it.id, l.x, l.y, lift) : undefined, opacity: 1, justify, alpha, anchor, fixedSize: fixed || undefined, tt: textBox ? tt : undefined, move: textBox ? m : undefined, boxes: textBox ? [textBox] : undefined, iconBox: iconBox ?? undefined});
             }
         }
         room?.();
