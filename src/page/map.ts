@@ -3345,8 +3345,8 @@ export class Map {
     protected halt() { this.awaitingInertia = false; this.easedDuringDrag = false; if (this.moving) this.settle(); }
     /** @internal The engine has reported the end of a movement. (The compat entry ends a wheel zoom a moment later, #5064.) */
     protected rested() { this.settle(); }
-    /** Fires `moveend`. After a gesture that paused before its release the engine is idle already: one more frame brings the `idle` after the `moveend`, as in MapLibre GL JS (#5286). */
-    private moveEnded() { this.fire('moveend'); if (!this.removed && this._still()) this.triggerRepaint(); }
+    /** Fires `moveend`. After a gesture that paused before its release the engine is idle already: one more frame brings the `idle` after the `moveend`, as in MapLibre GL JS (#5286). (`pass` and not `post`: the frame changes nothing, so the map stays still and `state.idle` of the main API stays true, #5704.) */
+    private moveEnded() { this.fire('moveend'); if (!this.removed && this._still()) this.pass({type: 'repaint'}); }
     /** Ends a movement: the end events of zoom, rotate, pitch and roll, then `moveend`. */
     private settle() {
         this.fireStarts?.();
