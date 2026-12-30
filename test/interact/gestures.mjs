@@ -168,6 +168,24 @@ export default async function gestures({page, mode}) {
         window.map.jumpTo({bearing: 0});
         await window.twoFingers([[450, 400], [550, 400]], [[450, 320], [550, 320]]); // both fingers up together
         out.tilt = window.cam();
+        // Both fingers up together by 36 px, by 1 to 6 px in each touch move (#5916).
+        out.tilts = {};
+        for (const px of [1, 2, 3, 4, 6]) {
+            window.map.jumpTo({center: [-74.0065, 40.7085], zoom: 14, bearing: 0, pitch: 0});
+            await window.twoFingers([[450, 400], [550, 400]], [[450, 364], [550, 364]], 36 / px, 250);
+            out.tilts[px] = [window.cam().pitch, window.map.getCenter().lat].map(v => +v.toFixed(4));
+        }
+        // A jump and a tilt in one frame that end at the camera before the jump: the map keeps that camera, and the page has it too.
+        out.again = [];
+        for (let k = 0; k < 2; k++) {
+            window.map.jumpTo({pitch: 0});
+            window.touch('pointerdown', 11, 450, 400); window.touch('pointerdown', 12, 550, 400);
+            for (let y = 396; y >= 364; y -= 4) { window.touch('pointermove', 11, 450, y); window.touch('pointermove', 12, 550, y); }
+            await new Promise(r => setTimeout(r, 250));
+            window.touch('pointerup', 11, 450, 364); window.touch('pointerup', 12, 550, 364);
+            for (let i = 0; i < 40 && Math.abs(window.cam().pitch - 18) > 0.01; i++) await new Promise(r => setTimeout(r, 50));
+            out.again.push(+window.cam().pitch.toFixed(4));
+        }
         window.map.jumpTo({pitch: 0, zoom: 14});
         // Waits until the engine has run every command (the map reports its tiles loaded only for the newest command)
         // and, with `expect`, until the zoom is near that value (a double tap starts its ease after the listeners of
@@ -197,6 +215,9 @@ export default async function gestures({page, mode}) {
     });
     check(`[${mode}] touch: pinch zooms without rotating on a slight twist`, Math.abs(t.pinch.zoom - 15) < 0.05 && Math.abs(t.pinch.bearing) < 1e-6 && Math.abs(t.smallTwist.bearing) < 1e-6, JSON.stringify([t.pinch, t.smallTwist]));
     check(`[${mode}] touch: a deliberate twist rotates, two fingers moving up tilts`, Math.abs(t.turn.bearing) > 10 && t.tilt.pitch > 20 && Math.abs(t.tilt.bearing) < 0.01, JSON.stringify([t.turn, t.tilt]));
+    // (The map panned, with a pitch of 0, for 1, 2 and 4 px. MapLibre GL JS tilts by half a degree for each pixel.)
+    check(`[${mode}] touch: two fingers that move up slowly tilt the map and do not pan it (#5916)`, Object.values(t.tilts).every(([pitch, lat]) => Math.abs(pitch - 18) < 0.01 && Math.abs(lat - 40.7085) < 1e-6), JSON.stringify(t.tilts));
+    check(`[${mode}] touch: a tilt in the frame of a jump that ends at the camera before the jump gives the page its pitch (#5942)`, t.again.join() === '18,18', JSON.stringify(t.again));
     check(`[${mode}] touch: double-tap zooms in, two-finger tap zooms out, tap-and-drag zooms`, Math.abs(t.doubleTap.zoom - 15) < 0.02 && Math.abs(t.twoFingerTap.zoom - 14) < 0.02 && t.tapDrag.zoom > 14.5, JSON.stringify([t.doubleTap.zoom, t.twoFingerTap.zoom, t.tapDrag.zoom]));
     // #4697: a pinch near a point that the camera follows (`follow` of the description) zooms around the point and keeps the
     // follow: the center is the point in each frame of the pinch and of its zoom inertia, and the map calls no `onFollowEnd`.
