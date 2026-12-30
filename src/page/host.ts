@@ -1338,7 +1338,8 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
     // An image of the style is drawn when a layer asks for it (`asked` has the names), so that a style with many images
     // does not keep the page busy before the first tiles are requested (#628). `styleCode` is the load of the code.
     let fromStyle: Record<string, ImageInput> = {}, wantedImages = spec.images, styleTurn = 0, asked = new Set<string>(), styleCode: Promise<unknown> | undefined;
-    const adding = new globalThis.Map<string, Promise<unknown>>();
+    // `adding`: the load of each image of `images`, also after it has ended. `imageAsks`: the last question of the map for each name, of this style.
+    const adding = new globalThis.Map<string, Promise<unknown>>(), imageAsks = new globalThis.Map<string, object>();
     // The images that both the old style and the new one have, until the engine has the new style: the map draws the old one until then (#5718).
     let again: string[] | undefined;
     let drawing = 0; // the images that are loaded or drawn now
@@ -1365,14 +1366,14 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         const turn = ++styleTurn, given = style.metadata?.['map-jr:images'];
         fromStyle = {};
         asked = new Set();
-        adding.clear();
+        imageAsks.clear();
         // (The images of the style before that the new one does not have go. The engine draws them until the new style is drawn, #5718.
         // Those that both have, and that the map has, stay until the engine has the new style, and get its pictures then.)
         again = [];
         for (const name of [...images.keys()]) {
             if (Object.hasOwn(wantedImages ?? {}, name)) continue;
             if (given != null && Object.hasOwn(given as object, name) && map.hasImage(name)) again.push(name);
-            else { images.delete(name); map._forgetImage(name); }
+            else { images.delete(name); adding.delete(name); map._forgetImage(name); }
         }
         styleCode = given == null ? undefined : import('../style/style-images.ts').then(m => {
             if (!alive || turn !== styleTurn) return;
@@ -1797,11 +1798,11 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
     };
 
     // Gives the map the images of the style and of the description, and removes those that neither has now.
-    const putImages = (only?: string) => {
+    const putImages = () => {
         const wanted: Record<string, ImageInput> = {};
         for (const name of asked) if (Object.hasOwn(fromStyle, name)) wanted[name] = fromStyle[name];
         Object.assign(wanted, wantedImages);
-        for (const name of images.keys()) if (!Object.hasOwn(wanted, name) && !again?.includes(name)) { images.delete(name); map.removeImage(name); }
+        for (const name of images.keys()) if (!Object.hasOwn(wanted, name) && !again?.includes(name)) { images.delete(name); adding.delete(name); map.removeImage(name); }
         for (const name in wanted) {
             const v = wanted[name], key = imageKey(v);
             if (images.has(name) && images.get(name) === key) continue;
@@ -1824,7 +1825,6 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
             }).finally(uncount);
             adding.set(name, p);
         }
-        return only && adding.get(only);
     };
     // The engine has the new style: the images that both styles have get the pictures of the new one.
     const addAgain = () => {
@@ -1837,7 +1837,17 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         });
     };
     // (The map asks for an image that a layer names and that it does not have. The answer waits for the code of the images.)
-    map.setMissingStyleImageResolver(name => { asked.add(name); return Promise.resolve(styleCode).then(() => putImages(name)) as Promise<void>; });
+    // (An image that still loads is not missing: the answer waits for it, and for one that replaces it meanwhile. When the map asks again
+    // or gets a new style during the wait, this answer never comes, so that a file that fails gives one event, #5868.)
+    map.setMissingStyleImageResolver(async (name, later) => {
+        const ask = {};
+        if (!later) imageAsks.set(name, ask);
+        asked.add(name);
+        await styleCode;
+        putImages();
+        for (let load; load !== adding.get(name);) await (load = adding.get(name));
+        if (!later && imageAsks.get(name) !== ask) await new Promise(() => {});
+    });
     // A change that gave the engine work makes the map not idle until the engine reports idle again (#411).
     // (An image of the description that loads or is drawn (`drawing`) is such a change too.)
     const busy = () => { if (alive && state.get().idle && (drawing || !map._still())) state.set({idle: false}); };
