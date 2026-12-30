@@ -61,6 +61,31 @@ export default async function besideMapLibre({page, mode}) {
         check(`[${mode}] maplibre-compat: animate: false moves the camera during the call, as in MapLibre GL JS (#5481)`, same(r, r.maplibre.flyTo?.[0] === 1), JSON.stringify(r));
     }
 
+    // #5817: the answer at once of a tilted map finds the fills and lines at the point, also when the question has a circle layer.
+    {
+        const r = await beside(page, mode, async ({lib, ready, wait}) => {
+            const area = {type: 'Feature', id: 2, properties: {}, geometry: {type: 'Polygon', coordinates: [[[5, 15], [15, 15], [15, 25], [5, 25], [5, 15]]]}};
+            const spot = {type: 'Feature', id: 1, properties: {r: 20}, geometry: {type: 'Point', coordinates: [4, 20]}}, out = {};
+            const only = type => ['==', ['geometry-type'], type], circle = (id, align, radius) => ({id, type: 'circle', source: 's', filter: only('Point'), paint: {'circle-radius': radius, 'circle-pitch-alignment': align}});
+            const m = await ready({center: [4, 20], style: {version: 8, sources: {s: {type: 'geojson', data: {type: 'FeatureCollection', features: [spot, area]}}},
+                layers: [circle('map', 'map', 20), circle('own', 'map', ['get', 'r']), {id: 'fill', type: 'fill', source: 's', filter: only('Polygon')}, {id: 'line', type: 'line', source: 's', filter: only('Polygon'), paint: {'line-width': 2}}, circle('viewport', 'viewport', 20)]}});
+            for (const pitch of [30, 60]) {
+                m.jumpTo({pitch, bearing: 25});
+                for (let i = 0; i < 200 && !(m.areTilesLoaded() && [...m.queryRenderedFeatures(m.project([4, 20]), {layers: ['map']})].length); i++) await wait(50);
+                await wait(200);
+                // (The fill starts at 5°, about 11 pixels from the first place, and the third is in it.)
+                for (const [place, lng] of Object.entries({beside: 4, near: 4.6, inside: 6})) for (const layers of [['map', 'fill', 'line'], ['fill', 'line', 'viewport'], ['fill', 'own'], ['fill', 'line']]) for (const pad of [0, 2]) {
+                    const p = m.project([lng, 20]), asked = m.queryRenderedFeatures(pad ? [[p.x - pad, p.y - pad], [p.x + pad, p.y + pad]] : p, {layers});
+                    const names = found => [...found].map(f => `${f.layer.id}${f.id}`).sort().join(' '), now = names(asked), all = lib === 'ml' ? now : names(await asked);
+                    out[`${pitch} ${place} ${layers} ${pad}`] = now === all ? now : `at once: ${now}; awaited: ${all}`;
+                }
+            }
+            return out;
+        });
+        const m = r.maplibre, differ = Object.keys(m).filter(k => m[k] !== r.compat[k]);
+        check(`[${mode}] maplibre-compat: a query of a circle layer and a fill layer on a tilted map does not find a fill beside the point (#5817)`, same(r, m['60 beside map,fill,line 0'] === 'map1' && m['60 inside fill,line 0'] === 'fill2'), differ.length || typeof m === 'string' ? JSON.stringify(differ.length ? differ.map(k => [k, m[k], r.compat[k]]) : r) : `${Object.keys(m).length} queries`);
+    }
+
     // #5482: the events of a move by the user have `originalEvent`, the way pages tell it from a move by code.
     {
         const r = await beside(page, mode, async ({L, ready, wait}) => {

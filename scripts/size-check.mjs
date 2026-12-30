@@ -95,10 +95,10 @@ const sizes = [
     // ceiling of map-jr-gl-standalone.js to 450 KB for space around the globe (#4108, 2026-12-10), and the
     // ceiling of map-jr-gl-maplibre-compat-standalone.js to 435 KB for the same part (#4108, 2026-12-11). The owner raised
     // the ceiling of map-jr-gl-standalone.js by 10 KB to 460 KB (2026-12-11, #2255), when 51 bytes were left.
-    // Both standalone files have a ceiling of 600 KB since the owner's decision of 2026-12-11 in #2255 (15:05 UTC): the
+    // Both standalone files have a ceiling of 650 KB since the owner's decision of 2026-12-30 in #2255 (600 KB since 2026-12-11): the
     // owner does not watch their size, so the ceiling only catches an accident, such as a part that is bundled twice.
-    ['map-jr-gl-standalone.js', gz(['map-jr-gl-standalone.js']), 600],
-    ['map-jr-gl-maplibre-compat-standalone.js', gz(['map-jr-gl-maplibre-compat-standalone.js']), 600],
+    ['map-jr-gl-standalone.js', gz(['map-jr-gl-standalone.js']), 650],
+    ['map-jr-gl-maplibre-compat-standalone.js', gz(['map-jr-gl-maplibre-compat-standalone.js']), 650],
     // The module for Nuxt and the files that it adds to an application (`nuxt-*.js`: the Nitro plugin of the cache, the
     // image route, `<MapJrImage>`). They run in Nuxt at build time or on the server, or load only on a page with an image.
     // Their ceilings are 8 KB each since the owner's decision of 2026-12-06 in #506, for the work that #506 lists.

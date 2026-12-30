@@ -215,7 +215,8 @@ export default async function gestures({page, mode}) {
                 let T0 = 0, ended = 0, step = 0, endedAt, under;
                 // Two fingers 60 px apart spread to 180 px in 12 frames and lift in the frame after the last move, so that the zoom
                 // inertia goes on (a loaded runner can lift late, with no inertia). With `pause`, they rest 300 ms first. Near: their midpoint is 20 px from the point at the center. Far: it is at (80, 70).
-                const mx = near ? 220 : 80, my = near ? 160 : 70, at = i => [[mx - 30 - i * 5, my], [mx + 30 + i * 5, my]];
+                // 'slight': two fingers far from the point turn by 11°, below the threshold of each axis, and nothing moves the map.
+                const mx = near === true ? 220 : 80, my = near === true ? 160 : 70, at = i => near === 'slight' ? [[mx - 30, my - i / 2], [mx + 30, my + i / 2]] : [[mx - 30 - i * 5, my], [mx + 30 + i * 5, my]];
                 const truth = now => LNG + SPEED * (now - T0) / 1000 / M;
                 const located = () => ({type: 'Feature', id: 'car', properties: {speed: SPEED, heading: 90}, geometry: {type: 'Point', coordinates: [truth(performance.now()), 0]}});
                 const host = lib.createMap(el, {style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}, renderer, attribution: false, initialView: {center: [LNG, 0], zoom: 16},
@@ -248,7 +249,7 @@ export default async function gestures({page, mode}) {
             }, [near, mode, pause]);
         } catch (e) { return {error: String(e)}; } finally { await p.close(); }
     };
-    const nearPinch = await followPinch(true), farPinch = await followPinch(false), pausedPinch = await followPinch(true, true);
+    const nearPinch = await followPinch(true), farPinch = await followPinch(false), pausedPinch = await followPinch(true, true), slight = await followPinch('slight');
     // (`late`: the error of the last report, whose frame is at least 1 s after the release, against the point at the time of
     // that frame; null when the follow sent none. The checks do not count frames, which a loaded runner draws fewer of.)
     const keeps = r => r.errors > 0 && r.afterUp > 0 && r.most < 3 && r.late !== null && r.late < 3 && r.zoomed > 1 && r.ended === 0;
@@ -258,6 +259,8 @@ export default async function gestures({page, mode}) {
     // frames (#4697: in the merge queue the page dropped them, because the release had silenced the reports of older commands).
     check(`[${mode}] follow: a pinch near the followed point that rests before the release keeps the follow, and the view of the state follows the point after it (#4697)`,
         keeps(pausedPinch), JSON.stringify(pausedPinch));
+    check(`[${mode}] follow: two fingers far from the followed point that do not move the map keep the follow (#5894)`,
+        slight.errors > 0 && slight.afterUp > 0 && slight.late !== null && slight.late < 3 && slight.zoomed === 0 && slight.ended === 0, JSON.stringify(slight));
     check(`[${mode}] follow: a pinch far from the followed point zooms around the fingers and ends the follow with onFollowEnd (#4697)`,
         farPinch.zoomed > 1 && farPinch.ended === 1 && typeof farPinch.endedAt === 'number' && farPinch.slip < 3 && farPinch.last > 10, JSON.stringify(farPinch));
     // #4698: while the camera follows a moving point, a move that sets no center keeps the follow and happens around the
