@@ -235,20 +235,29 @@ export const groundSteps = (m: number[] | undefined, c: number, s: number): numb
     // (Across: the image of the step along on the plane, turned by a right angle and taken back through `m`.)
     return m && det > 0 ? [c * k, s * k, -(m[3] * y + m[1] * x) / det * k, (m[2] * y + m[0] * x) / det * k] : [c, s, -s, c];
 };
+/** The steps of `groundFrame`, as u, v pairs: the two of the first order, then those of the second. */
+const STEPS = [1, 0, 0, 1, -1, 0, 0, -1, 1, 1];
+/** The points that `groundFrame` projects and their places on the screen. Each call writes them before it reads them. */
+const STEP_XY = new Float64Array(10), STEP_OUT = new Float64Array(15);
 function groundFrame(tr: Transform, it: RenderItem<unknown>, x: number, y: number, ax: number, ay: number, angle: number, lift?: number): number[] {
     // On the globe a step in the tile is shorter on the sphere by the cosine of the latitude: as in MapLibre GL JS
     // (`getPitchedTextCorrection`), the step grows by the cosine at the center over that at (x, y), mixed by the globeness.
     const e = 16, d = e / it.scale * globeStep(tr, it, y), [ux, uy, wx, wy] = groundSteps(stretchIn(tr, it, x, y), Math.cos(angle), Math.sin(angle)), m = lift ?? heightAt(tr, it, x, y);
-    // (One point for all the steps: a frame calls this for each symbol on the ground, see `moveLabel`.)
-    const P = (u: number, v: number) => tr.projectTile(it.id, x + (u * ux + v * wx) * d, y + (u * uy + v * wy) * d, m, AT);
-    let p = P(1, 0); const fx = p[0], fy = p[1]; p = P(0, 1); const qx = p[0], qy = p[1];
+    // (The points go into scratch lists and are projected in one call: a frame calls this for each symbol on the ground, see `moveLabel`.)
+    const second = !!(tr.globeness || tr.pitch), count = second ? 5 : 2;
+    for (let i = 0; i < count; i++) {
+        const u = STEPS[i * 2], v = STEPS[i * 2 + 1];
+        STEP_XY[i * 2] = x + (u * ux + v * wx) * d; STEP_XY[i * 2 + 1] = y + (u * uy + v * wy) * d;
+    }
+    tr.projectPoints(it.id, STEP_XY, count, STEP_OUT, m);
+    const fx = STEP_OUT[0], fy = STEP_OUT[1], qx = STEP_OUT[3], qy = STEP_OUT[4];
     const f = [(fx - ax) / e, (fy - ay) / e, (qx - ax) / e, (qy - ay) / e];
-    if (!tr.globeness && !tr.pitch) return f;
+    if (!second) return f;
     // On the globe each corner of a symbol goes through the sphere at its own place, as in MapLibre GL JS (#2194), and on
     // a pitched map through the perspective, as MapLibre GL JS projects each vertex of a symbol on the map (#1736): the
     // frame has a second order, three pairs for x², xy and y² (in pixels of the symbol), from steps on both sides.
     // (The first order is then the mean of both sides.)
-    p = P(-1, 0); const bx = p[0], by = p[1]; p = P(0, -1); const vx = p[0], vy = p[1]; p = P(1, 1); const dx = p[0], dy = p[1], e2 = e * e;
+    const bx = STEP_OUT[6], by = STEP_OUT[7], vx = STEP_OUT[9], vy = STEP_OUT[10], dx = STEP_OUT[12], dy = STEP_OUT[13], e2 = e * e;
     f[0] = (fx - bx) / 2 / e; f[1] = (fy - by) / 2 / e; f[2] = (qx - vx) / 2 / e; f[3] = (qy - vy) / 2 / e;
     f.push((fx + bx - 2 * ax) / 2 / e2, (fy + by - 2 * ay) / 2 / e2, (dx - fx - qx + ax) / e2, (dy - fy - qy + ay) / e2, (qx + vx - 2 * ax) / 2 / e2, (qy + vy - 2 * ay) / 2 / e2);
     return f;
@@ -406,8 +415,11 @@ export function moveLabel(tr: Transform, p: Placed, d: Placed, ax: number, ay: n
     const on = lay || ilay ? {id: p.tile, scale: tr.tileScale(p.tile.z)} as RenderItem<unknown> : undefined, lift = on && liftOf(tr, p.tile, p.src);
     const frameHere = (x: number, y: number, ax: number, ay: number, a: number) => { if (tilted) return groundFrame(tr, on!, x, y, ax, ay, a, lift); const c = Math.cos(a + north), s = Math.sin(a + north); return [c, s, -s, c]; };
     const tq = on && m && translatedTile(tr, p.tile, p.src, now[0] ?? p.tt!), px = tq ? tq[0] : p.src.x, py = tq ? tq[1] : p.src.y;
+    // (The frame of the text, which its icon takes when it has the same point, the same place on the screen and the same angle: most do.)
+    let textFrame: number[] | undefined, textX = 0, textY = 0, textAngle = 0;
     if (lay) {
-        const g = flatSize(tr, td), s = p.anchor ? near : g, f = frameHere(px, py, ax + tx, ay + ty, p.src.rotate - (p.src.upright ? north : 0));
+        textX = ax + tx; textY = ay + ty; textAngle = p.src.rotate - (p.src.upright ? north : 0);
+        const g = flatSize(tr, td), s = p.anchor ? near : g, f = textFrame = frameHere(px, py, textX, textY, textAngle);
         const [frame, x, y] = frameAt(f, lay[0] * s, lay[1] * s), u = p.fixedSize && !p.anchor ? g : 1;
         d.x = ax + tx + x / u; d.y = ay + ty + y / u; d.frame = frame; d.angle = Math.atan2(frame[1], frame[0]); d.size = p.fixedSize ? p.size : p.size * g / lay[2];
     } else if (p.lay) d.frame = undefined;
@@ -459,7 +471,7 @@ export function moveLabel(tr: Transform, p: Placed, d: Placed, ax: number, ay: n
             const u = ilay[1] * c + ilay[2] * s + ilay[3] * g, v = ilay[2] * c - ilay[1] * s + ilay[4] * g;
             // (On the globe the icon is drawn between its corners, which are made from `merc` and `depth`: see `groundCorners`.)
             if (tr.globeness) { d.icon.merc = mercOf(tr, on!, qx, qy, a, u, v); d.icon.depth = di; }
-            else { const [frame, x, y] = frameAt(frameHere(qx, qy, ax + mx, ay + my, a), u, v); d.icon.x = ax + mx + x; d.icon.y = ay + my + y; d.icon.frame = frame; d.icon.angle = Math.atan2(frame[1], frame[0]); }
+            else { const same = !!textFrame && qx === px && qy === py && ax + mx === textX && ay + my === textY && a === textAngle, [frame, x, y] = frameAt(same ? textFrame! : frameHere(qx, qy, ax + mx, ay + my, a), u, v); d.icon.x = ax + mx + x; d.icon.y = ay + my + y; d.icon.frame = frame; d.icon.angle = Math.atan2(frame[1], frame[0]); }
         } else if (p.icon.lay) d.icon.frame = undefined;
         d.icon.w = p.icon.w * ig; d.icon.h = p.icon.h * ig;
         // (A stretched icon: the odd entries of its pairs are screen pixels.)
