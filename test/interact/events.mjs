@@ -230,7 +230,7 @@ export default async function events({page, mode, workerCan}) {
         m.addLayer({id: s, type: 'circle', source: s, paint: {'circle-radius': ['case', ['boolean', ['feature-state', 'on'], false], 20, 0]}});
         await new Promise(r => m.once('idle', r));
         const was = [Worker.prototype, MessagePort.prototype].map(p => [p, p.postMessage]);
-        for (const [p, post] of was) p.postMessage = function (c, ...rest) { if (c?.type === 'featureState') posts.push([this, c.source, Object.keys(c.states).length]); return post.call(this, c, ...rest); };
+        for (const [p, post] of was) p.postMessage = function (c, ...rest) { for (const x of c?.type === 'many' ? c.list : [c]) if (x?.type === 'featureState') posts.push([this, x.source, Object.keys(x.states).length]); return post.call(this, c, ...rest); };
         const ask = () => m.queryFeatures({x: at.x + 10, y: at.y}, {layers: [s]});
         for (let id = 1; id <= 500; id++) for (const source of [s, s + '2']) m.setFeatureState({source, id}, {on: true, id});
         const found = await ask();
@@ -250,6 +250,66 @@ export default async function events({page, mode, workerCan}) {
     check(`[${mode}] the setFeatureState and removeFeatureState calls of one task send one command for each source, and a query right after sees them (#5381)`,
         JSON.stringify(many.first) === '[["fs-many",500],["fs-many2",500],["fs-many",499]]' && many.found === 500 && many.state && many.left.join() === '500', JSON.stringify(many));
     check(`[${mode}] a feature state that cannot be copied does not stop the other states of its task (#5381)`, many.rest.join() === '2,500' && /E242/.test(many.error), JSON.stringify(many));
+    // #5877: with removeFeatureState({source}) and setFeatureState() in one task, in each frame, no frame is without the state, `load` comes during the
+    // calls, and a query right after them sees the new state. A vector source with the source layers "a" (west) and "b" (east) and a GeoJSON source
+    // (south) are green where the state is on, and red else. (With `antialias` the canvas keeps its picture, so each frame of the page reads what is on screen.)
+    const replaced = await page.evaluate(async (renderer) => {
+        const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+        const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px;z-index:99'}));
+        const wait = ms => new Promise(r => setTimeout(r, ms)), scheme = `replace5877${renderer}`;
+        const v = n => { const o = []; while (n > 127) { o.push(n & 127 | 128); n >>>= 7; } o.push(n); return o; }, z = n => v((n << 1) ^ (n >> 31)), len = a => [...v(a.length), ...a];
+        // A layer of the tile 0/0/0 with one square, the feature 1.
+        const layer = (name, x) => [0x1a, ...len([0x78, 2, 0x0a, 1, name.charCodeAt(0), 0x12, ...len([8, 1, 0x18, 3, 0x22, ...len([9, ...z(x), 0, 26, ...z(2048), 0, 0, ...z(2048), ...z(-2048), 0, 15])]), 0x28, 0x80, 0x20])];
+        const tile = new Uint8Array([...layer('a', 0), ...layer('b', 2048)]).buffer;
+        mod.addProtocol(scheme, async () => { await wait(300); return {data: tile.slice(0)}; });
+        const a = {source: 'v', sourceLayer: 'a', id: 1}, b = {source: 'v', sourceLayer: 'b', id: 1}, g = {source: 'g', id: 1}, other = {source: 'v', sourceLayer: 'b', id: 9};
+        const color = ['case', ['boolean', ['feature-state', 'on'], false], '#0f0', '#f00'], fill = {type: 'fill', paint: {'fill-color': color, 'fill-antialias': false}};
+        const m = new mod.Map({container: el, renderer, center: [0, 0], zoom: 1, fadeDuration: 0, canvasContextAttributes: {antialias: true}, style: {version: 8,
+            sources: {v: {type: 'vector', tiles: [`${scheme}://{z}/{x}/{y}`], maxzoom: 0}, g: {type: 'geojson', data: {type: 'Feature', id: 1, properties: {}, geometry: {type: 'Polygon', coordinates: [[[-60, -50], [60, -50], [60, -20], [-60, -20], [-60, -50]]]}}}},
+            layers: [{id: 'bg', type: 'background', paint: {'background-color': '#00f'}}, {id: 'a', source: 'v', 'source-layer': 'a', ...fill}, {id: 'b', source: 'v', 'source-layer': 'b', ...fill}, {id: 'g', source: 'g', ...fill}]}});
+        const points = {a: [130, 100], b: [270, 100], g: [200, 240]};
+        const calls = () => {
+            m.setFeatureState(a, {on: true});
+            m.removeFeatureState({source: 'v'});
+            m.setFeatureState(a, {on: true});
+            m.setFeatureState(b, {on: true, k: 1});
+            m.removeFeatureState(b, 'k');
+            m.setFeatureState(other, {on: true});
+            m.removeFeatureState({source: 'v', sourceLayer: 'a'});
+            m.removeFeatureState(other);
+            m.removeFeatureState({source: 'g'});
+            m.setFeatureState(a, {on: true});
+            m.setFeatureState(g, {on: true});
+        };
+        const c = Object.assign(document.createElement('canvas'), {width: 400, height: 300}).getContext('2d', {willReadFrequently: true});
+        const green = () => { c.clearRect(0, 0, 400, 300); c.drawImage(m.getCanvas(), 0, 0, 400, 300); return Object.entries(points).filter(([, [x, y]]) => c.getImageData(x, y, 1, 1).data[1] > 200).map(([id]) => id).join(''); };
+        let on = true, loaded = false, shown = false, frames = 0;
+        const without = [];
+        m.once('load', () => { loaded = on; });
+        const step = () => {
+            if (!on) return;
+            requestAnimationFrame(step);
+            calls();
+            // (Count from the first frame that has all three, which is the first one with the tiles.)
+            const now = green();
+            if (shown) { frames++; if (now !== 'abg') without.push(now); } else shown = now === 'abg';
+        };
+        step();
+        const until = performance.now() + 30000;
+        while (!(loaded && frames >= 40) && performance.now() < until) await wait(50);
+        on = false;
+        calls();
+        const found = await m.queryFeatures(undefined, {layers: ['a', 'b', 'g']});
+        const states = [...new Set(found.map(f => `${f.layer.id}:${JSON.stringify(f.state)}`))].sort().join(' ');
+        const gone = JSON.stringify(m.getFeatureState(other));
+        const idle = new Promise(r => m.once('idle', () => r(true)));
+        m.triggerRepaint();
+        const rested = await Promise.race([idle, wait(8000)]);
+        m.remove(); el.remove(); mod.removeProtocol(scheme);
+        return {loaded, frames, without: without.length, first: without.slice(0, 5), states, gone, rested};
+    }, mode);
+    check(`[${mode}] removeFeatureState of a source and setFeatureState in one task, in each frame, leave no frame without the state, and a query right after sees it (#5877)`,
+        replaced.loaded && replaced.frames >= 40 && replaced.without === 0 && replaced.states === 'a:{"on":true} b:{"on":true} g:{"on":true}' && replaced.gone === '{}' && replaced.rested === true, JSON.stringify(replaced));
     // A GeoJSON feature with the id '12' has the id 12 (#528). The string and the number name the same feature state, as
     // in MapLibre GL JS 6.17.0, and '012' is another id there and here (#753).
     const digitId = await page.evaluate(async () => {
