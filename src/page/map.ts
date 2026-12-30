@@ -280,6 +280,8 @@ const loadMainEngine = () => { for (const load of [import('../engine/engine-entr
 const LOST = 'lost its WebGL context. Ask again';
 /** The commands that change neither the view nor what is loaded. */
 const QUIET = /^(query|elevation|queryRendered|frames|beforeFrames|snapshot|tileReport|tileLoads|live|animations|pause|online)$/;
+/** A command with data that a page can send in each frame, and that MapLibre GL JS draws with no wait: before `load`, `dataLate` decides whether a picture without the newest is enough (#5698, #5740). */
+const isLive = (c: Command): c is Extract<Command, {type: 'geojson' | 'featureState' | 'frame' | 'image'}> => /^(geojson|featureState|frame)$/.test(c.type) || c.type === 'image' && !!c.update;
 
 export class Map {
     protected container: HTMLElement;
@@ -482,13 +484,14 @@ export class Map {
     _still(fit?: boolean) { if (fit) this.observed(true); return !!this.idleNow() && this.restyled === this.restyles && !this.geoPending.size; }
     /** @internal Live data or animations went to the engine after its last `idle`. They do not end `state.idle` (#1870), but `once('idle')` waits for the frame that shows them. */
     _shows = true;
-    /** The number of the last command that is not a camera jump, a repaint or new data of a GeoJSON source. Until the first `load`, a report of this number or later counts as current: MapLibre GL JS fires `load` while the page jumps in each frame (#4477). */
+    /** The number of the last command that is not a camera jump, a repaint or live data (`isLive`). Until the first `load`, a report of this number or later counts as current: MapLibre GL JS fires `load` while the page jumps in each frame (#4477). */
     private nonJumpSeq = 0;
-    /** The number of the last new data of a GeoJSON source. */
+    /** The number of the last live data (`isLive`). */
     private geoSeq = 0;
     /**
      * The new data of each GeoJSON source before `load`: the number of the last data that went to the engine (`seq`), the last 15 frames of the page with
      * new data (`frames`), and the first data that went to the engine since the source streams (`from`; `Infinity` until then).
+     * The state of each feature, each image of `updateImage` and the frames of each video or canvas are such data too, under a key of their own (#5740).
      */
     private geoSets?: globalThis.Map<string, {seq: number; from?: number; frames: number[]}>;
     /** The number of frames of the page since the first new data. */
@@ -498,8 +501,8 @@ export class Map {
      * data. The count is of frames and not of time, because on a slow device the frames are far apart.
      */
     private streams(frames: number[]) { return frames.length === 15 && this.geoFrame - frames[0] < 17 && this.geoFrame - frames[14] < 2; }
-    /** New data of a GeoJSON source before `load`. */
-    private geoSet(id: string) {
+    /** New data of a GeoJSON source before `load`, or with `seq`, other live data that goes to the engine with that number. */
+    private geoSet(id: string, seq?: number) {
         if (this.isLoaded) return;
         if (!this.geoSets) {
             this.geoSets = new globalThis.Map();
@@ -509,7 +512,8 @@ export class Map {
         let g = this.geoSets.get(id);
         if (!g) this.geoSets.set(id, g = {seq: 0, frames: []});
         if (g.frames.at(-1) !== this.geoFrame && g.frames.push(this.geoFrame) > 15) g.frames.shift();
-        g.from = this.streams(g.frames) ? g.from ?? Infinity : undefined;
+        g.from = this.streams(g.frames) ? g.from ?? seq ?? Infinity : undefined;
+        if (seq) g.seq = seq;
     }
     /**
      * Whether `load` waits for newer data than that of a report. It waits for all the data that the page has set, except that of a source that streams:
@@ -1113,7 +1117,8 @@ export class Map {
 
     protected post(c: Command, transfer?: Transferable[]) {
         if (c.type === 'live' || c.type === 'animations') this._shows = false;
-        if (/^(jump|geojson|repaint)$/.test(c.type) && !this.isLoaded) (c as {first?: boolean}).first = true; // (the engine owes the first `idle`, #5690, #5698)
+        const live = isLive(c), passing = live || c.type === 'jump' || c.type === 'repaint';
+        if (passing && !this.isLoaded) (c as {first?: boolean}).first = true; // (the engine owes the first `idle`, #5690, #5698, #5740)
         // (The changes of feature state of this task go before any other command, so that a query after them sees them.)
         const states = c.type === 'featureState' && !c.replace;
         if (!states) this.sendStates();
@@ -1121,7 +1126,7 @@ export class Map {
         // (A command that changes or reads the images goes after the updates of this task. A repaint does not wait.)
         if (c.type === 'style' || c.type === 'templates' || c.type === 'removeImage' || c.type === 'snapshot' || c.type === 'image' && !c.update) this.sendUpdates();
         if (!QUIET.test(c.type)) { this.flushRelease(); this.drawnAll = false; if (c.type !== 'stop') this.awaitingRest = false; if (c.type === 'jump' && !this.jumpDirty) { this.jumpDirty = true; this.jumpFrame = false; requestAnimationFrame(() => { this.jumpFrame = true; this.jumpEnd(); }); setTimeout(() => this.jumpEnd(true), 250); }
-        if ((c.type === 'jump' || c.type === 'geojson') && (this.tilesLoaded || this.onlyJumps)) { this.onlyJumps = true; if (c.type === 'geojson') { this.tilesLoaded = false; this.dataSeq = this.seq + 1; } } else this.tilesLoaded = this.onlyJumps = false; (c as {seq?: number}).seq = ++this.seq; if (c.type === 'geojson') this.geoSeq = this.seq; else if (c.type !== 'jump' && c.type !== 'repaint') this.nonJumpSeq = this.seq; if (/^(wheel|pan|fling|zoom|rotate)$/.test(c.type)) this.inputSeq = this.seq; }
+        if ((c.type === 'jump' || c.type === 'geojson') && (this.tilesLoaded || this.onlyJumps)) { this.onlyJumps = true; if (c.type === 'geojson') { this.tilesLoaded = false; this.dataSeq = this.seq + 1; } } else this.tilesLoaded = this.onlyJumps = false; (c as {seq?: number}).seq = ++this.seq; if (live) this.geoSeq = this.seq; else if (!passing) this.nonJumpSeq = this.seq; if (/^(wheel|pan|fling|zoom|rotate)$/.test(c.type)) this.inputSeq = this.seq; }
         if (c.type === 'wheel') this.wheels.push(c); else if (/^(ease|zoom|stop)$/.test(c.type) || c.type === 'jump' && !c.on && !c.fov && c.wheel === undefined) this.wheels = [];
         else if (c.type === 'jump' && c.wheel !== undefined) {
             // (A copy: the queue can still have the turn itself, and the new engine adds the step to that one.)
@@ -1136,6 +1141,12 @@ export class Map {
         } else this.pass(c, transfer);
     }
     private pass(c: Command, transfer?: Transferable[]) {
+        // (Each feature on its own: `load` waits for a state that is set once, also while the page sets that of another feature in each frame, #5740.)
+        if (!this.isLoaded && c.type !== 'geojson' && isLive(c)) {
+            const key = `${c.type}|${c.type === 'image' ? c.name : c.source}|`, {seq} = c as {seq?: number};
+            // (A removal of all the state of a source changes that of each feature.)
+            for (const k of c.type !== 'featureState' ? [key] : c.replace ? [...this.geoSets?.keys() ?? []].filter(k => k.startsWith(key)) : Object.keys(c.states).map(k => key + k)) this.geoSet(k, seq);
+        }
         if (!this.ready) this.queue.push([c, transfer]); else if (this.batched) this.batched.push(c.type === 'ease' ? {...c, at: Date.now()} : c); else this.deliver(c, transfer);
     }
     /**

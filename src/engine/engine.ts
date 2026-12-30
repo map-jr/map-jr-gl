@@ -155,7 +155,7 @@ export type EngineEvent =
         seq?: number;
         /** The time of the frame at which the animations, and a camera that follows a live point, placed this camera: ms since 1970 by the clock of the system (`Date.now()`), or the time of `setNow` while it is frozen. It is not `performance.timeOrigin` plus the time of the engine: each thread fixes its `timeOrigin` when it starts, so a step of the system clock between the start of the page and the start of a worker makes the two disagree (#4492). */
         at: number}
-    /** `part`: the map waits only for newer data of GeoJSON sources, and draws all their data up to `seq`. The page can fire `load` for it, and not `idle` (#5698). */
+    /** `part`: the map waits only for newer data of GeoJSON sources or feature state, and draws all of both up to `seq`. The page can fire `load` for it, and not `idle` (#5698). */
     | {type: 'idle'; seq: number; part?: boolean}
     /** A turn of the wheel has ended and left the zoom as it was, at `minZoom` or `maxZoom`: no camera report tells the page (#5656). */
     | {type: 'wheelEnd'; seq: number}
@@ -251,7 +251,7 @@ function sourceSignature(style: ResolvedStyle, name: string, /** Gets the rules 
     return [source, json + state];
 }
 
-export interface TileState { state: 'loading' | 'ok' | 'error'; gl?: GLTile; /** Feature state changed, and the layers that read it are built again (see `rebuildState`). */ stateStale?: boolean; /** How many changes of feature state of the source the tile has (see `stateLog`): none when that is not known. */ stateSeen?: number; /** An image tile that the server does not have (404). */ missing?: boolean; /** A vector tile of a `sparse` source that the server does not have, cut from this ancestor (zoom, x and y) that it has, as in MapLibre GL JS (see `standIn`). */ from?: [number, number, number]; /** The zoom that the tile was built for (see `buildZoom`). */ band?: number; /** A tile past the deepest level of its source: its build for the zoom before, which comes back when the zoom does, as MapLibre GL JS keeps a tile for each overscaled zoom (#4025). */ kept?: {band: number; gl: GLTile; id: TileID; rules?: string; seen?: number}; /** A build for another level, made while the zoom changes: it is shown once the zoom has been still (`CONTOUR_WAIT`), and until then the old build is shown (#4292). `keep` is what the old build was built for, `go` shows this one. */ held?: {gl: GLTile; band: number; rules?: string; keep: Omit<NonNullable<TileState['kept']>, 'gl' | 'id'>; go(): void}; /** A number that changes each time the state or the content of the tile changes. */ rev?: number; /** Elevation tiles shaping 3D terrain: the lowest and highest ground on the tile, in meters. */ range?: [number, number]; /** An elevation tile: its heights, for when it shapes 3D terrain (see `ground`). */ dem?: {grid: HeightGrid; lo: number; hi: number}; used: number; cancel(): void; /** A failed load: how many loads of this tile have failed, and when it is requested again. */ tries?: number; retryAt?: number; /** The server gave the time of the next try (`Retry-After`). */ after?: boolean; /** Built, and waiting for its turn to be uploaded: it is not canceled when it leaves the view. */ built?: boolean; /** Shown, but built from data that has since changed. */ stale?: boolean; rebuilding?: boolean; /** The tile worker that loaded the tile. */ backend?: number; /** When the tile was requested (`performance.now()`). */ sent?: number; /** When the tile arrived (`performance.now()`; none while `setNow` freezes the time, #3513): a raster tile fades in from then (see `fadeIn`) on the time of the map. */ at?: number; /** The rules of the style that the tile was built for (see `sourceSignature`). */ rules?: string; /** When the tile is out of date (`Date.now()`, see `expire`), and how many loads in a row came back out of date. */ expires?: number; late?: number; /** The last reload of the expired tile failed: the next failures in a row fire no `error` (#2072). */ reloadFailed?: boolean; /** The data of its source changed (`newData`): its next rebuild reports a `tileLoaded`, as a reload in MapLibre GL JS fires `sourcedata` (#2051). */ reload?: boolean; /** The `ETag` of the response of a vector tile: a reload of the expired tile with the same `ETag` (a 304) reports no `tileLoaded`, as in MapLibre GL JS (#2136). */ etag?: string; /** A tile that the engine requested for its overview and that no view has needed: its loads report no `tileLoaded`, as MapLibre GL JS does not load it (#2135). */ quiet?: boolean; /** A tile of a source with `preload` that no layer has drawn: the cache drops it before the others (#4862). */ pre?: boolean; /** The key of the bytes of a tile of geometry in the tile workers (see `forget`), */ bytes?: string; /** and the tile has been out of view, so they can be gone. */ away?: boolean }
+export interface TileState { state: 'loading' | 'ok' | 'error'; gl?: GLTile; /** Feature state changed, and the layers that read it are built again (see `rebuildState`). */ stateStale?: boolean; /** How many changes of feature state of the source the tile has (see `stateLog`): none when that is not known. */ stateSeen?: number; /** An image tile that the server does not have (404). */ missing?: boolean; /** A vector tile of a `sparse` source that the server does not have, cut from this ancestor (zoom, x and y) that it has, as in MapLibre GL JS (see `standIn`). */ from?: [number, number, number]; /** The zoom that the tile was built for (see `buildZoom`). */ band?: number; /** A tile past the deepest level of its source: its build for the zoom before, which comes back when the zoom does, as MapLibre GL JS keeps a tile for each overscaled zoom (#4025). */ kept?: {band: number; gl: GLTile; id: TileID; rules?: string; seen?: number}; /** A build for another level, made while the zoom changes: it is shown once the zoom has been still (`CONTOUR_WAIT`), and until then the old build is shown (#4292). `keep` is what the old build was built for, `go` shows this one. */ held?: {gl: GLTile; band: number; rules?: string; keep: Omit<NonNullable<TileState['kept']>, 'gl' | 'id'>; go(): void}; /** A number that changes each time the state or the content of the tile changes. */ rev?: number; /** Elevation tiles shaping 3D terrain: the lowest and highest ground on the tile, in meters. */ range?: [number, number]; /** An elevation tile: its heights, for when it shapes 3D terrain (see `ground`). */ dem?: {grid: HeightGrid; lo: number; hi: number}; used: number; cancel(): void; /** A failed load: how many loads of this tile have failed, and when it is requested again. */ tries?: number; retryAt?: number; /** The server gave the time of the next try (`Retry-After`). */ after?: boolean; /** Built, and waiting for its turn to be uploaded: it is not canceled when it leaves the view. */ built?: boolean; /** Shown, but built from data that has since changed. */ stale?: boolean; rebuilding?: boolean | 'other'; /** The tile worker that loaded the tile. */ backend?: number; /** When the tile was requested (`performance.now()`). */ sent?: number; /** When the tile arrived (`performance.now()`; none while `setNow` freezes the time, #3513): a raster tile fades in from then (see `fadeIn`) on the time of the map. */ at?: number; /** The rules of the style that the tile was built for (see `sourceSignature`). */ rules?: string; /** When the tile is out of date (`Date.now()`, see `expire`), and how many loads in a row came back out of date. */ expires?: number; late?: number; /** The last reload of the expired tile failed: the next failures in a row fire no `error` (#2072). */ reloadFailed?: boolean; /** The data of its source changed (`newData`): its next rebuild reports a `tileLoaded`, as a reload in MapLibre GL JS fires `sourcedata` (#2051). */ reload?: boolean; /** The `ETag` of the response of a vector tile: a reload of the expired tile with the same `ETag` (a 304) reports no `tileLoaded`, as in MapLibre GL JS (#2136). */ etag?: string; /** A tile that the engine requested for its overview and that no view has needed: its loads report no `tileLoaded`, as MapLibre GL JS does not load it (#2135). */ quiet?: boolean; /** A tile of a source with `preload` that no layer has drawn: the cache drops it before the others (#4862). */ pre?: boolean; /** The key of the bytes of a tile of geometry in the tile workers (see `forget`), */ bytes?: string; /** and the tile has been out of view, so they can be gone. */ away?: boolean }
 /**
  * A label that is shown or fading. `drawn` is the copy of `placed` that the frames move with the map; it is made once
  * for each placement and changed in place in each frame, so that a frame makes no new object for a label (#692).
@@ -487,7 +487,7 @@ export class Engine {
     private wentIdle = false;
     /** Whether an `idle` has gone to the page. A first `idle` that a command of the page canceled in its task (`send` below) is owed to it (#4543). */
     private idleSent = false;
-    /** The page has no `load` yet and has sent new data of a GeoJSON source: a frame that waits only for newer data is reported too (`part` of `idle`, #5698). */
+    /** The page has no `load` yet and has sent new data of a GeoJSON source or feature state: a frame that waits only for newer data is reported too (`part` of `idle`, #5698). */
     private dataOwed = false;
     /** The count of the commands `jump` and `ease`. */
     private cameraCalls = 0;
@@ -1270,7 +1270,7 @@ export class Engine {
     private buildNow(source: string) {
         let some = false;
         this.stateBuilds = {n: 0};
-        for (const [key, t] of this.tiles) if (key.startsWith(source + '|') && t.state === 'ok' && t.used >= this.frameNo - 1) { this.renew(source, key.slice(source.length + 1), t); some ||= !!t.rebuilding && !this.unseen(t); }
+        for (const [key, t] of this.tiles) if (key.startsWith(source + '|') && t.state === 'ok' && t.used >= this.frameNo - 1) { this.renew(source, key.slice(source.length + 1), t, true); some ||= !!t.rebuilding && !this.unseen(t); }
         this.stateBuilds = undefined;
         // (The page hears that the source loads, as from a frame, so that the frame with the new tiles tells it that the source has loaded.)
         const v = some && (this.versions[source] ?? 0);
@@ -1469,9 +1469,10 @@ export class Engine {
     command(c: Command) {
         const tr = this.tr;
         // (The page jumps in each frame: a jump that comes between a frame and the task of its `idle` would cancel the first `idle` each time, #5690.
-        // New data and `triggerRepaint` in each frame do the same, #5698.)
+        // Live data and `triggerRepaint` in each frame do the same, #5698, #5740. The page marks these commands with `first` until its `load`.)
         // (In a worker only: on the page, `idle` would fire inside the call of the application, and there the next animation frame sends it.)
-        if (/^(jump|geojson|repaint)$/.test(c.type) && !this.idleSent && typeof document === 'undefined') this.idleSend?.();
+        const first = !!(c as {first?: boolean}).first;
+        if (first && !this.idleSent && typeof document === 'undefined') this.idleSend?.();
         // Whatever was asked, report when the map has settled again, so callers can wait on any change.
         // (A resize to the size that the canvas has changes nothing: `resize()` of the page and the observer of its
         // container both send the size after one change. It gets no new canvas and no frame at once.)
@@ -1483,7 +1484,8 @@ export class Engine {
         const seq = (c as {seq?: number}).seq;
         if (seq) this.seq = seq;
         // (The page has not taken an `idle` yet: it drops one from before its last command that is not a jump, and waits for another, #5690.)
-        if ((c as {first?: boolean}).first) this.idleSent = false;
+        if (first) this.idleSent = false;
+        if (c.type === 'geojson' || c.type === 'featureState') this.dataOwed = first;
         if (c.type === 'jump' || c.type === 'ease') this.cameraCalls++;
         switch (c.type) {
             case 'resize':
@@ -1732,7 +1734,6 @@ export class Engine {
                 this.placeDirty = true; this.iconsRev++;
                 break;
             case 'geojson': {
-                this.dataOwed = !!(c as {first?: boolean}).first;
                 const done = () => this.emit({type: 'geojsonDone', source: c.source});
                 Promise.resolve(this.backends[this.geoHome(c.source)].setGeoJSON(c.source, c.data, this.style.sources[c.source]?.options, this.style.sources[c.source]?.maxzoom, c.json)).then(done, done);
                 this.newData(c.source);
@@ -2520,7 +2521,7 @@ export class Engine {
         // (The style changed since the state did, and a symbol layer reads it now: the tile is built in full in the next frame.)
         if (!read || !log) { t.stateStale = false; t.part = undefined; t.stale = true; return this.repaint(); }
         const layers = part ? [...new Set([...part, ...read])] : read;
-        const first = log.count - log.keys.length, seen = t.stateSeen, upTo = log.count;
+        const first = log.count - log.keys.length, seen = t.stateSeen, upTo = log.count, asked = this.seq;
         const backend = this.backends[t.backend ?? this.nextBackend++ % this.backends.length];
         // (The builds that one change of feature state starts share one frame, which comes after the last of them.)
         // (A tile that was out of view can need a request: the others do not wait for it.)
@@ -2535,6 +2536,7 @@ export class Engine {
             t.stateSeen = upTo;
             if (!tile.same) t.away = false;
             if (part && !t.stale) t.rules = rules;
+            if (!t.stale) t.asked = asked;
             // (A tile that became stale meanwhile, with new data or another style, is built in full: its old buffers are
             // not mixed with buffers of the new data.)
             if (!tile.same && !t.stale) {
@@ -2558,9 +2560,11 @@ export class Engine {
     }
 
     /** Builds a stale tile again, in full, or the layers that read feature state when only that changed. */
-    private renew(source: string, k: string, t: TileState) {
+    private renew(source: string, k: string, t: TileState, /** Before the next frame. */ now?: boolean) {
         if (!t.stale && !t.stateStale || t.rebuilding) return;
         const [z, x, y] = k.split('/').map(Number), id = {z, x, y, w: 0, key: k};
+        // (A tile that another zoom needs built again is built by the next frame, with the state: with new state in each frame, that build never came, #5740.)
+        if (now && !t.stale && t.band !== this.buildZoom(source, id)) return;
         if (t.stale) { t.stale = t.stateStale = false; t.part = undefined; t.stateSeen = this.stateLog.get(source)?.count ?? 0; this.rebuild(source, id, source + '|' + k, t); }
         else this.rebuildState(source, id, source + '|' + k, t);
     }
@@ -2571,7 +2575,9 @@ export class Engine {
         // (The tile worker that loaded the tile has its bytes still: it builds the tile again without a request.)
         const backend = this.backends[t.backend ?? this.nextBackend++ % this.backends.length], req = this.nextReq++, st: {expires?: number; etag?: string} = {};
         this.tapTile(key, fresh ? 'expired' : 'rebuild');
-        t.rebuilding = true; // one rebuild at a time per tile; data that changes meanwhile marks it stale again
+        // One rebuild at a time per tile; data that changes meanwhile marks it stale again. (`other`: not only for newer data, but for another zoom,
+        // for an expired tile or from an ancestor. `load` waits for that one, #5740.)
+        t.rebuilding = fresh || t.missing ? 'other' : true; const band = t.band;
         const wasStale = t.stale, began = this.tilesVersion, asked = this.seq;
         if (fresh) t.stale = false;
         // A reload of new data or of an expired tile reports the tile once it is there; a rebuild for another zoom or style does not.
@@ -2610,6 +2616,7 @@ export class Engine {
             if (fresh) { this.expire(t, 0); if (t.reloadFailed) return; t.reloadFailed = true; }
             this.emit({type: 'error', message: tileMessage(source, err), source, ...failed(err)});
         });
+        if (t.band !== band) t.rebuilding = 'other'; // (`build` has set it)
         const arrive = (gl: GLTile | null) => {
             t.rebuilding = false;
             // A reload of an expired tile that the server answers with 304 (the same `ETag`) fires no event (#2136).
@@ -2790,7 +2797,7 @@ export class Engine {
 
         tr.nearest = this.nearestWall(tr);
         const items = new Map<string, RenderItem<GLTile>[]>(), all: RenderItem<GLTile>[] = [];
-        // (`dataSeq`: the last command whose data each GeoJSON tile in view shows, when a tile waits only for newer data.)
+        // (`dataSeq`: the last command whose data and feature state each tile in view shows, when a tile waits only for newer ones.)
         let complete = true, unbuilt = false, dataSeq = Infinity; const loading = new Set<string>();
         // (3D terrain: the center has an elevation tile and takes its height in the next frame; see `centreGiven` below.)
         let centreWaits = false;
@@ -3047,7 +3054,7 @@ export class Engine {
                 // (A tile that is drawn from old data, or that is being built again, is not complete: `idle` waits for it.
                 // Only a tile of geometry is built again; see `refresh`.)
                 if (!t || t.state === 'loading' && !background(t) || t.retryAt && t.tries! < TILE_RETRIES) complete = false;
-                else if (t.rebuilding || (t.stale || t.stateStale) && t.state === 'ok' && t.band !== undefined) { if (this.dataOwed && !this.idleSent && src.type === 'geojson' && t.gl) dataSeq = Math.min(dataSeq, t.asked!); else complete = false; }
+                else if (t.rebuilding || (t.stale || t.stateStale) && t.state === 'ok' && t.band !== undefined) { if (this.dataOwed && !this.idleSent && t.gl && t.rebuilding !== 'other' && t.band === this.buildZoom(source, id)) dataSeq = Math.min(dataSeq, t.asked!); else complete = false; }
                 if (!t || t.state === 'loading' && !background(t) || t.stale || t.stateStale || t.rebuilding) loading.add(source);
                 if (t?.stale || t?.stateStale || t?.rebuilding) unbuilt = true;
                 // The server does not have this tile: the nearest tile above it that the server has is drawn in its place (as in

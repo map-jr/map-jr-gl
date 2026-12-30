@@ -1851,6 +1851,77 @@ export default async function compatCamera({page, mode}) {
             r.calls > 0 && r.during === true && r.load[0] < 50 && r.load[1] > 200 && r.idle === true, JSON.stringify(r));
     }
 
+    // #5740: `load` comes while the page changes feature state or an image in each frame, and not before the tiles and a second source, which answer late,
+    // are drawn. In a worker, the page also makes the call just before the library takes each `idle`. The left half of the map has the feature 1, whose state
+    // changes in each frame (red is its number), and the right half the feature 2, whose state is set once, just before `load` can come: `load` waits
+    // for that one. With `once`, only the feature 2 gets a state. With `zoom`, one jump goes to a zoom at which the tile is built again: the background
+    // `z` starts at that zoom and covers the tile, and the layer `q` over it is only in the new build. `load` waits for that build. (The second source is
+    // then a raster tile: new GeoJSON would build the vector tile again by itself.)
+    if (mode === 'worker' && !await workerRenders(page)) skip(`[${mode}] maplibre-compat: load fires while the page calls setFeatureState in each frame (#5740)`, noWorkerRender);
+    else for (const call of ['setFeatureState', 'removeFeatureState', 'a state that no layer reads', 'updateImage', 'once', 'zoom']) {
+        const r = await page.evaluate(async ([renderer, call, png]) => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px;z-index:99'}));
+            const wait = ms => new Promise(r => setTimeout(r, ms)), scheme = `late5740${renderer}${call.replace(/\W/g, '').toLowerCase()}`;
+            // A vector tile 0/0/0 with the layer "a": the feature 1 west of the meridian 0, and the feature 2 east of it.
+            const v = n => { const o = []; while (n > 127) { o.push(n & 127 | 128); n >>>= 7; } o.push(n); return o; }, z = n => v((n << 1) ^ (n >> 31)), len = a => [...v(a.length), ...a];
+            const half = (id, x) => [0x12, ...len([8, id, 0x18, 3, 0x22, ...len([9, ...z(x), 0, 26, ...z(2048), 0, 0, ...z(4096), ...z(-2048), 0, 15])])];
+            const tile = new Uint8Array([0x1a, ...len([0x78, 2, 0x0a, 1, 0x61, ...half(1, 0), ...half(2, 2048), 0x28, 0x80, 0x20])]).buffer;
+            const at = {calls: 0, answered: 0, once: false};
+            mod.addProtocol(scheme, async p => {
+                await wait(p.url.endsWith('second') ? 700 : 300);
+                if (++at.answered === 2 && call === 'zoom') { at.once = true; m.jumpTo({zoom: 2.5}); }
+                return {data: p.url.endsWith('second') ? call === 'zoom' ? new Uint8Array(png).buffer : {type: 'Feature', properties: {}, geometry: {type: 'Polygon', coordinates: [[[-60, -30], [60, -30], [60, -10], [-60, -10], [-60, -30]]]}} : tile.slice(0)};
+            });
+            let on = true;
+            const image = i => ({width: 8, height: 8, data: new Uint8Array(256).fill(i % 200)}), feature = id => ({source: 'v', sourceLayer: 'a', id});
+            const pixels = () => {
+                const c = Object.assign(document.createElement('canvas'), {width: 400, height: 300}).getContext('2d');
+                c.drawImage(m.getCanvas(), 0, 0, 400, 300);
+                return [[100, 140], [300, 140], [200, 180]].map(([x, y]) => [...c.getImageData(x, y, 1, 1).data.slice(0, 3)]);
+            };
+            // (`idle`: just before the library takes one. In a worker, the state of the feature 2 comes at the first one after the frame with both sources: a
+            // `load` that does not wait for it would come from that report.)
+            const act = idle => {
+                if (!on || !m?.getSource('v')) return;
+                const i = ++at.calls;
+                if (call === 'updateImage') return m.hasImage('i') ? m.updateImage('i', image(i)) : m.addImage('i', image(i));
+                if (call !== 'zoom' && !at.once && at.answered === 2 && (renderer === 'main' || idle && pixels()[2][0] > 200)) { at.once = true; m.setFeatureState(feature(2), {n: 200}); }
+                if (call === 'once') return;
+                if (call === 'removeFeatureState') m.removeFeatureState(feature(1));
+                m.setFeatureState(feature(1), {n: 1 + i % 199});
+            };
+            const createWorker = renderer !== 'worker' ? undefined : () => {
+                const w = new Worker('/dist/map-jr-gl-worker.js');
+                w.addEventListener('message', e => { if (e.data?.type === 'idle') act(true); });
+                return w;
+            };
+            const n = /reads|updateImage/.test(call) ? 0 : ['to-number', ['feature-state', 'n'], 0];
+            const m = new mod.Map({container: el, renderer, createWorker, center: [0, 0], zoom: 1, fadeDuration: 0, canvasContextAttributes: {preserveDrawingBuffer: true}, style: {version: 8,
+                sources: {v: {type: 'vector', tiles: [`${scheme}://{z}/{x}/{y}`], maxzoom: 0}, second: call === 'zoom' ? {type: 'raster', tiles: [`${scheme}://{z}/{x}/{y}/second`], tileSize: 512, maxzoom: 0} : {type: 'geojson', data: `${scheme}://second`}, p: {type: 'geojson', data: {type: 'Point', coordinates: [0, 30]}}},
+                layers: [{id: 'bg', type: 'background', paint: {'background-color': '#00f'}}, {id: 'f', type: 'fill', source: 'v', 'source-layer': 'a', paint: {'fill-color': ['rgb', n, 255, 0], 'fill-antialias': false}},
+                    ...call === 'zoom' ? [{id: 'z', type: 'background', minzoom: 2, paint: {'background-color': '#0ff'}}, {id: 'q', type: 'fill', source: 'v', 'source-layer': 'a', filter: ['>=', ['zoom'], 2], paint: {'fill-color': '#fff', 'fill-antialias': false}}] : [],
+                    call === 'zoom' ? {id: 's', type: 'raster', source: 'second', paint: {'raster-opacity': 0.01}} : {id: 's', type: 'fill', source: 'second', paint: {'fill-color': '#fff'}}, {id: 'i', type: 'symbol', source: 'p', layout: {'icon-image': 'i'}}]}});
+            const load = new Promise(r => m.once('load', () => {
+                at.during = on; at.load = at.answered; at.set = at.once;
+                [at.left, at.right, at.second] = pixels();
+                r();
+            }));
+            const step = () => { if (!on) return; requestAnimationFrame(step); act(); };
+            step();
+            await Promise.race([load, wait(8000)]);
+            on = false;
+            const idle = new Promise(r => m.once('idle', () => r(true)));
+            m.triggerRepaint();
+            at.idle = await Promise.race([idle, wait(8000)]);
+            m.remove(); el.remove(); mod.removeProtocol(scheme);
+            return at;
+        }, [mode, call, [...solidPNG(256, [255, 255, 255])]]);
+        const reads = !/reads|updateImage/.test(call), drawn = r.load === 2 && r.left[1] > 200 && r.right[1] > 200 && r.second.every(x => x > 200);
+        check(`[${mode}] maplibre-compat: ${call === 'once' ? 'load waits for a setFeatureState before it' : call === 'zoom' ? 'load waits for the tiles of a new zoom while the page calls setFeatureState in each frame' : `load fires while the page calls ${call.includes(' ') ? `setFeatureState (${call})` : call} in each frame, once both sources are drawn, and idle after that`} (#5740)`,
+            r.calls > 0 && r.during === true && drawn && (call === 'zoom' ? r.left.concat(r.right).every(x => x > 200) : !reads || (Math.abs(r.right[0] - 200) < 3) === r.set && (call === 'once' ? r.set : r.left[0] > 0)) && r.idle === true, JSON.stringify(r));
+    }
+
     // #5698: data that comes at intervals is no stream: `load` waits for the newest data that the page set before it, also when a build takes longer than
     // the interval. The color of the square in the middle is the number of the call. The squares under it make the build slow.
     // (Fewer calls than the 15 that make a stream: on a slow runner, whose frames are as far apart as the calls, they would be one.)
