@@ -1115,6 +1115,10 @@ export class Map extends CoreMap {
     // (A later name of a `coalesce` of images gets only an image of the style: the resolver of the page gets the first
     // name, as in MapLibre GL JS; #2827.)
     private async styleImage(name: string, later?: boolean) {
+        // (An image that is on its way, such as one that `addImage` gives again after `removeImage`, is not missing: the
+        // resolver would replace it. When it fails, the resolver is asked, #5862.)
+        await this.loads.get(name);
+        if (this.imageNames.has(name)) return;
         if (!await (await this.imagesFor)?.(name) && !later) await this.resolver?.(name);
     }
     private styleImages() {

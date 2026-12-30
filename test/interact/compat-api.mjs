@@ -1304,8 +1304,8 @@ export default async function compatApi({page, mode, errors, canWorker, workerCa
     }, mode).catch(e => ({error: String(e)}));
     check(`[${mode}] compat: styleimagemissing waits for an image of the page or of the style that loads, and fires once when none loads (#5813)`,
         asked.old === 1 && ['page fails', 'page fails, old image', 'page fails, first style', 'page loads', 'style loads', 'replaced'].every(k => asked[k] === ' true') && asked['both fail'] === 'pin false' && asked['not in the style'] === 'pin false', JSON.stringify(asked));
-    // #5860: an image of the style that the page removes stays away, also when the engine asks for its name again. A change of the style (`addLayer`) makes
-    // the engine forget what it asked for, so it asks after the removal. `styleimagemissing` then says that the map has given its answer.
+    // #5860: an image of the style that the page removes stays away, also when the engine asks for its name again. `styleimagemissing` says that the map has
+    // given its answer.
     const taken = await page.evaluate(async mode => {
         const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), wait = ms => new Promise(res => setTimeout(res, ms)), out = {};
         const icon = c => `<svg xmlns="http://www.w3.org/2000/svg" width="60" height="60"><rect width="60" height="60" fill="${c}"/></svg>`;
@@ -1320,8 +1320,6 @@ export default async function compatApi({page, mode, errors, canWorker, workerCa
             const given = () => m.addImage('pin', {width: 60, height: 60, data: new Uint8Array(Array.from({length: 3600}, () => [0, 255, 0, 255]).flat())});
             await until('#ff0000');
             if (name === 'of the page') { m.removeImage('pin'); given(); await until('#00ff00'); }
-            m.addLayer({id: 'more', type: 'background', paint: {'background-opacity': 0}}, 'spot');
-            await m.once('idle');
             ids.length = 0;
             m.removeImage('pin');
             for (let i = 0; i < 100 && !ids.length; i++) await wait(100);
@@ -1335,6 +1333,64 @@ export default async function compatApi({page, mode, errors, canWorker, workerCa
     }, mode).catch(e => ({error: String(e)}));
     check(`[${mode}] compat: an image of the style that removeImage() takes away stays away and fires styleimagemissing, also when the page had replaced it, and a new style gives its own (#5860)`,
         ['of the style', 'of the page'].every(k => taken[k] === 'pin false #ffffff') && taken.next === '#0000ff', JSON.stringify(taken));
+    // #5862: after `removeImage()` of an image that the engine once asked for, a layer that uses it asks again: `styleimagemissing` fires once, or the resolver
+    // of the page is asked once. A tile that loads while the image is gone gets the image that comes later. An image that is added again at once and still
+    // loads is not missing.
+    const slow = async r => { await new Promise(res => setTimeout(res, 1500)); await r.fulfill({contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="60" height="60"><rect width="60" height="60" fill="#0000ff"/></svg>'}); };
+    await page.route('**/test-5862/slow.svg*', slow);
+    const bad = async r => { await new Promise(res => setTimeout(res, 500)); await r.fulfill({contentType: 'image/svg+xml', body: '<svg nope'}); };
+    await page.route('**/test-5862/bad.svg*', bad);
+    const again = await page.evaluate(async mode => {
+        const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), wait = ms => new Promise(res => setTimeout(res, ms)), out = {};
+        const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:200px;height:150px'}));
+        const features = [[0, 0], [-40, 25], [40, 25], [-40, -25], [40, -25]].map(coordinates => ({type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates}}));
+        const m = new mod.Map({container: el, renderer: mode, attributionControl: false, center: [0, 0], zoom: 1, style: {version: 8, sources: {spot: {type: 'geojson', data: {type: 'FeatureCollection', features}}},
+            layers: [{id: 'bg', type: 'background', paint: {'background-color': '#ffffff'}}, {id: 'spot', type: 'symbol', source: 'spot', layout: {'icon-image': 'pin', 'icon-allow-overlap': true}}]}});
+        const color = async () => { const bmp = await createImageBitmap(await m.toBlob()), g = Object.assign(document.createElement('canvas'), {width: 1, height: 1}).getContext('2d'); g.drawImage(bmp, bmp.width >> 1, bmp.height >> 1, 1, 1, 0, 0, 1, 1); return '#' + [...g.getImageData(0, 0, 1, 1).data.slice(0, 3)].map(n => n.toString(16).padStart(2, '0')).join(''); };
+        const until = async v => { let c = await color(); for (let i = 0; i < 100 && c !== v; i++) { await wait(100); c = await color(); } return c; };
+        const pixels = () => ({width: 60, height: 60, data: new Uint8Array(Array.from({length: 3600}, () => [0, 255, 0, 255]).flat())});
+        const ids = [];
+        let give = true;
+        m.on('styleimagemissing', e => { ids.push(e.id); if (give) m.addImage(e.id, pixels()); });
+        const step = async (name, act, want) => {
+            ids.length = 0;
+            await act();
+            const c = await until(want);
+            await wait(500);
+            out[name] = `${ids.join()} ${c}`;
+        };
+        // (The map is white before the event comes: a step that ends without an image waits for the event.)
+        const event = async () => { for (let i = 0; i < 100 && !ids.length; i++) await wait(100); };
+        await step('first', () => {}, '#00ff00');
+        await step('given by the listener', () => m.removeImage('pin'), '#00ff00');
+        give = false;
+        await step('gone', () => { m.removeImage('pin'); return event(); }, '#ffffff');
+        // (New tiles are built while the image is gone.)
+        await step('added later', async () => { m.setZoom(3); await m.once('idle'); m.addImage('pin', pixels()); }, '#00ff00');
+        await step('added again, still loads', () => { m.removeImage('pin'); m.addImage('pin', `${location.origin}/test-5862/slow.svg`); }, '#0000ff');
+        let asked = 0;
+        m.setMissingStyleImageResolver(id => { asked++; m.addImage(id, pixels()); });
+        await step('resolver', () => m.removeImage('pin'), '#00ff00');
+        out.asked = asked;
+        // (An image that the page gives again is not asked of its resolver, which would replace it. One that does not load is.)
+        m.on('error', () => {});
+        let give2 = true;
+        asked = 0;
+        m.setMissingStyleImageResolver(id => { asked++; if (give2) m.addImage(id, pixels()); });
+        const counted = async (name, act, want) => { asked = 0; await step(name, act, want); out[name] += ` ${asked}`; };
+        const url = file => `${location.origin}/test-5862/${file}.svg`;
+        await counted('given again', () => { m.removeImage('pin'); m.addImage('pin', url('slow') + '?again'); }, '#0000ff');
+        await counted('template', () => { m.updateImage('pin', '<svg xmlns="http://www.w3.org/2000/svg" width="60" height="60"><rect width="60" height="60" fill="#ff00ff"/><rect width="1" height="1" fill="{{c}}"/></svg>'); }, '#ff00ff');
+        await counted('load fails', () => { m.removeImage('pin'); m.addImage('pin', url('bad')).catch(() => {}); }, '#00ff00');
+        give2 = false;
+        await counted('load fails, none given', () => { m.removeImage('pin'); m.addImage('pin', url('bad') + '?none').catch(() => {}); return event(); }, '#ffffff');
+        m.remove(); el.remove();
+        return out;
+    }, mode).catch(e => ({error: String(e)}));
+    await page.unroute('**/test-5862/slow.svg*', slow);
+    await page.unroute('**/test-5862/bad.svg*', bad);
+    check(`[${mode}] compat: after removeImage() of an image that was asked for, styleimagemissing and the resolver are asked for it once again, and not while it is added again (#5862)`,
+        JSON.stringify(again) === JSON.stringify({first: 'pin #00ff00', 'given by the listener': 'pin #00ff00', gone: 'pin #ffffff', 'added later': ' #00ff00', 'added again, still loads': ' #0000ff', resolver: ' #00ff00', asked: 1, 'given again': ' #0000ff 0', template: ' #ff00ff 0', 'load fails': ' #00ff00 1', 'load fails, none given': 'pin #ffffff 1'}), JSON.stringify(again));
     // (A name that both styles have is added at once and asked for again by a layer: its failure is one message.)
     const once = await page.evaluate(async mode => {
         const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), wait = ms => new Promise(res => setTimeout(res, ms)), out = {};

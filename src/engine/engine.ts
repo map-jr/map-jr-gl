@@ -1714,6 +1714,8 @@ export class Engine {
                     this.oldImages.add(c.name);
                     break;
                 }
+                // (A layer that uses an image that the map had asks for it again, as in MapLibre GL JS, #5862.)
+                if (this.images.has(c.name)) this.missing.delete(c.name);
                 this.oldImages.delete(c.name); this.dropImage(c.name); this.placeDirty = true; this.iconsRev++; break;
             case 'templates':
                 this.slots = c.slots;
