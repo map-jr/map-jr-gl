@@ -694,7 +694,7 @@ export default async function besideMapLibre({page, mode}) {
                 const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px;z-index:99'}));
                 const m = new L.Map({container: el, ...lib !== 'ml' && {renderer: lib}, attributionControl: false, center: [0, 0], zoom: 3, bearingSnap: 0, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}});
                 await new Promise(r => m.once('load', r));
-                const held = window.held = {m, el, log: [], until: async f => { for (let i = 0; i < 600 && !f(); i++) await new Promise(r => setTimeout(r, 25)); await new Promise(r => setTimeout(r, 150)); }};
+                const held = window.held = {m, el, log: [], until: async f => { for (let i = 0; i < 600 && !f(); i++) await new Promise(r => setTimeout(r, 25)); await new Promise(r => setTimeout(r, 150)); return f(); }};
                 // (The events of the frames of the gesture have no tag, and their number differs from run to run.)
                 for (const t of ['move', 'zoom', 'rotate', 'pitch', 'drag'].flatMap(a => [a + 'start', a, a + 'end'])) m.on(t, e => {
                     const name = t + (e.tag ?? '');
@@ -709,11 +709,12 @@ export default async function besideMapLibre({page, mode}) {
                 for (let i = 1; i < 5; i++) await page.mouse.move(200 + 8 * i, 180);
                 await page.evaluate(([on, then, first]) => held.until(() => held.moved).then(() => { held.log.length = 0; held.act = [on, Function('m', then)]; Function('m', first)(held.m); }), [on, then, A[first]]);
                 // (Each call fires one `moveend`.)
-                const camera = await page.evaluate(async n => { const {m, log, until} = held; await until(() => log.filter(e => /^moveend./.test(e)).length >= n); log.push('release'); return [m.getZoom(), m.getBearing(), m.getPitch()].map(v => +v.toFixed(1) + 0); }, 1 + then.split('tag').length - 1);
+                const camera = await page.evaluate(async n => { const {m, log, until} = held; log.push(await until(() => log.filter(e => /^moveend./.test(e)).length >= n) ? 'release' : 'timed out'); return [m.getZoom(), m.getBearing(), m.getPitch()].map(v => +v.toFixed(1) + 0); }, 1 + then.split('tag').length - 1);
                 await page.mouse.up({button});
                 const log = await page.evaluate(async stopped => { const {log, until} = held; await until(() => stopped || log.at(-1) === 'moveend'); return log.join(' '); }, then.includes('stop'));
                 // (The zoom at which a listener of `move` stops the ease depends on the time.)
                 seen[lib].push(log + ' ' + (on === 'move' ? camera.slice(1) : camera));
+                if (log.includes('timed out')) break;
             }
             await page.evaluate(() => { held.m.remove(); held.el.remove(); });
         }
