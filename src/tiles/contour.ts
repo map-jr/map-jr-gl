@@ -333,7 +333,7 @@ export function loadDEM(this: any, url: string, encoding: DemEncoding, seen: (ex
         entry.dem.then(d => { entry.bytes = d?.data.byteLength; }, err => {
             // (A tile that needs this one for all its lines asks at its own times: its failures do not count before the time to ask again.)
             const n = entry.tries = early ? was!.tries! : finalFailure(err) ? RETRIES + 1 : (was?.tries ?? 0) + 1;
-            entry.expires = early ? was!.expires : Date.now() + (n > RETRIES ? 15000 : Math.max(250 * 2 ** n, err.retryAfter ?? 0));
+            entry.expires = early ? was!.expires : Date.now() + Math.max(n > RETRIES ? 15000 : 250 * 2 ** n, err.retryAfter ?? 0);
         }).then(() => {
             for (const most of [40, 1000]) {
                 const some = new Map([...this.dems as Map<string, KeptDEM>].filter(([, e]) => !e.bytes === most > 40)), all = [...some.keys()];

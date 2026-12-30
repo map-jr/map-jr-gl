@@ -95,6 +95,20 @@ test('contours: a neighbor with a status that is final is not requested again, a
     assert.equal((await v.contour(803)).expires, v.at + 7000);
 });
 
+test('contours: a Retry-After holds also after the last retry, up to the limit of a tile of the map', async t => {
+    const w = world(t, u => u === east ? 429 : undefined, {'retry-after': '86400'});
+    let a = await w.contour(803);
+    assert.equal(a.expires, w.at + 60000);
+    while (a.expires) { w.at = a.expires; a = await w.contour(803, a.etag); }
+    assert.equal(count(w.asked), 4);
+    w.at += 59999;
+    await w.contour(803);
+    assert.equal(count(w.asked), 4);
+    w.at += 1;
+    await w.contour(803);
+    assert.equal(count(w.asked), 5);
+});
+
 test('contours: a tile that has a gap and whose own elevation tile expires is built again with the new elevation', async t => {
     const w = world(t, u => u === east ? 503 : undefined, {'cache-control': 'max-age=1'}), a = await w.contour(803);
     w.at = a.expires!;
