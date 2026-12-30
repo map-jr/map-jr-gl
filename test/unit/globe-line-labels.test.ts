@@ -230,7 +230,7 @@ test('an image inside text along a line on the ground of the globe has the shape
             const [x, y] = at(u, v), [xu, yu] = at(u + 1, v), unit = p.ground[i * 3] / Math.hypot(xu - x, yu - y);
             for (let c = 0; c < 6; c++) {
                 const o = (i * 6 + c) * 10, ux = [0, 1, 0, 1, 1, 0][c], uy = [0, 0, 1, 0, 1, 1][c];
-                const cx = 1 + ux * 24 * k, cy = -up - h / 2 + uy * h, [ex, ey] = at(u + cx * unit, v + cy * unit);
+                const cx = 1 + ux * 24 * k, cy = -up - 5 * k + 3 - h / 2 + uy * h, [ex, ey] = at(u + cx * unit, v + cy * unit);
                 w = Math.max(w, Math.hypot(f[o] - ex, f[o + 1] - ey));
             }
         }
