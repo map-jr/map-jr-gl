@@ -706,15 +706,19 @@ export class Map extends CoreMap {
         }, ms);
     }
     protected override halt() {
-        clearTimeout(this.wheelRest); this.wheelRest = this.idleHeld = undefined;
+        clearTimeout(this.wheelRest); this.wheelRest = this.idleHeld = this.unsent = undefined;
+        if (this.run) this.endRun(() => super.halt()); else super.halt();
+    }
+    protected override endEase() { if (this.easedDuringDrag) this.endRun(() => super.endEase()); }
+    /** Ends the ease that runs with `end`, whose events wait in the queue also during a gesture: they come after the start events of that ease. */
+    private endRun(end: () => void) {
         const {run} = this;
-        if (!run) return super.halt();
         // (The events of its frame that did not fire yet are dropped, as in MapLibre GL JS: no `zoom` comes after its `zoomend`.)
-        if (!run.done) this.waiting = this.waiting?.filter(e => e[3] !== run);
-        if (this.report?.of === run) this.report.left = [];
-        this.run = this.unsent = undefined;
+        if (run && !run.done) this.waiting = this.waiting?.filter(e => e[3] !== run);
+        if (run && this.report?.of === run) this.report.left = [];
+        this.run = undefined;
         // (The end events are one group: an ease that a listener of `zoomend` starts comes after the `moveend`.)
-        this.queued(() => super.halt(), run.own);
+        this.queued(end, run?.own);
     }
     declare private cameraUpdate?: (tr: CameraLike) => CameraChanges | undefined;
     /** The last cameras of the map: a controlled map's state can be a few `move` events behind, and that is no change. */
@@ -859,7 +863,7 @@ export class Map extends CoreMap {
         if (this.moveData) data = {...this.moveData, ...data};
         if (type === 'moveend') this.moveData = undefined;
         // (As in MapLibre GL JS, the events of a gesture do not wait, and a camera call of their listeners fires its events during the call.)
-        if (this.gesturing?.()) this.run = undefined;
+        if (this.byGesture() && !this.easedDuringDrag) this.run = undefined;
         if (this.adding) this.waiting!.push([type, data, this.own]);
         else if (report && this.run && !this.waiting) this.queued(() => this.waiting!.push([type as string, data]));
         else return this.fireNow(type, data);
@@ -1361,9 +1365,10 @@ export class Map extends CoreMap {
         // As in MapLibre GL JS, the events of the jump fire during the call (#2340). A movement that runs ends first, with
         // its end events, unless it is a gesture. A jump of easeTo or flyTo (with no duration) fires the start events of
         // zoom, rotate and pitch before `move`, as a movement of MapLibre GL JS does; jumpTo fires each one after `move`.
-        const ease = this.nested, data = ease ? this.moveData : eventData, was = pose(this.tr), view = this.view(), parts = ['start', '', 'end'];
-        // (During a gesture, an ease ends and the gesture goes on, as in MapLibre GL JS, #2529.)
-        if (this.gesturing?.()) this.endEase(); else if (!ease) this.halt(); // (`interrupting` has ended it for an ease)
+        // During a gesture, an ease ends and the gesture goes on, as in MapLibre GL JS (#2529).
+        const ease = this.nested, data = ease ? this.moveData : eventData, was = pose(this.tr), view = this.view(), held = this.byGesture();
+        this.unsent = undefined;
+        if (!ease) { if (held) this.endEase(); else this.halt(); } // (`interrupting` has ended it for an ease)
         const own = !!this.cameraUpdate && !this.onMain && !this.correcting;
         this.camera(eventData, () => { const to = this.snapped(this.padded(o)); return super.jumpTo(own ? this.corrected(to) : to); });
         // (A call that changes nothing does not count, nor does one that names no part of the camera. As in MapLibre GL JS, a padding that leaves out a side counts, #5625, and so does a number, #5647.)
@@ -1374,9 +1379,10 @@ export class Map extends CoreMap {
         const now = this.hushedAt = pose(this.tr), axes = (Object.keys(MOVES) as (keyof typeof MOVES)[]).filter((_, i) => was[i + 2] !== now[i + 2]);
         // (A later report compares its camera with the camera of the jump, which the page has.)
         this.hushed = this.jumped; this.seen = undefined;
-        if (ease && !this.gesturing?.()) {
+        if (ease) {
             // An ease with no duration is a movement while its first events fire, and a listener of them can end it, as in MapLibre GL JS (#5846).
-            const run: Ease = this.run = {own}, goesOn = this.moving;
+            const run: Ease = this.run = {own}, goesOn = held ? this.unstarted : this.moving;
+            if (held) this.overGesture();
             this.moving = true;
             for (const a of axes) this[MOVES[a]] = true;
             this.queued(() => {
@@ -1384,12 +1390,12 @@ export class Map extends CoreMap {
                 for (const a of axes) this.fire(a + 'start');
                 for (const a of ['move', ...axes]) this.waiting!.push([a, {...data}, own, run]);
             }, own);
-            if (this.run === run) { run.done = true; this.halt(); }
+            if (this.run === run) { run.done = true; if (held) this.endEase(); else this.halt(); }
             return this;
         }
         this.moveData = undefined;
         this.queued(() => {
-            for (const t of ease ? parts.flatMap((s, i) => i > 1 ? [...axes.map(a => a + s), 'moveend'] : ['move' + s, ...axes.map(a => a + s)]) : ['movestart', 'move', ...axes.flatMap(a => parts.map(s => a + s)), 'moveend']) this.waiting!.push([t, {...data}, own]);
+            for (const t of ['movestart', 'move', ...axes.flatMap(a => [a + 'start', a, a + 'end']), 'moveend']) this.waiting!.push([t, {...data}, own]);
         });
         return this;
     }
@@ -1418,8 +1424,8 @@ export class Map extends CoreMap {
      */
     override stop() {
         super.stop();
-        this.hushed = this.jumped; this.seen = undefined; this.hushedAt = pose(this.tr);
-        if (this.gesturing?.()) this.endGesture(); else this.halt();
+        this.hushed = this.jumped; this.seen = this.unsent = undefined; this.hushedAt = pose(this.tr);
+        if (this.byGesture()) this.endGesture(); else this.halt();
         return this;
     }
     /**
@@ -1428,12 +1434,15 @@ export class Map extends CoreMap {
      * down move nothing. The gesture has no `moveend`, as there.
      */
     private endGesture() {
-        if (!this.dragging) return;
+        // (Before the drag is the map's, in its `movestart` and `dragstart`, nothing ends.)
+        if (this.startsDrag) return;
         this.endEase();
-        const axes = [this.zooming, this.rotating, this.pitching];
-        this.dragging = this.moving = this.zooming = this.rotating = this.pitching = false;
+        const axes = [this.zooming, this.rotating, this.pitching, this.rolling];
+        this.dragging = this.moving = this.zooming = this.rotating = this.pitching = this.rolling = false;
         this.awaitingInertia = false;
         this.dropGesture?.();
+        // (A listener of a report of the turn: the rest of its events do not start the turn again.)
+        if (this.report) this.report.left = [false, false, false, false];
         if (this.dragged) { this.dragged = false; this.fire('dragend'); }
         this.endsOf(axes);
     }
@@ -1476,7 +1485,8 @@ export class Map extends CoreMap {
         try { for (let e; (e = this.waiting!.shift());) { this.ownJump = e[2]; this.fireNow(e[0], e[1]); } } finally { this.waiting = undefined; this.ownJump = false; }
         const {unsent} = this;
         this.unsent = undefined;
-        if (unsent && !this.removed) super.post(unsent);
+        // (A report from before the ease does not end it.)
+        if (unsent && !this.removed) { super.post(unsent); this.beganAt = this.seq; }
         if (this.report?.left) this.report.left = [this.zooming, this.rotating, this.pitching, this.rolling];
     }
     /** The ease that runs, also one with no duration while its events fire. A gesture has none. */
@@ -1542,24 +1552,27 @@ export class Map extends CoreMap {
      * (`fitBounds` calls `flyTo`) leaves this to the outer call.
      */
     private interrupting(o: object, f: () => this) {
-        if (this.nested || this.inertial || this.gesturing?.()) return f();
+        if (this.nested || this.inertial) return f();
         // (As there, an ease with the `easeId` of the one that runs goes on with its movement, and `noMoveStart` leaves out `movestart`. A
         // listener of `movestart` that starts such an ease does not run again.)
         const {easeId, noMoveStart} = o as {easeId?: string; noMoveStart?: boolean};
-        const goesOn = !!easeId && easeId === this.run?.id;
-        // (A report of the old movement that comes after this call starts no zoom, rotate or pitch in the new one.)
-        if (this.isMoving() && !goesOn) { this.halt(); this.axesEnded = this.seq; }
+        const goesOn = !!easeId && easeId === this.run?.id, held = this.byGesture();
+        // (A report of the old movement that comes after this call starts no zoom, rotate or pitch in the new one, #3908.)
+        if ((held ? this.easedDuringDrag : this.isMoving()) && !goesOn) { if (held) this.endEase(); else this.halt(); this.axesEnded = this.seq; }
         this.easeId = easeId;
+        this.unstarted = goesOn || !!noMoveStart;
         if (noMoveStart) this.moving = true;
         return f();
     }
+    /** True when the ease that starts fires no `movestart`. */
+    declare private unstarted?: boolean;
     /** The `easeId` of the ease that starts. */
     declare private easeId?: string;
     protected override easeStarted(c: Extract<Command, {type: 'ease'}>) {
         this.yields = this.forMapLibre && !!this.fresh && !this.nullPadding && !this.atStart();
         if (this.forMapLibre && !this.yields && !this.nullPadding) requestAnimationFrame(() => { if (this.isMoving() && !this.yields) this.cameraChanged = true; });
-        if (!this.gesturing?.()) this.run = {id: this.easeId};
-        this.startAxes(c, on => { if (!this.gesturing?.()) this.begin(on); else this.beginDuringDrag(on); });
+        this.run = {id: this.easeId};
+        this.startAxes(c, on => { if (this.byGesture()) this.beginDuringDrag(on); else this.begin(on); });
     }
     /** The last ease has `padding: null`, which throws in MapLibre GL JS: it counts as a camera of the page only when it moves the map. */
     declare private nullPadding?: boolean;
@@ -1612,18 +1625,16 @@ export class Map extends CoreMap {
     /**
      * An `easeTo` or `flyTo` during a drag, as in MapLibre GL JS: the drag goes on, `movestart` fires in the call
      * for the ease, and the end of the ease fires `moveend` while the pointer is still down. The release then fires
-     * `dragend` and a second `moveend` (#2469).
+     * `dragend` and a second `moveend` (#2469). A turn with the right button has `rotateend` in place of `dragend`.
      */
     private beginDuringDrag(on: () => void) {
-        if (!this.dragging || !this.moving) return on();
-        // (A second ease ends the first one with its end events, as in MapLibre GL JS, #2529. A report of the first ease that
-        // comes after this call starts no zoom, rotate or pitch again, #3908.)
-        if (this.easedDuringDrag) this.axesEnded = this.seq - 1;
-        this.endEase();
-        // The ease has its own zoom, rotate and pitch, and the gesture keeps its own until the release (#2530).
-        this.gestureAxes = [this.zooming, this.rotating, this.pitching];
-        this.zooming = this.rotating = this.pitching = false;
-        this.beganAt = this.seq; this.easedDuringDrag = true; on(); this.fire('movestart');
+        this.overGesture(); on();
+        if (!this.unstarted) this.fire('movestart');
+    }
+    /** The ease that starts during a gesture has its own zoom, rotate and pitch, and the gesture keeps its own until the release (#2530). */
+    private overGesture() {
+        if (!this.easedDuringDrag) { this.gestureAxes = [this.zooming, this.rotating, this.pitching, this.rolling, this.moving]; this.zooming = this.rotating = this.pitching = this.rolling = false; }
+        this.beganAt = this.seq; this.easedDuringDrag = true;
     }
     /**
      * Moves the camera to fit a box, as in MapLibre GL JS: it flies there as `flyTo` does, or eases there as `easeTo` does when `o` sets `linear`.
@@ -1655,6 +1666,8 @@ export class Map extends CoreMap {
     /** True from a gesture until its snap to north (see the constructor). */
     private byHand = false;
     declare private gesturing?: () => boolean;
+    /** Whether the gesture during which an ease runs moves an axis of its own: 0 for zoom, 1 for rotate, 2 for pitch, 3 for roll. */
+    private ofGesture(axis: number) { return this.easedDuringDrag && !!this.gestureAxes[axis]; }
     private nested = 0;
     protected override fireResize = true;
     flyTo(o: EaseToOptions & FlyOptions, eventData?: EventData) {
@@ -1723,13 +1736,13 @@ export class Map extends CoreMap {
     /** Returns the elevation of the ground at the map center in meters, as `getCenterElevation` does. */
     getCameraTargetElevation() { return this.tr.elevation; }
     /** Whether the zoom level changes now, by the user or by a camera method. */
-    isZooming() { return this.zooming; }
+    isZooming() { return this.zooming || this.ofGesture(0); }
     /** Whether the bearing changes now, by the user or by a camera method. */
-    isRotating() { return this.rotating; }
+    isRotating() { return this.rotating || this.ofGesture(1); }
     /** Whether the roll changes now, by a camera method. */
-    isRolling() { return this.rolling; }
+    isRolling() { return this.rolling || this.ofGesture(3); }
     /** Whether the pitch changes now, by the user or by a camera method. */
-    isPitching() { return this.pitching; }
+    isPitching() { return this.pitching || this.ofGesture(2); }
     // The canvas is `pixel ratio` times as large as the container and scaled down (#4062). Wrappers size themselves from
     // `clientWidth` and `clientHeight`, which are the size of the container in MapLibre GL JS. A new canvas (a fallback
     // to the main renderer replaces it with a clone, which has no own properties) gets the getters at its first read.
