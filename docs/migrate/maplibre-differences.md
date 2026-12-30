@@ -246,12 +246,12 @@ options.
 - **A mistake in a style:** The map draws the other layers. MapLibre GL JS does not load the style.
 - **Attribution:** The map shows the text and links of an attribution, without images or bold text.
 - **Popups:** The Escape key closes a popup that has a close button and the keyboard focus.
-- **Dashes and hillshade:** A line uses the first 16 values of `line-dasharray`. Its dashes keep their size with
-  `line-gradient`. A hillshade uses at most 8 lights.
+- **Dashes and hillshade:** A line uses the first 16 values of `line-dasharray`. `line-gradient` does not change the dash
+  size. A hillshade uses at most 8 lights.
 
 ## What Map Jr. GL adds
 
-These also work with the main API:
+These features also work with the main API:
 
 - [Contour lines](../guide/terrain.md#draw-contour-lines) and
   [stars around the globe](../guide/globe.md#show-the-stars-around-the-globe)
