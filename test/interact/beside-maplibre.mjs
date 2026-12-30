@@ -341,6 +341,8 @@ export default async function besideMapLibre({page, mode}) {
             await run('one of two maps', 'A8-0');
             await run('two of two maps', 'A8-0');
             await run('removed and added', 'A9-0', m => { m.removeLayer('p'); m.removeSource('p'); m.addSource('p', source('A9-0')); m.addLayer(layer); });
+            // (The clusters of the first answer are built, and the same URL then gives other names.)
+            await run('the same URL again', 'A11-0', async m => { await ask(m); await set(m, 'A11-0'); });
             // (The answer of the new URL comes after the questions.)
             const m = await run('before a slow setData', 'A10-0');
             m.getSource('p').setData(url('B10-20000'));
@@ -351,7 +353,7 @@ export default async function besideMapLibre({page, mode}) {
         const requests = lib => JSON.stringify(Object.entries(asked).filter(([name]) => name.startsWith(lib)).map(([name, n]) => [name.slice(lib.length), n]).sort());
         const off = Object.keys(r.maplibre ?? {}).filter(k => JSON.stringify(r.maplibre[k]) !== JSON.stringify(r.compat[k]));
         check(`[${mode}] maplibre-compat: querySourceFeatures() and the cluster methods read the data that the map has for a URL, as MapLibre GL JS does, with no second request (#5763)`,
-            Object.keys(r.maplibre ?? {}).length === 12 && !off.length && requests('our') === requests('ml') && asked.ourA1 === 1 && asked.ourB2 === 1, JSON.stringify({off: off.map(k => [k, r.maplibre[k], r.compat[k]]), r: typeof r.compat === 'string' ? r : undefined, ml: requests('ml'), our: requests('our')}));
+            Object.keys(r.maplibre ?? {}).length === 13 && !off.length && requests('our') === requests('ml') && asked.ourA1 === 1 && asked.ourB2 === 1, JSON.stringify({off: off.map(k => [k, r.maplibre[k], r.compat[k]]), r: typeof r.compat === 'string' ? r : undefined, ml: requests('ml'), our: requests('our')}));
         const main = await page.evaluate(async renderer => {
             const {createMap} = await import('/dist/map-jr-gl.js'), el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px'}));
             const url = name => `${location.origin}/no-such-kept-${name}`, wait = ms => new Promise(r => setTimeout(r, ms));
