@@ -109,6 +109,11 @@ export interface Placed {
     /** Text on the ground along a line whose anchor was behind the horizon of the globe at placement (#2686). */
     behind?: boolean;
     /**
+     * The icon of `src`, when it is drawn at any distance, as in MapLibre GL JS (`alwaysShowIcon`): `icon-overlap` is `always`, and so is
+     * `text-overlap`, or the text is optional, or no label of the layer in the tile has text (#5753). See `tooFar`.
+     */
+    stays?: LabelSrc['icon'] | false;
+    /**
      * Text at a point that lies on the ground of a tilted map (`text-pitch-alignment`): where one pixel along the text
      * and one pixel down the text go on the screen (two x, y pairs). It takes the place of `angle`.
      */
@@ -189,11 +194,13 @@ interface Grows { sizes: Sizes; px: number; sz: number; still: [number, number];
 
 /**
  * Whether a label whose anchor is at the distance `depth` from the camera is too far away to be drawn. On a tilted map
- * a far label is hidden, as with perspectiveRatioCutoff of MapLibre GL JS, and so is one behind the camera or beyond the
- * far plane (`far`, from `depthRange`). The ground ends at the far plane, where the horizon is drawn: at a pitch of 85
+ * a label farther than 5 times the camera distance is hidden, as with perspectiveRatioCutoff of MapLibre GL JS (a perspective
+ * ratio of 0.6), and so is one behind the camera or beyond the far plane (`far`, from `depthRange`). The ground ends at the far plane, where the horizon is drawn: at a pitch of 85
  * degrees that is at about 1.2 times the camera distance, so without the far plane labels showed in the sky (#924).
+ * An icon that `stays` (see `Placed.stays`) is hidden only behind the camera and, when it lies on the ground, beyond the far
+ * plane: one that faces the screen is not cut there in MapLibre GL JS, nor are the icons that the tiles have in buffers.
  */
-export const tooFar = (tr: Transform, depth: number, far: number) => !!tr.pitch && !(0.5 + 0.5 * tr.cameraDistance / depth >= 0.6 && depth > 0 && (tr.globeness > 0 || depth <= far));
+export const tooFar = (tr: Transform, depth: number, far: number, stays?: Placed['stays']) => !!tr.pitch && !(depth > 0 && (stays || depth <= 5 * tr.cameraDistance) && (tr.globeness > 0 || depth <= far || stays && !stays.flat));
 /**
  * The factor of the perspective for the size of labels at a distance `depth` from the camera, as in `placeLabels`. On the
  * globe it applies also at pitch 0, because the sphere away from the center is farther from the camera (#2201).
@@ -1336,7 +1343,7 @@ export function* placing(
     // the loop of the labels below.)
     const S = new IconInput(tr, north), lines = new LineLists(), pt: [number, number, number] = [0, 0, 0], tbox: Box = [0, 0, 0, 0], tcut: [number, number, number] = [0, 0, 0], icut: [number, number, number] = [0, 0, 0];
     const cand: number[] = [], gcand: number[] = [], tries: number[] = [];
-    const grids = new Map<string | undefined, CollisionGrid>();
+    const grids = new Map<string | undefined, CollisionGrid>(), none = new CollisionGrid(); // (`none`: for the symbols that take no space.)
     const units = inUnits(layers), leads = new Set(units.map(u => u[1]));
     for (const [L, lead] of units) {
         if (!L.visible || tr.zoom < L.minzoom || tr.zoom >= L.maxzoom) continue;
@@ -1457,7 +1464,10 @@ export function* placing(
                 // On a tilted map, labels and icons far from the camera are smaller and near ones are larger, by half of what
                 // the perspective does to the map itself (as in MapLibre). On the globe this is so also at pitch 0 (#2201).
                 const ratio = 0.5 + 0.5 * tr.cameraDistance / depth;
-                if (tooFar(tr, depth, far)) continue;
+                // (A far symbol whose icon `stays` is drawn, with its text only when that may overlap. As in MapLibre GL JS, it takes no space.)
+                const stays = l.icon?.overlap === 1 && (l.overlap === 1 || l.textOptional || !lettered.has(it)) && l.icon;
+                if (tooFar(tr, depth, far, stays)) continue;
+                const own = tooFar(tr, depth, far) ? none : grid, textless = own === none && l.overlap !== 1;
                 const persp = tr.pitch || tr.globeness ? Math.min(4, ratio) : 1;
                 // (A label at a point of a line with `text-rotation-alignment: viewport` lies on the ground too when
                 // `text-pitch-alignment` is `map`, as in MapLibre GL JS (#3087).)
@@ -1526,7 +1536,7 @@ export function* placing(
                         const ground = !!(tr.pitch || tr.globeness) && l.flat, up = glyphsUp, fit = ground ? persp * (L.fixedSize ? 1 : gk) : L.fixedSize ? 1 / persp : 1;
                         let curved = followLine(tr, it, l, shaped!, s, ax, ay, w, ground ? s / persp / persp : 0, fit, up, lines, K);
                         // (`text-translate` moves the whole text and its boxes, as MapLibre GL JS moves each point of the line by it.)
-                        if (textMoves && behindCamera(tr, it.id, l, tt)) curved = null;
+                        if (textless || textMoves && behindCamera(tr, it.id, l, tt)) curved = null;
                         const tm = textMoves ? translateAt(tr, it.id, l, ax, ay, tt) : NO_MOVE, mx = tm[0], my = tm[1];
                         if (curved && (mx || my)) for (const b of curved.boxes) { b[0] += mx; b[1] += my; b[2] += mx; b[3] += my; }
                         if (curved && (twin ? !twin.boxes : l.overlap !== 1 && hitsAny(grid, curved.boxes, l.overlap === 2))) { if (rejected && !twin) for (const b of curved.boxes) reject(b, 1, it.id); curved = null; }
@@ -1536,9 +1546,9 @@ export function* placing(
                         // (Its boxes go into the grid after its icon is placed: as in MapLibre, an icon is not blocked by its own text.)
                         bentBoxes = !curved || l.ignore || twin ? NO_CIRCLES : curved.boxes;
                         const key = labelKey(L.id, l, it.id, true);
-                        if (curved) bent = {x: ax + mx, y: ay + my, angle: 0, size: (curved.ground ? size / persp / persp : size) * fit, shaped, src: l, curve: curved.curve, glyphsUp: up || undefined, ground: curved.ground, second: curved.second, behind: behind || undefined, key, layer: L.id, tile: it.id, ax, ay, depth, cam: camOf(tr), line: lineAngle, follow: size / persp, opacity: 1, alpha, fixedSize: L.fixedSize || undefined, tt, move: tm, boxes: twin ? twin.boxes : curved.boxes, grows: zoomed ? {sizes, px, sz: 0, still: NO_MOVE} : undefined};
+                        if (curved) bent = {x: ax + mx, y: ay + my, angle: 0, size: (curved.ground ? size / persp / persp : size) * fit, shaped, src: l, curve: curved.curve, glyphsUp: up || undefined, ground: curved.ground, second: curved.second, behind: behind || undefined, stays, key, layer: L.id, tile: it.id, ax, ay, depth, cam: camOf(tr), line: lineAngle, follow: size / persp, opacity: 1, alpha, fixedSize: L.fixedSize || undefined, tt, move: tm, boxes: twin ? twin.boxes : curved.boxes, grows: zoomed ? {sizes, px, sz: 0, still: NO_MOVE} : undefined};
                         // (No icon: the text is all. With an icon, the icon is found below, as for other text.)
-                        if (!meta) { if (shaper.commit?.(shaped!) === false) continue; for (let i = 0; i < bentBoxes.length; i++) grid.insertBox(bentBoxes[i], !!l.overlap); if (!of) twins?.set(l, {i: -1, boxes: bent!.boxes, icon: null}); out.push(bent!); continue; }
+                        if (!meta) { if (shaper.commit?.(shaped!) === false) continue; for (let i = 0; i < bentBoxes.length; i++) own.insertBox(bentBoxes[i], !!l.overlap); if (!of) twins?.set(l, {i: -1, boxes: bent!.boxes, icon: null}); out.push(bent!); continue; }
                     } else if (behind) continue;
                     else if ((!line || l.upright) && (l.varOffset?.length || l.varAnchor?.length)) {
                         // Several anchors to try in order (see `variableAnchors`), also for upright text at a point of a line (#5584).
@@ -1667,7 +1677,7 @@ export function* placing(
                             : boxAround(qx, qy, w * K, h * K, textAngle, tpad, bturn, tbox, cut);
                         if (rejected && td > 0) missed ??= [box[0], box[1], box[2], box[3]];
                         // (Nor is text whose translated anchor is behind the camera: see `behindCamera`. The same holds for an icon below.)
-                        if (td <= 0 || !inView(box) || !(overlap && l.overlap === 1) && grid.hitsBox(box, overlap)) continue;
+                        if (textless || td <= 0 || !inView(box) || !(overlap && l.overlap === 1) && grid.hitsBox(box, overlap)) continue;
                         if (fitted && !overlap && idep > 0) {
                             if (grid.hitsBox(flat ? fittedBox(S, ic.fit, ip, ux * fgk, uy * fgk, fw * K * fgk, fh * K * fgk)
                                 : screenBox(S, ic.fit, i >= vstart, 0, 0, ((dx - mx) * K + vx) * fk, ((dy - my) * K + vy) * fk, w * K * fk, h * K * fk, bturn, ipad!, unit * ip))) continue;
@@ -1825,13 +1835,13 @@ export function* placing(
                     if (pad) turnAll(still, 1, -l.rotate);
                     grows = {sizes, px, sz, still, fit: refit};
                 }
-                if (bent) { bent.grows = grows; bent.key = ownKey(key); bent.icon = icon; bent.iconBox = iconBox ?? undefined; for (let i = 0; i < bentBoxes.length; i++) grid.insertBox(bentBoxes[i], !!l.overlap); if (iconBox && !of && !l.icon!.ignore) grid.insertBox(iconBox, !!l.icon!.overlap); out.push(bent); continue; }
-                if (unseen) { if (iconBox && !of && !l.icon!.ignore) grid.insertBox(iconBox, !!l.icon!.overlap); continue; }
+                if (bent) { bent.grows = grows; bent.key = ownKey(key); bent.icon = icon; bent.iconBox = iconBox ?? undefined; for (let i = 0; i < bentBoxes.length; i++) own.insertBox(bentBoxes[i], !!l.overlap); if (iconBox && !of && !l.icon!.ignore) own.insertBox(iconBox, !!l.icon!.overlap); out.push(bent); continue; }
+                if (unseen) { if (iconBox && !of && !l.icon!.ignore) own.insertBox(iconBox, !!l.icon!.overlap); continue; }
                 if (!textBox && !icon) continue;
-                if (textBox && !l.ignore && !twin) grid.insertBox(textBox, !!l.overlap);
-                if (iconBox && !of && !l.icon!.ignore) grid.insertBox(iconBox, !!l.icon!.overlap);
+                if (textBox && !l.ignore && !twin) own.insertBox(textBox, !!l.overlap);
+                if (iconBox && !of && !l.icon!.ignore) own.insertBox(iconBox, !!l.icon!.overlap);
                 if (textBox && !line) seen.add(l.text, ax, ay, itemNo);
-                out.push({x: tx, y: ty, angle: textAngle, frame, size, shaped: textBox ? shaped : null, src: l, icon, key: ownKey(key), layer: L.id, tile: it.id, ax, ay, depth, cam: camOf(tr), tdepth: tq && textBox ? td : undefined, lay: textBox && l.flat && chosen < vstart ? [gcand[chosen * 2] / tk, gcand[chosen * 2 + 1] / tk, tk] : undefined, line: line ? lineAngle : undefined, glyphsUp: line && glyphsUp || undefined, east: !line && textBox && turns ? east : undefined, opacity: 1, justify, alpha, anchor, fixedSize: fixed || undefined, tt: textBox ? tt : undefined, move: textBox ? m : undefined, boxes: textBox ? [textBox] : undefined, iconBox: iconBox ?? undefined, grows});
+                out.push({x: tx, y: ty, angle: textAngle, frame, size, shaped: textBox ? shaped : null, src: l, icon, stays, key: ownKey(key), layer: L.id, tile: it.id, ax, ay, depth, cam: camOf(tr), tdepth: tq && textBox ? td : undefined, lay: textBox && l.flat && chosen < vstart ? [gcand[chosen * 2] / tk, gcand[chosen * 2 + 1] / tk, tk] : undefined, line: line ? lineAngle : undefined, glyphsUp: line && glyphsUp || undefined, east: !line && textBox && turns ? east : undefined, opacity: 1, justify, alpha, anchor, fixedSize: fixed || undefined, tt: textBox ? tt : undefined, move: textBox ? m : undefined, boxes: textBox ? [textBox] : undefined, iconBox: iconBox ?? undefined, grows});
             }
         }
         room?.();
