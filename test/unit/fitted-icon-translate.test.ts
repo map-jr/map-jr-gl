@@ -308,3 +308,56 @@ test('a fitted icon with text-rotate or icon-rotate has one place on a flat and 
         near(tilted.icon!.x, flat.icon!.x, `${what}: x at pitch 1`); near(tilted.icon!.y, flat.icon!.y, `${what}: y at pitch 1`);
     }
 });
+
+test('a fitted icon with an icon-size of 0 has no size, and its text shows as without an icon (#5769)', () => {
+    for (const pitch of [0, 60]) for (const layout of [{'text-anchor': 'left'}, list, {...laid, ...list}, {'icon-text-fit': 'width'}]) for (const size of [0, ['interpolate', ['linear'], ['zoom'], z, 0, z + 1, 1]]) {
+        const what = `${JSON.stringify({...layout, size})}, pitch ${pitch}`, {p} = place({...layout, 'icon-size': size}, {}, pitch), {p: other} = place({...layout, 'icon-text-fit': 'none'}, {}, pitch);
+        assert.ok(p.shaped, `${what}: the text shows`);
+        assert.deepEqual([p.x, p.y, p.size], [other.x, other.y, other.size], `${what}: the text`);
+        assert.deepEqual([p.icon!.w, p.icon!.h], [0, 0], `${what}: the size of the icon`);
+        assert.ok(p.iconBox!.every(Number.isFinite), `${what}: the box of the icon: ${p.iconBox}`);
+    }
+});
+
+test('an icon on a line whose text is upright does not turn with the line, also without icon-text-fit (#5655)', () => {
+    const turn = 40 * Math.PI / 180, line = {'symbol-placement': 'line-center', 'text-rotation-alignment': 'viewport', 'icon-text-fit': 'none'};
+    for (const sphere of [false, true]) for (const pitch of [0, 50]) for (const layout of [{}, list, {'text-field': ''}]) for (const [flat, angle] of [['viewport', 0], ['map', -turn]] as const) {
+        const all = {...line, ...layout, 'icon-pitch-alignment': flat}, what = `${JSON.stringify(all)}, pitch ${pitch}${sphere ? ' on the globe' : ''}`;
+        const {p} = place(all, {}, pitch, 0, center, sphere), {tr, p: next} = place(all, {}, pitch, 40, center, sphere), d = {...p, icon: {...p.icon!}}, [ax, ay, depth] = tr.projectTile(id, p.src.x, p.src.y);
+        // (An icon on the ground of a tilted map or of the globe has a frame, whose angle is not that of the map on the screen.)
+        if (flat === 'viewport' || !next.icon!.frame) near(next.icon!.angle * 50, angle * 50, `${what}: the angle`);
+        // (And so it does while the map turns, before the next placement.)
+        moveLabel(tr, p, d, ax, ay, depth, -turn, false);
+        for (const k of ['x', 'y'] as const) near(d.icon[k], next.icon![k], `${what}, while the map turns: ${k}`);
+        assert.ok(Math.abs(d.icon.angle - next.icon!.angle) < 0.02, `${what}, while the map turns: the angle: ${d.icon.angle}, expected ${next.icon!.angle}`);
+    }
+    // (With text along the line the icon turns with it.)
+    near(place({...line, 'text-rotation-alignment': 'map', 'icon-pitch-alignment': 'viewport'}, {}, 0, 40).p.icon!.angle * 50, -turn * 50, 'with text along the line: the angle');
+});
+
+test('a fitted icon keeps its size and place when a collision hides its optional text, and is not drawn with a list of anchors (#5665)', () => {
+    /** The label with the fitted icon, under a name at the same point that hides its text when it `blocks`. */
+    const under = (layout: Record<string, unknown>, pitch: number, blocks: boolean) => {
+        const icon = {'icon-image': 'a', 'icon-text-fit': 'both', 'text-optional': true, 'icon-allow-overlap': true, 'text-field': 'Main Street', ...layout};
+        const layers = [icon, {'text-field': 'Name', 'text-ignore-placement': !blocks, 'text-allow-overlap': true}].map((layout, i) => compileLayer({id: 's' + i, type: 'symbol', source: 'g', layout} as any)!);
+        const data = sliceGeoJSON(prepareGeoJSON({type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: center}} as any), z, tx, ty), tr = new Transform();
+        tr.width = 800; tr.height = 600; tr.set(center, z, 0, pitch);
+        const grid = new CollisionGrid(), placed = placeLabels(tr, renderItems(tr, [id], () => ({labels: buildTile(data, z, layers, false).labels})), layers, new EstimateShaper(), grid, () => ({x: 0, y: 0, width: 20, height: 20, pixelRatio: 1}) as any);
+        return {tr, grid, p: placed.find(p => p.layer === 's0')};
+    };
+    for (const layout of [{}, {'text-offset': [2, 0]}, {'icon-text-fit': 'width', 'icon-size': 2}, {'icon-text-fit-padding': [4, 8, 2, 6]}, {...laid, 'icon-pitch-alignment': 'map', 'icon-rotation-alignment': 'map'}, {...laid, ...standing}, {'icon-offset': [0, 10]}]) for (const pitch of [0, 60]) {
+        const what = `${JSON.stringify(layout)}, pitch ${pitch}`, {p} = under(layout, pitch, true), {p: whole} = under(layout, pitch, false);
+        assert.ok(p?.icon && !p.shaped && whole?.shaped, `${what}: only the icon shows`);
+        for (const k of ['x', 'y', 'w', 'h'] as const) near(p.icon[k], whole.icon![k], `${what}: ${k}`);
+        p.iconBox!.forEach((v, i) => near(v, whole.iconBox![i], `${what}: the box, ${i}`));
+        // (And so it does in the frames before the next placement.)
+        const {tr, p: next} = under(layout, pitch && 50, true), d = {...p, icon: {...p.icon}}, [ax, ay, depth] = tr.projectTile(id, p.src.x, p.src.y);
+        moveLabel(tr, p, d, ax, ay, depth, 0, false);
+        for (const k of ['x', 'y', 'w', 'h'] as const) near(d.icon[k], next!.icon![k], `${what}, while the map tilts: ${k}`);
+    }
+    for (const pitch of [0, 60]) {
+        const {p, grid} = under({...list, 'text-radial-offset': 0, 'icon-text-fit-padding': [40, 40, 40, 40]}, pitch, true);
+        assert.equal(p, undefined, `pitch ${pitch}: with a list of anchors, nothing is drawn`);
+        assert.ok(grid.hitsBox([400, 270, 401, 271]), `pitch ${pitch}: the icon takes its space`);
+    }
+});
