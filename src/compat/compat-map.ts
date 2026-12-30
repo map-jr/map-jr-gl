@@ -1111,7 +1111,10 @@ export class Map extends CoreMap {
         // to the map at the end of the task: of several calls in one task, only the last is sent, #979.)
         const source = image as Parameters<CoreMap['addImage']>[1];
         this.checkPixels(name, source, 'updateImage');
-        if (this.templates.has(name) || typeof source === 'string' && source.trimStart().startsWith('<') && templateSlots(source).length) return super.removeImage(name).addImage(name, source, this.imageInputs.get(name)?.[1]);
+        if (this.templates.has(name) || typeof source === 'string' && source.trimStart().startsWith('<') && templateSlots(source).length) {
+            const options = this.imageInputs.get(name)?.[1]; // (`removeImage` forgets them, #5863.)
+            return super.removeImage(name).addImage(name, source, options);
+        }
         // Pixels and drawables wait for the end of the task: of several calls in one task, only the last is scaled,
         // premultiplied and sent (#979). Any other command sends them first, so the order stays.
         if (typeof source === 'string' || 'data' in source && typeof (source.data as {length?: unknown})?.length !== 'number') return this.putImage(name, source, this.imageInputs.get(name)?.[1] ?? {}, undefined, true);
@@ -1149,6 +1152,10 @@ export class Map extends CoreMap {
     // (A later name of a `coalesce` of images gets only an image of the style: the resolver of the page gets the first
     // name, as in MapLibre GL JS; #2827.)
     private async styleImage(name: string, later?: boolean) {
+        // (An image that is on its way, such as one that `addImage` gives again after `removeImage`, is not missing: the
+        // resolver would replace it. When it fails, the resolver is asked, #5862.)
+        await this.loads.get(name);
+        if (this.imageNames.has(name)) return;
         if (!await (await this.imagesFor)?.(name) && !later) await this.resolver?.(name);
     }
     private styleImages() {
