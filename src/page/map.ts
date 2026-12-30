@@ -3727,9 +3727,10 @@ export class Map {
                 // Decide what the gesture is once both fingers have moved (events arrive one finger at a time).
                 const moved2 = (k: 0 | 1) => Math.hypot((k ? f.b : f.a).x - g.start[k].x, (k ? f.b : f.a).y - g.start[k].y);
                 if (g.mode === 'undecided' && g.travel > 8 && ((moved2(0) > 3 && moved2(1) > 3) || g.travel > 40)) {
-                    // Tilt: both fingers travel vertically in the same direction while staying side by side.
+                    // Tilt: both fingers travel vertically in the same direction while staying side by side. (Each by 2 px,
+                    // as in MapLibre GL JS: the finger whose event comes second has moved less far here, and a slow tilt became a pan.)
                     const da = f.a.y - g.start[0].y, db = f.b.y - g.start[1].y, sideways = Math.abs(f.a.x - g.start[0].x) + Math.abs(f.b.x - g.start[1].x);
-                    const together = Math.sign(da) === Math.sign(db) && Math.abs(da) > 4 && Math.abs(db) > 4 && sideways < Math.abs(da) + Math.abs(db);
+                    const together = Math.sign(da) === Math.sign(db) && Math.abs(da) > 2 && Math.abs(db) > 2 && sideways < Math.abs(da) + Math.abs(db);
                     // (With `cooperativeGestures`, two fingers move the map and do not tilt it, and three tilt it, as in MapLibre GL JS; #1687.)
                     g.mode = together && (!this.gated || g.three) && Math.abs(f.a.y - f.b.y) < 120 && Math.abs(f.dist - g.dist) < 12 ? 'pitch' : 'pinch';
                     // A pinch near the live point that the camera follows (`follow`) zooms and turns around the point and keeps the
