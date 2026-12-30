@@ -93,3 +93,19 @@ test('moveLabel: a stretched icon keeps its cuts after a frame in which its icon
         }
     }
 });
+
+test('moveLabel: a fitted icon with icon-offset stays at its offset when its text-size goes to 0 and comes back (#5910)', () => {
+    const layer = compileLayer({id: 'r', type: 'symbol', source: 'g', layout: {'text-field': 'Main', 'icon-image': 'a', 'icon-text-fit': 'both', 'icon-offset': [10, 5], 'text-size': ['step', ['zoom'], 0, 3.3, 16]}} as any)!;
+    const {labels} = buildTile(sliceGeoJSON(prepareGeoJSON({type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: at(0.5, 0.5)}} as any), z, x, y), z, [layer], false);
+    const camera = (zoom: number) => { const tr = new Transform(); tr.width = 800; tr.height = 600; tr.set(at(0.55, 0.6), zoom, 0, 0); return tr; };
+    const [from0, from16] = [3.28, 3.35].map(zoom => { const tr = camera(zoom); return placeLabels(tr, renderItems(tr, [id], () => ({labels, z})), [layer], new EstimateShaper(), new CollisionGrid(), () => image as any)[0]; });
+    for (const p of [from0, from16]) {
+        const d: Placed = {...p, icon: {...p.icon!, gx: p.icon!.gx?.slice(), gy: p.icon!.gy?.slice()}};
+        for (const zoom of [3.35, 3.28, 3.35, 3.28]) {
+            const tr = camera(zoom), q = tr.projectTile(id, p.src.x, p.src.y);
+            moveLabel(tr, p, d, q[0], q[1], q[2], 0, false, [], new LineLists());
+            const i = d.icon!, w = zoom > 3.3 ? from16.icon!.w : 16;
+            assert.ok(Math.abs(i.x - q[0] - 10) < 0.01 && Math.abs(i.y - q[1] - 5) < 0.01 && Math.abs(i.w - w) < 0.01, `zoom ${zoom}: the icon is at ${i.x - q[0]}, ${i.y - q[1]} from the anchor and ${i.w} wide`);
+        }
+    }
+});

@@ -545,6 +545,9 @@ export const groundBorder = (i: PlacedIcon) => i.gx || i.gy || i.color ? [0, 0] 
  * When `target` is shorter than the parts of the content that do not stretch, the stretch zones get no length and the
  * content keeps the length of those parts: `scale` (1 or more) is how much longer than `target` it is. MapLibre GL JS
  * does this with `minFontScaleX` and `minFontScaleY` of `getIconQuads`, which scale the box about the anchor (#1772).
+ * MapLibre GL JS stores that factor times `icon-size` in 16 bits, 8 of them for the fraction, and an infinite one as 0. So for a `target`
+ * of 0, and here for each that needs a factor of 256 or more (`tiny`, as for text of size 0), the box is not scaled and the content is
+ * centered on it: the factor also applies to `icon-offset`, and moved the icon off the map (#5910).
  * With `out`, the cut points of an earlier call for the same image, the new ones are written into it.
  */
 export function fitAxis(size: number, zones: [number, number][] | undefined, c0: number, c1: number, target: number, unit: number, out?: number[]) {
@@ -553,11 +556,11 @@ export function fitAxis(size: number, zones: [number, number][] | undefined, c0:
     const z = zones?.length ? zones : [[0, size] as [number, number]];
     let a = axes.get(z);
     if (a?.size !== size || a.c0 !== c0 || a.c1 !== c1) axes.set(z, a = axisOf(size, z, c0, c1));
-    const sIn = a.inside, fixed = (c1 - c0 - sIn) * unit, scale = sIn > 0 && target > 0 && fixed > target ? fixed / target : 1;
+    const sIn = a.inside, fixed = (c1 - c0 - sIn) * unit, short = sIn > 0 && target >= 0 && fixed > target, tiny = short && fixed >= target * 256, scale = short && !tiny ? fixed / target : 1;
     const k = sIn > 0 ? Math.max(0, (target * scale / unit - (c1 - c0 - sIn)) / sIn) : 1;
     const map = (p: number, st: number) => (p - st + st * k) * unit, cuts = out ?? a.cuts.slice();
     for (let i = 0; i < cuts.length; i += 2) cuts[i + 1] = map(cuts[i], a.cuts[i + 1]);
-    return {len: map(size, a.all), off: map(c0, a.before), cuts, scale};
+    return {len: map(size, a.all), off: map(c0, a.before) + (tiny ? (fixed - target) / 2 : 0), cuts, scale};
 }
 /**
  * What `fitAxis` needs of the stretch zones `z` of an image, whatever the size of the icon is: the stretch in the content, before it and in the

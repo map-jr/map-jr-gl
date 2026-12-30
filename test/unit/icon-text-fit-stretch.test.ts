@@ -44,3 +44,30 @@ test('an icon fitted to text shorter than its fixed parts grows away from the an
     const [l2, r2] = iconEdges('left');
     assert.ok(Math.abs(l2) < 0.01 && Math.abs(r2 - 40) < 0.01, `left: ${l2}..${r2}`);
 });
+
+test('an icon with icon-offset around text of size 0, or near 0, is centered at its offset (#5910)', () => {
+    /** The edges of the icon from the anchor: left, top, right, bottom. */
+    const edges = (image: Record<string, unknown>, layout: Record<string, unknown>) => {
+        const layer = compileLayer({id: 'p', type: 'symbol', source: 'g', layout: {'text-field': 'Name', 'icon-image': 'a', 'icon-offset': [10, 6], ...layout}} as any)!;
+        const point = {type: 'Point', coordinates: [lngOf(tx + 0.5), latOf(ty + 0.5)]};
+        const labels = buildTile(sliceGeoJSON(prepareGeoJSON({type: 'Feature', properties: {}, geometry: point} as any), z, tx, ty), z, [layer], false).labels;
+        const tr = new Transform();
+        tr.width = 800; tr.height = 600;
+        tr.set([lngOf(tx + 0.5), latOf(ty + 0.5)], z, 0, 0);
+        const [p] = (placeLabels as any)(tr, renderItems(tr, [id], () => ({labels})), [layer], new EstimateShaper(), new CollisionGrid(), () => ({x: 0, y: 0, width: 40, height: 40, pixelRatio: 1, ...image}));
+        assert.ok(p?.icon, 'the label is placed with its icon');
+        const i = p.icon, x = i.x - 400, y = i.y - 300;
+        return [x - i.w / 2, y - i.h / 2, x + i.w / 2, y + i.h / 2].map(v => Math.round(v * 100) / 100 + 0);
+    };
+    const stretch = {stretchX: [[16, 24]], stretchY: [[16, 24]]};
+    // The pixels that MapLibre GL JS 6.23.1 drew for a text-size of 0 and of 1e-6, in Chromium.
+    const want = {none: [-10, -14, 30, 26], width: [-6, -14, 26, 26], height: [-10, -10, 30, 22], both: [-6, -10, 26, 22]};
+    for (const [fit, box] of Object.entries(want)) for (const size of [0, 1e-6, 0.01]) for (const anchor of ['center', 'bottom-right'])
+        assert.deepEqual(edges(stretch, {'icon-text-fit': fit, 'text-size': size, 'text-anchor': anchor}).map(Math.round), box, `${fit}, text-size ${size}, ${anchor}`);
+    // (With padding the box has a size, and the offset grows with it as before: 32 pixels do not stretch, for a box of 16 by 8.)
+    assert.deepEqual(edges(stretch, {'icon-text-fit': 'both', 'text-size': 0, 'icon-text-fit-padding': [4, 8, 4, 8]}), [4, 8, 36, 40]);
+    // With a content box, its fixed 8 pixels are centered. (There MapLibre GL JS draws the ends of the icon over each other, around the same center.)
+    assert.deepEqual(edges({...stretch, content: [12, 12, 28, 28]}, {'icon-text-fit': 'both', 'text-size': 0}), [-6, -10, 26, 22]);
+    // An empty text gives the icon its own size.
+    assert.deepEqual(edges(stretch, {'icon-text-fit': 'both', 'text-size': 0, 'text-field': ''}), want.none);
+});
