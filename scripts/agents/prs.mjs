@@ -12,8 +12,8 @@
 // again when it passes after that. In --watch, a head that still has no CI run after 5 minutes gets one
 // line "... CI missing": GitHub can skip the event of a pull request, and closing and opening the pull request again
 // starts CI.
-// A pull request that is green, has auto-merge on and has not been in the merge queue for 30 minutes since it turned
-// green (or since auto-merge or its last drop from the queue, whichever is later) gets a line "... green with
+// A pull request that is green, has auto-merge on and has not been in the merge queue for 30 minutes since its CI run
+// completed (it cannot enter the queue while the job `browser` still waits for a runner, #5911; or since auto-merge or its last drop from the queue, whichever is later) gets a line "... green with
 // auto-merge on, out of the queue for 42 min: turn auto-merge off and on again": GitHub sometimes never adds such a
 // pull request to the queue (#3287 waited 7 hours on 2026-12-05), and turning auto-merge off and on adds it. The line
 // comes in both modes, and --watch prints it once for each head.
@@ -130,7 +130,7 @@ export function outOfQueue(events, greenAt, now, autoMerge = true) {
     return minutes >= 30 ? minutes : 0;
 }
 
-function timeline(number) {
+function timeline(number, api) {
     const all = [];
     for (let page = 1; ; page++) {
         const part = api(`issues/${number}/timeline?per_page=100&page=${page}`);
@@ -139,17 +139,29 @@ function timeline(number) {
     }
 }
 
+/**
+ * The line for a green pull request that is stuck outside the merge queue, or null. `pr` is the REST answer for the
+ * pull request and `head` the start of its lines. A pull request cannot enter the queue before its CI run has completed,
+ * with the summary job `browser`, so the 30 minutes start there (#5911).
+ */
+export function stuckLine(pr, head, api, now) {
+    const [run] = api(`actions/workflows/ci.yml/runs?event=pull_request&head_sha=${pr.head.sha}&per_page=1`).workflow_runs;
+    if (run.status !== 'completed') return null;
+    const minutes = outOfQueue(timeline(pr.number, api), run.updated_at, now, !!pr.auto_merge);
+    if (!minutes) return null;
+    return pr.auto_merge
+        ? `${head} green with auto-merge on, out of the queue for ${minutes} min: turn auto-merge off and on again`
+        : `${head} green and removed from the queue ${minutes} min ago, auto-merge is off: turn auto-merge on again`;
+}
+
 function read() {
     const lines = new Map();
     for (const pr of api('pulls?state=open&per_page=100')) {
         const sha = pr.head.sha, head = `#${pr.number} ${pr.head.ref} ${sha.slice(0, 8)}`, s = headState(sha, api);
         lines.set(`#${pr.number} ${sha}`, {...s, head, line: `${head} ${s.text}`});
         if (s.text === 'green' && !pr.draft) {
-            const [run] = api(`actions/workflows/ci.yml/runs?event=pull_request&head_sha=${sha}&per_page=1`).workflow_runs;
-            const minutes = outOfQueue(timeline(pr.number), run.updated_at, Date.now(), !!pr.auto_merge);
-            if (minutes) lines.set(`#${pr.number} ${sha} stuck`, {done: true, stuck: true, empty: false, head, line: pr.auto_merge
-                ? `${head} green with auto-merge on, out of the queue for ${minutes} min: turn auto-merge off and on again`
-                : `${head} green and removed from the queue ${minutes} min ago, auto-merge is off: turn auto-merge on again`});
+            const line = stuckLine(pr, head, api, Date.now());
+            if (line) lines.set(`#${pr.number} ${sha} stuck`, {done: true, stuck: true, empty: false, head, line});
         }
     }
     const [run] = api('actions/workflows/ci.yml/runs?branch=main&event=push&per_page=1').workflow_runs;
