@@ -2431,7 +2431,8 @@ export class Engine {
         const moving = () => this.contourWait ||= this.frameTime - this.zoomMovedAt <= CONTOUR_WAIT;
         const band = this.buildZoom(source, id), h = t.held;
         if (h) {
-            if (!t.stale && !t.stateStale && h.rules === this.sourceSigs.get(source)?.[1] && h.band === band) {
+            if (!t.stale && h.rules === this.sourceSigs.get(source)?.[1] && h.band === band) {
+                if (t.stateStale) return this.rebuildState(source, id, key, t);
                 if (moving()) return;
                 t.held = undefined;
                 return h.go();
@@ -2440,6 +2441,8 @@ export class Engine {
             this.renderer.destroyTile(h.gl);
             t.held = undefined;
             t.band = h.keep.band; t.rules = h.keep.rules; t.stateSeen = h.keep.seen;
+            // (Layers of the shown build are from a state build for the zoom of the held one: they are built for their own zoom again.)
+            if (t.stateSeen === undefined && t.band === band) t.stateStale = true;
         }
         // A zoom that comes back to the level that the tile was built for before takes that build again (#4025).
         const k = t.kept;
@@ -2511,7 +2514,8 @@ export class Engine {
     /**
      * Builds the layers of a tile that read feature state again, in place of all its layers, and puts their buffers in
      * place of the old ones. The tile worker gets the keys that changed since the tile had them, when the log still has
-     * them, and builds nothing for a tile with none of these features.
+     * them, and builds nothing for a tile with none of these features. A held build (see `held`) gets the same buffers,
+     * because it replaces the tile later (#5890).
      */
     private rebuildState(source: string, id: TileID, key: string, t: TileState) {
         // (With `part`, the layers whose rules changed are built too, for every feature, and the tile then has the rules of now.)
@@ -2535,15 +2539,20 @@ export class Engine {
             if (this.tiles.get(key) !== t || !t.gl) return;
             t.stateSeen = upTo;
             if (!tile.same) t.away = false;
+            // (The build is for the zoom of the held build. In the shown one it stands in, so that build is not kept for its zoom.)
+            const h = t.held;
+            if (h) h.keep.seen = tile.same ? upTo : undefined;
             if (part && !t.stale) t.rules = rules;
             if (!t.stale) t.asked = asked;
             // (A tile that became stale meanwhile, with new data or another style, is built in full: its old buffers are
             // not mixed with buffers of the new data.)
             if (!tile.same && !t.stale) {
-                const most = this.most.get(t.gl) ?? Object.create(null);
-                for (const l of layers) delete most[l];
-                this.renderer.replaceBatches(t.gl, layers, tile);
-                this.sized(tile, t.gl, most);
+                for (const gl of h ? [t.gl, h.gl] : [t.gl]) {
+                    const most = this.most.get(gl) ?? Object.create(null);
+                    for (const l of layers) delete most[l];
+                    this.renderer.replaceBatches(gl, layers, tile);
+                    this.sized(tile, gl, most);
+                }
                 t.rev = ++this.tilesVersion;
             }
         }, () => {
@@ -2564,7 +2573,8 @@ export class Engine {
         if (!t.stale && !t.stateStale || t.rebuilding) return;
         const [z, x, y] = k.split('/').map(Number), id = {z, x, y, w: 0, key: k};
         // (A tile that another zoom needs built again is built by the next frame, with the state: with new state in each frame, that build never came, #5740.)
-        if (now && !t.stale && t.band !== this.buildZoom(source, id)) return;
+        // (So is a tile whose rules changed while it has a held build, which has the rules of before.)
+        if (!t.stale && (t.held && t.part || now && t.band !== this.buildZoom(source, id))) return;
         if (t.stale) { t.stale = t.stateStale = false; t.part = undefined; t.stateSeen = this.stateLog.get(source)?.count ?? 0; this.rebuild(source, id, source + '|' + k, t); }
         else this.rebuildState(source, id, source + '|' + k, t);
     }

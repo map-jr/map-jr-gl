@@ -264,6 +264,61 @@ export default async function events({page, mode, workerCan}) {
     });
     check(`[${mode}] setFeatureState and removeFeatureState with the id '12' reach the GeoJSON feature whose id became 12 (#753)`,
         digitId.number.on === true && digitId.string.on === true && Object.keys(digitId.padded).length === 0 && Object.keys(digitId.removed).length === 0, JSON.stringify(digitId));
+    // #5890: a state that is set during a zoom past the `maxzoom` of the source stays, also when a build with the old state was ready then and is
+    // shown after the zoom. The state comes in the first frame of the ease at or past the zoom `at`. On the way back to the zoom of the start, a layer
+    // that shows only there (`filter`) has no feature in the build for the other zoom. The order of the zooms matters: the first one shows the held
+    // build, and the second one goes to a zoom that the tile was built for before.
+    if (!workerCan) skip(`[${mode}] maplibre-compat: a feature state set during a zoom past the maxzoom of its source stays (#5890)`, noWorkerRender);
+    else for (const kind of ['vector', 'geojson']) {
+        const r = await page.evaluate(async ([renderer, kind]) => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), scheme = `held5890${renderer}${kind}`;
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:200px;height:200px;z-index:99'}));
+            // The features 1 and 2: two squares of 256 units side by side in the middle of the tile 1/0/0.
+            const v = n => { const o = []; while (n > 127) { o.push(n & 127 | 128); n >>>= 7; } o.push(n); return o; }, z = n => v((n << 1) ^ (n >> 31)), len = a => [...v(a.length), ...a];
+            const square = (id, x) => [0x12, ...len([8, id, 0x18, 3, 0x22, ...len([9, ...z(x), ...z(1920), 26, ...z(256), 0, 0, ...z(256), ...z(-256), 0, 15])])];
+            const tile = new Uint8Array([0x1a, ...len([0x78, 2, 0x0a, 1, 0x61, ...square(1, 1792), ...square(2, 2048), 0x28, 0x80, 0x20])]).buffer;
+            const lng = x => x / 4096 * 180 - 180, lat = y => Math.atan(Math.sinh(Math.PI * (1 - y / 4096))) * 180 / Math.PI;
+            const ring = x => [[x, 1920], [x, 2176], [x + 256, 2176], [x + 256, 1920], [x, 1920]].map(([a, b]) => [lng(a), lat(b)]);
+            mod.addProtocol(scheme, async p => ({data: p.url.endsWith('/1/0/0') ? tile.slice(0) : new ArrayBuffer(0)}));
+            const of = kind === 'vector' ? {source: 's', 'source-layer': 'a'} : {source: 's'}, feature = id => kind === 'vector' ? {source: 's', sourceLayer: 'a', id} : {source: 's', id};
+            const color = on => ['case', ['boolean', ['feature-state', 'on'], false], on, '#00f'];
+            const m = new mod.Map({container: el, renderer, center: [-90, lat(2048)], zoom: 1.2, fadeDuration: 0, canvasContextAttributes: {preserveDrawingBuffer: true}, style: {version: 8,
+                sources: {s: kind === 'vector' ? {type: 'vector', tiles: [`${scheme}://{z}/{x}/{y}`], minzoom: 1, maxzoom: 1} : {type: 'geojson', maxzoom: 1, data: {type: 'FeatureCollection', features: [1, 2].map(id => ({type: 'Feature', id, properties: {}, geometry: {type: 'Polygon', coordinates: [ring(1536 + 256 * id)]}}))}}},
+                layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, {id: 'f', type: 'fill', ...of, paint: {'fill-antialias': false, 'fill-color': color('#f00')}},
+                    {id: 'low', type: 'fill', ...of, filter: ['<', ['zoom'], 2], paint: {'fill-antialias': false, 'fill-color': color('#0f0')}}]}});
+            // The colors of the two features at the next `idle`, read in its frame.
+            const colors = () => new Promise(done => {
+                const late = setTimeout(() => done('no idle in 20 s'), 20000);
+                m.once('idle', () => {
+                    clearTimeout(late);
+                    const c = Object.assign(document.createElement('canvas'), {width: 200, height: 200}).getContext('2d');
+                    c.drawImage(m.getCanvas(), 0, 0, 200, 200);
+                    done([1920, 2176].map(x => { const p = m.project([lng(x), lat(2048)]); return [...c.getImageData(p.x, p.y, 1, 1).data.slice(0, 3)].map(n => n > 127 ? 1 : 0).join(''); }).join());
+                });
+            });
+            await colors();
+            const out = {};
+            const state = on => { for (const id of [1, 2]) m.setFeatureState(feature(id), {on}); };
+            const run = async (name, wanted, at, back) => {
+                const set = new Promise(r => { const move = () => { if (m.getZoom() < at) return; m.off('move', move); state(true); r(); }; m.on('move', move); });
+                m.easeTo({zoom: back ? 2.4 : 3.6, duration: back ? 300 : 700, easing: t => t});
+                await set;
+                if (back) m.easeTo({zoom: 1.2, duration: 100});
+                let got = await colors();
+                // (An `idle` that was on its way when the state came is of the picture before it: a wrong color must stay to count.)
+                for (let i = 0; i < 2 && got !== wanted; i++) { const next = colors(); m.triggerRepaint(); got = await next; }
+                out[name] = got === wanted ? 'ok' : `${got}, not ${wanted}`;
+                // (The state goes at the end of the zoom: the build that the tile keeps for that zoom is then one without it.)
+                const off = colors(); state(false); await off;
+                const home = colors(); m.jumpTo({zoom: 1.21}); m.jumpTo({zoom: 1.2}); await home;
+            };
+            for (const at of [3.45, 2.5]) await run(`at ${at}`, '100,100', at);
+            await run('back from 2.35', '010,010', 2.35, true);
+            m.remove(); el.remove(); mod.removeProtocol(scheme);
+            return out;
+        }, [mode, kind]);
+        check(`[${mode}] maplibre-compat: a feature state set during a zoom past the maxzoom of its ${kind} source stays (#5890)`, Object.values(r).every(x => x === 'ok'), JSON.stringify(r));
+    }
     if (mode === 'main') check('[main] setFeatureState builds tiles again only when a layer of the source reads feature state', fs.unread === 0 && fs.read > 0, JSON.stringify({unread: fs.unread, read: fs.read, readMs: fs.readMs}));
     if (mode === 'main') check('[main] setFeatureState sends the tile workers only the state that changed', fs.sent.length > 0 && fs.sent[0] < 200, JSON.stringify(fs.sent));
 
