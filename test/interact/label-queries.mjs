@@ -306,6 +306,42 @@ export default async function labelQueries({page, mode, workerCan}) {
         }
         check('[main] compat: text along a line looks as in MapLibre GL JS with text-rotate, with two rows on a tilted map, with a list of anchors and with text-justify, and so does an icon fitted to text with such a list (#5541, #5535, #5546, #5547, #5556)',
             Object.values(alongLine).every(o => o.text > 300 && o.off < o.text * 0.1), JSON.stringify(alongLine));
+        // `text-rotate` turns an image inside text along a line as in MapLibre GL JS (#5602): `move` is how far the middle of the
+        // red image goes, in pixels, from `text-rotate` 0 to 180, on a flat map and on a tilted one. The image is also at the
+        // place of MapLibre GL JS (`off`, its distance in pixels), at two sizes of the text (#5936).
+        const imageMoves = {}, imagePlaces = {};
+        for (const pitch of [0, 60]) for (const [lib, renderer] of [['ml'], ['ours', 'main'], ['ours', 'worker']]) {
+            const at = [];
+            for (const [rotate, size] of [[0, 40], [180, 40], [0, 24]]) {
+                await page.evaluate(async ([lib, renderer, pitch, rotate, size]) => {
+                    const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
+                    if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+                    const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:300px;z-index:10'}));
+                    const m = new mod.Map({container: el, ...renderer && {renderer}, center: [30, 30], zoom: 4, pitch, attributionControl: false, fadeDuration: 0, pixelRatio: 1, style: {version: 8, glyphs: location.origin + '/test-glyphs-2942/{fontstack}/{range}.pbf',
+                        sources: {l: {type: 'geojson', data: {type: 'LineString', coordinates: [[24, 28], [36, 32]]}}}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}},
+                            {id: 't', type: 'symbol', source: 'l', layout: {'symbol-placement': 'line-center', 'text-size': size, 'text-font': ['Open Sans Semibold,Arial Unicode MS Bold'], 'text-rotate': rotate, 'text-field': ['format', 'AB', {}, ['image', 'red'], {}, 'CD', {}]}}]}});
+                    m.once('style.load', () => m.addImage('red', {width: 30, height: 20, data: new Uint8Array(2400).map((_, i) => i % 4 === 0 || i % 4 === 3 ? 255 : 0)}));
+                    await new Promise((r, no) => { m.once('idle', r); setTimeout(() => no(new Error(`no idle of ${lib} in 30 s`)), 30000); });
+                    window.imageMap = m;
+                }, [lib, renderer, pitch, rotate, size]);
+                const png = (await page.screenshot({clip: {x: 0, y: 0, width: 300, height: 300}})).toString('base64');
+                at.push(await page.evaluate(async png => {
+                    window.imageMap.getContainer().remove(); window.imageMap.remove(); delete window.imageMap;
+                    const c = Object.assign(document.createElement('canvas'), {width: 300, height: 300}).getContext('2d', {willReadFrequently: true});
+                    c.drawImage(await createImageBitmap(await (await fetch('data:image/png;base64,' + png)).blob()), 0, 0);
+                    let x = 0, y = 0, n = 0;
+                    c.getImageData(0, 0, 300, 300).data.forEach((v, i, d) => { if (i % 4 === 0 && v > 150 && d[i + 1] < 100 && d[i + 2] < 100) { x += i / 4 % 300; y += Math.floor(i / 1200); n++; } });
+                    return {x: x / n, y: y / n, n};
+                }, png));
+            }
+            imagePlaces[`${pitch} ${renderer ?? lib}`] = [at[0], at[2]];
+            imageMoves[`${pitch} ${renderer ?? lib}`] = {move: [at[1].x - at[0].x, at[1].y - at[0].y].map(v => Math.round(v * 10) / 10), n: Math.min(at[0].n, at[1].n)};
+        }
+        check('[main] compat: text-rotate turns an image inside text along a line as in MapLibre GL JS, in both renderers (#5602)',
+            [0, 60].every(p => ['main', 'worker'].every(r => { const a = imageMoves[`${p} ml`], b = imageMoves[`${p} ${r}`]; return a.n > 100 && b.n > 100 && Math.hypot(...a.move) > 10 && Math.hypot(a.move[0] - b.move[0], a.move[1] - b.move[1]) < 3; })), JSON.stringify(imageMoves));
+        const off = [0, 60].flatMap(p => ['main', 'worker'].flatMap(r => imagePlaces[`${p} ${r}`].map((a, i) => { const b = imagePlaces[`${p} ml`][i]; return a.n > 50 && b.n > 50 ? Math.round(Math.hypot(a.x - b.x, a.y - b.y) * 10) / 10 : 99; })));
+        check('[main] compat: an image inside text along a line is at the place of MapLibre GL JS, at two sizes of the text, flat and tilted, in both renderers (#5936)',
+            off.every(d => d < 1), JSON.stringify(off));
         // The collision box of a size that depends on the zoom has the size at the zoom of the tile plus 1, as in MapLibre GL JS
         // (#5464). Each row has two symbols, half a pixel farther apart than in the row before: `at` is the number of the first
         // row that shows both. The labels are queried with their icons, on the ground and with a property in the size too.
