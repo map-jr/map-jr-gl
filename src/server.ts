@@ -570,7 +570,7 @@ const MAX_SIZE = 16384;
 const MAX_SVG_BYTES = 200_000;
 /** The most pixels that the decoded images of one render hold together: 67 108 864, 256 MB of RGBA, which is 256 tiles of 512 pixels (#4079). */
 const PIXEL_BUDGET = 1 << 26;
-async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" style="position:absolute;inset:0;width:100%;height:100%"', warn: (message: string) => void = message => console.warn(message), shared?: Shared, firstView?: boolean): Promise<RenderResult & {fonts: FontSource[]; parts: SVGParts; view: {lat: number; zoom: number; bearing: number; pitch: number; roll: number}; resources: FirstViewResource[]}> {
+async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" style="position:absolute;inset:0;width:100%;height:100%"', warn: (message: string) => void = message => console.warn(message), shared?: Shared, firstView?: boolean): Promise<RenderResult & {fonts: FontSource[]; parts: SVGParts; view: {lat: number; zoom: number; minZoom: number; bearing: number; pitch: number; roll: number}; resources: FirstViewResource[]}> {
     // Wrapped, not passed by reference: Cloudflare Workers reject calls to a detached global `fetch`.
     // Without a view, the render would be at an undefined center and zoom, with no message (#1640).
     if (!o.bounds && (o.center == null || o.zoom == null)) throw new Error(`[map-jr-gl] ${o.center == null && o.zoom == null ? 'E1640 server render: the options have no "center" and no "zoom"' : o.center == null ? 'E11640 server render: the options have "zoom" but no "center"' : 'E21640 server render: the options have "center" but no "zoom"'}, and no "bounds". Pass "center" and "zoom", for example center: [-74.0065, 40.7085], zoom: 14, or pass "bounds".`);
@@ -697,7 +697,7 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
     // The map keeps its first camera inside `maxBounds` as if it had no padding, and then again with the padding, which
     // comes later (MapLibre GL JS does the same with a padding that `jumpTo` sets after the start).
     if (f.padding) { tr.padding = sides(f.padding) as Transform['padding']; tr.constrain(); }
-    if (noPicture) return {svg: '', parts: undefined as unknown as SVGParts, fonts: [], tiles: [], resources: spriteFiles(style.sprite), attribution: credited(style, layers, tr.zoom), view: {lat: tr.lat, zoom: tr.zoom, bearing: tr.bearing, pitch: tr.pitch, roll: tr.roll}};
+    if (noPicture) return {svg: '', parts: undefined as unknown as SVGParts, fonts: [], tiles: [], resources: spriteFiles(style.sprite), attribution: credited(style, layers, tr.zoom), view: {lat: tr.lat, zoom: tr.zoom, minZoom: tr.low((o as FirstViewOptionsBase).minZoom ?? -2), bearing: tr.bearing, pitch: tr.pitch, roll: tr.roll}};
     // The server render draws the flat projections in Mercator (#3208): it warns once per process, as E395 does.
     // (The name in the warning is one of these, never text of the style. Another name is a projection of `addProjection`, flat as `equal-earth` is.)
     const known = ['equal-earth', 'equirectangular', 'albers', 'lambert-conformal-conic'].find(n => text.includes(`"${n}"`));
@@ -1276,7 +1276,7 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
     const resources: FirstViewResource[] = [];
     for (const f of shaper.files.values()) if (f[3]) resources.push({url: f[3], type: 'Glyphs'});
     resources.push(...spriteFiles(style.sprite));
-    return {svg: joinSVG(parts), parts, fonts: [...(style.fonts ?? []), ...fontFaces(o.fonts)], tiles: [...new Set(urls)], resources, attribution: credited(style, layers, tr.zoom), view: {lat: tr.lat, zoom: tr.zoom, bearing: tr.bearing, pitch: tr.pitch, roll: tr.roll}};
+    return {svg: joinSVG(parts), parts, fonts: [...(style.fonts ?? []), ...fontFaces(o.fonts)], tiles: [...new Set(urls)], resources, attribution: credited(style, layers, tr.zoom), view: {lat: tr.lat, zoom: tr.zoom, minZoom: tr.low((o as FirstViewOptionsBase).minZoom ?? -2), bearing: tr.bearing, pitch: tr.pitch, roll: tr.roll}};
 }
 
 /** The sprite files at both pixel ratios, for `resources` of a first view. */
@@ -1531,7 +1531,7 @@ export async function renderFirstView(o: FirstViewOptions): Promise<FirstViewRes
     const raw = o.attribution === false ? false : [o.attribution ?? made.attribution].flat();
     const {tiles} = made;
     if (o.controls) {
-        const parts = controlsParts({controls: o.controls, ...made.view, colorScheme: o.colorScheme ?? 'light', locale: o.locale, nonce: o.nonce, minZoom: o.minZoom, maxZoom: o.maxZoom,
+        const parts = controlsParts({controls: o.controls, ...made.view, colorScheme: o.colorScheme ?? 'light', locale: o.locale, nonce: o.nonce, maxZoom: o.maxZoom,
             projection: o.projection, terrain: !!o.terrain, credits: raw, attribution: o.attributionOptions, darkModeSelector: selector});
         return result(made.svg + parts.markup, parts.css);
     }

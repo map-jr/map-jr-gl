@@ -82,7 +82,7 @@ export function raiseCamera(this: any, tr: Transform, moves: unknown) {
         if (moves) { tr.elevation += lift; break; }
         const ppm = tr.pixelsPerMetre, d = tr.cameraDistance, p = tr.pitch * Math.PI / 180, across = d * Math.sin(p) / ppm, up = d * Math.cos(p) / ppm + lift;
         tr.pitch = Math.atan2(across, up) * 180 / Math.PI;
-        tr.zoom = Math.max(tr.minZoom, tr.zoom + Math.log2(d / ppm / Math.hypot(across, up)));
+        tr.zoom = Math.max(tr.low(), tr.zoom + Math.log2(d / ppm / Math.hypot(across, up)));
         this.lastPose = `${tr.lng},${tr.lat},${tr.zoom}`; this.lastTilt = `${tr.bearing},${tr.pitch}`;
     }
 }
