@@ -5,6 +5,7 @@ import {warnOnce} from '../style/expr.ts';
 import {decodeElevation, type DemEncoding} from './elevation.ts';
 import {fetchTile, type TileFetchState} from './tile-fetch.ts';
 import type {TileLayers} from './tile.ts';
+import {finalFailure} from './requests.ts';
 import {trim} from './tiles.ts';
 import {tileURL, type SourceInfo} from '../style/style.ts';
 
@@ -27,7 +28,8 @@ export interface ContourConfig {
     contourLayer: string; elevationKey: string; levelKey: string;
 }
 export interface DEM { width: number; height: number; data: Float32Array }
-export type DEMLoader = (url: string) => Promise<DEM | null>;
+/** `beside`: the lines can be drawn without the tile, with a gap at its edge. */
+export type DEMLoader = (url: string, beside?: boolean) => Promise<DEM | null>;
 
 /**
  * Decodes an elevation tile image into meters, with `decode` if given (the server renderer passes its own decoders)
@@ -209,10 +211,10 @@ export async function contourTile(cfg: ContourConfig, z: number, x: number, y: n
     const outside = (l: number, x: number, y: number, n = 2 ** l, b = cfg.bounds) => !!b && (x + 1 <= b[0] * n || x >= b[2] * n || y + 1 <= b[1] * n || y >= b[3] * n);
     // (Each tile is asked for once, also where the world repeats or the response has expired already.)
     const asked = new Map<string, Promise<DEM | null>>();
-    const load = (l: number, tx: number, ty: number) => {
+    const load = (l: number, tx: number, ty: number, beside?: boolean) => {
         const n = 2 ** l, u = tileURL(src, l, ((tx % n) + n) % n, ty);
         let t = asked.get(u);
-        if (!t) asked.set(u, t = loadDEM(u));
+        if (!t) asked.set(u, t = loadDEM(u, beside));
         return t;
     };
     const lowest = Math.max(cfg.demMinzoom, dz - 10);
@@ -231,7 +233,7 @@ export async function contourTile(cfg: ContourConfig, z: number, x: number, y: n
         };
         // (Known to be needed: it does not wait for the tiles of this zoom.)
         const early = l > found ? above() : undefined;
-        for (let y = Math.max(0, Math.floor(py / P)); y < 2 ** l && y * P < py + N; y++) for (let x = Math.floor(px / P); x * P < px + N; x++) if (!outside(l, ((x % 2 ** l) + 2 ** l) % 2 ** l, y)) tiles.push(load(l, x, y).then(t => ({x: x * P, y: y * P, t}), () => ({x: x * P, y: y * P})));
+        for (let y = Math.max(0, Math.floor(py / P)); y < 2 ** l && y * P < py + N; y++) for (let x = Math.floor(px / P); x * P < px + N; x++) if (!outside(l, ((x % 2 ** l) + 2 ** l) % 2 ** l, y)) tiles.push(load(l, x, y, true).then(t => ({x: x * P, y: y * P, t}), () => ({x: x * P, y: y * P})));
         const have = await Promise.all(tiles), gone = have.filter(c => c.t === null), low = gone.length && l > lowest ? await (early ?? above()) : undefined;
         // How far from a missing tile the change to its heights begins, in pixels. A contour tile that does not reach the edge of
         // its elevation tile is farther away than this, so it needs no tile more to know of it.
@@ -301,15 +303,22 @@ export async function contourTile(cfg: ContourConfig, z: number, x: number, y: n
     return features.length ? {[cfg.contourLayer]: {features}} : {};
 }
 
-/** A decoded elevation tile that a tile builder keeps, with the time at which its response expires. */
-export interface KeptDEM { dem: Promise<DEM | null>; expires?: number; bytes?: number }
+/**
+ * A decoded elevation tile that a tile builder keeps, with the time at which its response expires. A request that failed is
+ * kept too: `tries` counts the failures, and the tiles beside it do not ask again before `expires`.
+ */
+export interface KeptDEM { dem: Promise<DEM | null>; expires?: number; bytes?: number; tries?: number }
+/** How many times an elevation tile that failed is requested again for the lines of the tiles beside it: after 0.5, 1 and 2 s, as the engine does for a tile of its own. */
+const RETRIES = 3;
 /**
  * Elevation tiles are shared between neighboring contour tiles, so decoded ones are kept for a while. An expired one
- * is fetched again, and `seen` gets the time at which each tile that it gives expires (#2053).
+ * is fetched again, and `seen` gets the time at which each tile that it gives expires (#2053). With `beside`, a tile that
+ * failed a moment ago fails at once, and `seen` gets the time at which to ask for it again, while there is one (#5837).
  */
-export function loadDEM(this: any, url: string, encoding: DemEncoding, seen: (expires?: number) => void, source = ''): Promise<DEM | null> {
-    let e: KeptDEM | undefined = this.dems.get(url);
-    if (!e || e.expires! <= Date.now()) {
+export function loadDEM(this: any, url: string, encoding: DemEncoding, seen: (expires?: number, failed?: boolean) => void, source = '', beside?: boolean): Promise<DEM | null> {
+    const was: KeptDEM | undefined = this.dems.get(url), early = was?.tries && was.expires! > Date.now();
+    let e = was;
+    if (!e || e.expires! <= Date.now() || early && !beside) {
         const st: TileFetchState = {}, get = (fetchFn?: typeof fetch) => fetchTile(url, fetchFn, undefined, st, true, undefined, this.pm).then(bytes => (entry.expires = st.expires, bytes ? this.decoder().then((d?: ImageDecoder) => decodeDEM(bytes, encoding, d, url)) : null));
         // (A tile that the server does not have is requested by one tile worker: `Hub` in tiles.ts tells the others, which wait
         // for the status of its answer. They request a tile that exists too, and get it from the cache of the browser.)
@@ -319,29 +328,51 @@ export function loadDEM(this: any, url: string, encoding: DemEncoding, seen: (ex
         e = entry;
         this.dems.delete(url);
         this.dems.set(url, e);
-        e.dem.catch(() => this.dems.get(url) === entry && this.dems.delete(url));
         // (By their size once they have come: a tile of 512 pixels takes 1 MB, and one tile of contour lines needs 9 of them, #5510.)
         // (An address without a tile takes nearly no memory, so it has a limit of its own: the tiles do not push it out, and it is not requested again.)
-        entry.dem.then(d => {
-            entry.bytes = d?.data.byteLength;
+        entry.dem.then(d => { entry.bytes = d?.data.byteLength; }, err => {
+            // (A tile that needs this one for all its lines asks at its own times: its failures do not count before the time to ask again.)
+            const n = entry.tries = early ? was!.tries! : finalFailure(err) ? RETRIES + 1 : (was?.tries ?? 0) + 1;
+            entry.expires = early ? was!.expires : Date.now() + (n > RETRIES ? 15000 : Math.max(250 * 2 ** n, err.retryAfter ?? 0));
+        }).then(() => {
             for (const most of [40, 1000]) {
                 const some = new Map([...this.dems as Map<string, KeptDEM>].filter(([, e]) => !e.bytes === most > 40)), all = [...some.keys()];
                 trim(some, e => e.bytes ?? 0, most);
                 for (const u of all) if (!some.has(u)) this.dems.delete(u);
             }
-        }, () => {});
+        });
     } else { // (The tiles that were used last stay: a tile that stands in for many missing ones is not fetched again for each.)
         this.dems.delete(url);
         this.dems.set(url, e);
     }
     const got = e;
-    return got.dem.then(d => (seen(got.expires), d));
+    return got.dem.then(d => (seen(got.expires), d), err => { if (got.tries! <= RETRIES) seen(got.expires, true); throw err; });
 }
-/** A contour tile expires when the first of its elevation tiles does. */
-export async function contourURL(this: any, url: string): Promise<{layers: TileLayers; expires?: number}> {
+/**
+ * A contour tile expires when the first of its elevation tiles does. One that was built without an elevation tile beside it,
+ * whose request failed, expires when that tile is asked for again. Its `etag` names those tiles: while each of them still
+ * fails, the answer to a request with that `etag` is `unchanged`, and the lines are not made again (#5837).
+ */
+export async function contourURL(this: any, url: string, etag?: string): Promise<{layers: TileLayers; expires?: number; etag?: string; unchanged?: true}> {
     const m = /^contour:\/\/(.*)\/(\d+)\/(\d+)\/(\d+)$/.exec(url)!, cfg: ContourConfig | undefined = this.contours.get(m[1]);
     if (!cfg) return {layers: {}};
-    let expires: number | undefined;
-    const layers = await contourTile(cfg, +m[2], +m[3], +m[4], u => loadDEM.call(this, u, cfg.encoding, x => { if (x && !(expires! <= x)) expires = x; }, m[1]), m[1]);
-    return {layers, expires};
+    // (`till`: when the first of the tiles that came expires. `again`: when to ask for the first of the `gone`, which failed.)
+    let till = Infinity, again = Infinity, gone: string[] = [];
+    const load = (u: string, beside?: boolean) => loadDEM.call(this, u, cfg.encoding, (x, failed) => { if (failed) again = Math.min(again, x!); else if (x) till = Math.min(till, x); }, m[1], beside)
+        .catch(err => { gone.push(u); throw err; });
+    const answer = (layers: TileLayers, unchanged?: true) => {
+        const at = Math.min(till, again);
+        return {layers, expires: at < Infinity ? at : undefined, etag: gone.length ? JSON.stringify([till < Infinity && till, ...gone.sort()]) : undefined, unchanged};
+    };
+    if (etag) {
+        const [end, ...urls] = JSON.parse(etag) as [number | false, ...string[]];
+        if (!end || end > Date.now()) {
+            const came = await Promise.all(urls.map(u => load(u, true).then(() => true, () => false)));
+            till = end || Infinity;
+            if (!came.includes(true)) return answer({}, true);
+        }
+        till = again = Infinity;
+        gone = [];
+    }
+    return answer(await contourTile(cfg, +m[2], +m[3], +m[4], load, m[1]));
 }

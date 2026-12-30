@@ -118,7 +118,7 @@ export class TileBuilder {
 
 
     /** The tile `url` of contour lines (`contourURL` in contour.ts, whose part loads on demand). */
-    private async contour(url: string): Promise<{layers: TileLayers; expires?: number}> { return (await part('dem')).contourURL.call(this, url); }
+    private async contour(url: string, etag?: string) { return (await part('dem')).contourURL.call(this, url, etag); }
 
     /**
      * An elevation tile, ready for the GPU. The costly parts (decoding the image, reading its pixels back, and sampling
@@ -298,7 +298,7 @@ export class TileBuilder {
         await this.corners;
         await this.roofs;
         if (req.url.startsWith(GEOJSON_PREFIX)) return this.build(await this.slice(req.url), req);
-        if (req.url.startsWith('contour://')) { const {layers, expires} = await this.contour(req.url); return {...this.build(layers, req), expires}; }
+        if (req.url.startsWith('contour://')) { const {layers, ...rest} = await this.contour(req.url, req.etag); return {...rest.unchanged ? {layers: {}, labels: Object.create(null)} : this.build(layers, req), ...rest}; }
         const ac = new AbortController();
         this.aborts.set(req.id, ac);
         try {
