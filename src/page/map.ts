@@ -1120,7 +1120,7 @@ export class Map {
         const live = isLive(c), passing = live || c.type === 'jump' || c.type === 'repaint';
         if (passing && !this.isLoaded) (c as {first?: boolean}).first = true; // (the engine owes the first `idle`, #5690, #5698, #5740)
         // (The changes of feature state of this task go before any other command, so that a query after them sees them.)
-        const states = c.type === 'featureState' && !c.replace;
+        const states = c.type === 'featureState';
         if (!states) this.sendStates();
         if (this.asleep) this.pause();
         // (A command that changes or reads the images goes after the updates of this task. A repaint does not wait.)
@@ -1137,6 +1137,8 @@ export class Map {
         if (c.type === 'query' || c.type === 'queryRendered') this.tilePool?.wake(); // (#824)
         if (states) {
             if (!this.heldStates.size) queueMicrotask(() => this.sendStates());
+            // (A removal of all the state of a source takes the place of its changes, and goes last, so that the numbers of the commands still rise.)
+            this.heldStates.delete(c.source);
             this.heldStates.set(c.source, c);
         } else this.pass(c, transfer);
     }
@@ -1144,8 +1146,8 @@ export class Map {
         // (Each feature on its own: `load` waits for a state that is set once, also while the page sets that of another feature in each frame, #5740.)
         if (!this.isLoaded && c.type !== 'geojson' && isLive(c)) {
             const key = `${c.type}|${c.type === 'image' ? c.name : c.source}|`, {seq} = c as {seq?: number};
-            // (A removal of all the state of a source changes that of each feature.)
-            for (const k of c.type !== 'featureState' ? [key] : c.replace ? [...this.geoSets?.keys() ?? []].filter(k => k.startsWith(key)) : Object.keys(c.states).map(k => key + k)) this.geoSet(k, seq);
+            // (A removal of all the state of a source changes that of each feature. It also has the states that the page set after it.)
+            for (const k of c.type !== 'featureState' ? [key] : [...c.replace ? [...this.geoSets?.keys() ?? []].filter(k => k.startsWith(key)) : [], ...Object.keys(c.states).map(k => key + k)]) this.geoSet(k, seq);
         }
         if (!this.ready) this.queue.push([c, transfer]); else if (this.batched) this.batched.push(c.type === 'ease' ? {...c, at: Date.now()} : c); else this.deliver(c, transfer);
     }
@@ -1161,14 +1163,23 @@ export class Map {
             if (list.length && !this.removed) this.deliver(list.length > 1 ? {type: 'many', list} : list[0]);
         };
     }
-    /** The changes of feature state of this task that are not sent yet, one command for each source (#5381). */
+    /**
+     * The changes of feature state of this task that are not sent yet, one command for each source (#5381). The command of a removal of all the
+     * state of a source (`replace`) has the states of the page itself, and so what the page sets or removes after it in the task (#5877).
+     */
     private heldStates = new globalThis.Map<string, Extract<Command, {type: 'featureState'}>>();
     private sendStates() {
         if (!this.heldStates.size) return;
         const held = [...this.heldStates.values()];
         this.heldStates.clear();
-        if (!this.removed) for (const c of held) this.pass(c);
+        if (this.removed) return;
+        // (In one message: no frame has the removal from one source without the state that the page then set in another.)
+        const send = this.hold();
+        for (const c of held) this.pass(c);
+        send();
     }
+    /** The states that cannot be copied and were reported: a removal of all the state of a source sends those that remain again (#5663). */
+    private uncopied = new WeakSet<object>();
     /** Sends a command. A value that structured clone refuses (a Vue reactive proxy, #242) is sent as a JSON copy. */
     private deliver(c: Command, transfer?: Transferable[]) {
         // (An ease starts at the time of this call, as on the main thread, where the engine handles it at once. A command that waited for the engine to load starts when it is delivered, #4765.)
@@ -1178,11 +1189,14 @@ export class Map {
             catch (error) {
                 // (One state that cannot be copied does not take the other states of its task with it.)
                 const keys = c.type === 'featureState' ? Object.keys(c.states) : [];
-                // (The states of a `replace` were sent before, and the one that cannot be copied was reported then: the others go without a second report, #5663.)
                 if (c.type === 'featureState' && keys.length > (c.replace ? 0 : 1)) {
                     if (c.replace) this.deliver({...c, states: {}});
-                    for (const k of keys) this.deliver({...c, states: {[k]: c.states[k]}, replace: c.replace && false});
-                } else if (c.type !== 'featureState' || c.replace !== false) this.notCopied(c, e, error);
+                    for (const k of keys) this.deliver({...c, states: {[k]: c.states[k]}, replace: false});
+                } else {
+                    const state = c.type === 'featureState' && c.states[keys[0]];
+                    if (state) { if (this.uncopied.has(state)) return; this.uncopied.add(state); }
+                    this.notCopied(c, e, error);
+                }
             }
         }
     }
@@ -2407,7 +2421,8 @@ export class Map {
     /** Sends the states of the features in `keys` that changed; `null` for a feature that has no state any more. */
     private sendFeatureState(source: string, keys: string[]) {
         const states = this.featureStates[source], held = this.heldStates.get(source)?.states, diff = held ?? {};
-        for (const k of keys) diff[k] = states[k] ?? null;
+        // (After a removal of all the state of the source in this task, the command that is held has the states themselves.)
+        if (held !== states) for (const k of keys) diff[k] = states[k] ?? null;
         this.uncoverSoon();
         if (keys.length && !held) this.post({type: 'featureState', source, states: diff});
         return this;
