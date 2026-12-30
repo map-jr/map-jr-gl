@@ -319,7 +319,14 @@ const shortExports = {name: 'worker-export-names', enforce: 'pre', transform(cod
     for (const [start, end, text] of shortenWorkerExports(code, exportNames)) edited.overwrite(start, end, text);
     return withMap(edited, id);
 }};
-await run({lib: workerLib, rollupOptions: {output: global('MapJrWorker')}}, undefined, [splitParts, allInOne, globalNames, workerMessageCodes, shortExports, {name: 'worker-exports', generateBundle(_, bundle) { for (const c of Object.values(bundle)) if (c.type === 'chunk') for (const n of c.exports) workerExports.add(n); }}]);
+// The `import()` of the worker file: for the scripts of `importScriptInWorkers` (src/geo/projection-handler.ts, #5473) and for the parts in
+// Firefox (src/worker.ts, #5899). The line comes after the minifier, which removes the comments. They keep webpack and Vite from
+// following the call. The URL is in a template, because the development server of Vite (5 to 8) adds an import statement, which a classic
+// script cannot have, for any other expression (#5321).
+const importLine = {name: 'import-in-workers', generateBundle(_, bundle) {
+    for (const c of Object.values(bundle)) if (c.type === 'chunk') c.code = c.code.replace(/\n(?=\/\/# sourceMappingURL=)|$/, '\nglobalThis.MapJrImport=u=>import(/* webpackIgnore: true *//* @vite-ignore */`${u}`);\n');
+}};
+await run({lib: workerLib, rollupOptions: {output: global('MapJrWorker')}}, undefined, [splitParts, allInOne, globalNames, workerMessageCodes, shortExports, {name: 'worker-exports', generateBundle(_, bundle) { for (const c of Object.values(bundle)) if (c.type === 'chunk') for (const n of c.exports) workerExports.add(n); }}, importLine]);
 const shortImports = {name: 'worker-export-names', enforce: 'pre', transform(code, id) {
     if (!/^[\w-]+\.ts$/.test(srcBase(id))) return null;
     const edits = partImportEdits(code, id.replace(/.*\/src\//, 'src/'), source => /^\.\.?\/|\/src\/(?:[\w-]+\/)*[\w-]+\.ts$/.test(source) && !partOwn.test(source), exportNames);
@@ -344,15 +351,9 @@ const partImports = part => {
         if (missing.length) throw new Error(`build.mjs: the part ${part} imports ${missing.join(', ')}, and src/worker.ts does not export it. Export each from src/worker.ts.`);
     }};
 };
-// The `import()` of the scripts of `importScriptInWorkers`, for src/geo/projection-handler.ts (#5473). The line comes after the
-// minifier, which removes the comments. They keep webpack and Vite from following the call. The URL is in a template, because the
-// development server of Vite (5 to 8) adds an import statement, which a classic script cannot have, for any other expression (#5321).
-const importLine = {name: 'import-in-workers', generateBundle(_, bundle) {
-    for (const c of Object.values(bundle)) if (c.type === 'chunk') c.code = c.code.replace(/\n(?=\/\/# sourceMappingURL=)|$/, '\nglobalThis.MapJrImport=u=>import(/* webpackIgnore: true *//* @vite-ignore */`${u}`);\n');
-}};
 for (const {name, entry} of workerParts) {
     await run({lib: {entry, formats: ['iife'], name: 'MapJrPart', fileName: () => `map-jr-gl-worker-${name}.js`},
-        rollupOptions: {external: (id, importer) => !!importer && !partOwn.test(id) && !/[\\/]node_modules[\\/]/.test(importer), output: {globals: () => 'MapJrWorker', ...global('MapJrPart', `MapJrPart.v=${JSON.stringify(pkg.version)};`)}}}, undefined, [messageCodes, shortImports, partImports(name), ...name === 'crs' ? [importLine] : []]);
+        rollupOptions: {external: (id, importer) => !!importer && !partOwn.test(id) && !/[\\/]node_modules[\\/]/.test(importer), output: {globals: () => 'MapJrWorker', ...global('MapJrPart', `MapJrPart.v=${JSON.stringify(pkg.version)};`)}}}, undefined, [messageCodes, shortImports, partImports(name)]);
 }
 
 // The last step for the files that a map downloads: names and an order that gzip compresses better (scripts/compact.mjs,

@@ -1857,6 +1857,8 @@ export default async function compatCamera({page, mode}) {
     // for that one. With `once`, only the feature 2 gets a state. With `zoom`, one jump goes to a zoom at which the tile is built again: the background
     // `z` starts at that zoom and covers the tile, and the layer `q` over it is only in the new build. `load` waits for that build. (The second source is
     // then a raster tile: new GeoJSON would build the vector tile again by itself.)
+    // With a worker, the picture is the one that the worker had drawn at its last `idle`. In WebKit the canvas of the page shows a frame of a worker 1 to 4 ms
+    // after its report, so a page that changes the map in each frame reads the frame before it at `load` (#5925).
     if (mode === 'worker' && !await workerRenders(page)) skip(`[${mode}] maplibre-compat: load fires while the page calls setFeatureState in each frame (#5740)`, noWorkerRender);
     else for (const call of ['setFeatureState', 'removeFeatureState', 'a state that no layer reads', 'updateImage', 'once', 'zoom']) {
         const r = await page.evaluate(async ([renderer, call, png]) => {
@@ -1875,25 +1877,40 @@ export default async function compatCamera({page, mode}) {
             });
             let on = true;
             const image = i => ({width: 8, height: 8, data: new Uint8Array(256).fill(i % 200)}), feature = id => ({source: 'v', sourceLayer: 'a', id});
+            const spots = [[100, 140], [300, 140], [200, 180]];
             const pixels = () => {
                 const c = Object.assign(document.createElement('canvas'), {width: 400, height: 300}).getContext('2d');
                 c.drawImage(m.getCanvas(), 0, 0, 400, 300);
-                return [[100, 140], [300, 140], [200, 180]].map(([x, y]) => [...c.getImageData(x, y, 1, 1).data.slice(0, 3)]);
+                return spots.map(([x, y]) => [...c.getImageData(x, y, 1, 1).data.slice(0, 3)]);
             };
+            let drawn;
+            const picture = () => renderer === 'worker' ? drawn : pixels();
             // (`idle`: just before the library takes one. In a worker, the state of the feature 2 comes at the first one after the frame with both sources: a
             // `load` that does not wait for it would come from that report.)
             const act = idle => {
                 if (!on || !m?.getSource('v')) return;
                 const i = ++at.calls;
                 if (call === 'updateImage') return m.hasImage('i') ? m.updateImage('i', image(i)) : m.addImage('i', image(i));
-                if (call !== 'zoom' && !at.once && at.answered === 2 && (renderer === 'main' || idle && pixels()[2][0] > 200)) { at.once = true; m.setFeatureState(feature(2), {n: 200}); }
+                if (call !== 'zoom' && !at.once && at.answered === 2 && (renderer === 'main' || idle && picture()[2][0] > 200)) { at.once = true; m.setFeatureState(feature(2), {n: 200}); }
                 if (call === 'once') return;
                 if (call === 'removeFeatureState') m.removeFeatureState(feature(1));
                 m.setFeatureState(feature(1), {n: 1 + i % 199});
             };
             const createWorker = renderer !== 'worker' ? undefined : () => {
-                const w = new Worker('/dist/map-jr-gl-worker.js');
-                w.addEventListener('message', e => { if (e.data?.type === 'idle') act(true); });
+                const code = `const get = OffscreenCanvas.prototype.getContext, post = self.postMessage.bind(self), at = ${JSON.stringify(spots)}; let gl;
+                    OffscreenCanvas.prototype.getContext = function (type, options) { const map = type.startsWith('webgl') && this.width >= 400, c = get.call(this, type, map ? {...options, preserveDrawingBuffer: true} : options); if (map) gl = c; return c; };
+                    self.postMessage = (data, more) => {
+                        if (data?.type === 'idle' && gl) {
+                            const was = gl.getParameter(gl.FRAMEBUFFER_BINDING), k = gl.drawingBufferWidth / 400, rgba = new Uint8Array(4);
+                            gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+                            data = {...data, drawn: at.map(([x, y]) => { gl.readPixels(x * k, gl.drawingBufferHeight - y * k, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, rgba); return [...rgba.slice(0, 3)]; })};
+                            gl.bindFramebuffer(gl.FRAMEBUFFER, was);
+                        }
+                        post(data, more);
+                    };
+                    importScripts(${JSON.stringify(location.origin + '/dist/map-jr-gl-worker.js')});`;
+                const w = new Worker(URL.createObjectURL(new Blob([code], {type: 'text/javascript'})));
+                w.addEventListener('message', e => { if (e.data?.type === 'idle') { drawn = e.data.drawn; act(true); } });
                 return w;
             };
             const n = /reads|updateImage/.test(call) ? 0 : ['to-number', ['feature-state', 'n'], 0];
@@ -1904,7 +1921,7 @@ export default async function compatCamera({page, mode}) {
                     call === 'zoom' ? {id: 's', type: 'raster', source: 'second', paint: {'raster-opacity': 0.01}} : {id: 's', type: 'fill', source: 'second', paint: {'fill-color': '#fff'}}, {id: 'i', type: 'symbol', source: 'p', layout: {'icon-image': 'i'}}]}});
             const load = new Promise(r => m.once('load', () => {
                 at.during = on; at.load = at.answered; at.set = at.once;
-                [at.left, at.right, at.second] = pixels();
+                [at.left, at.right, at.second] = picture();
                 r();
             }));
             const step = () => { if (!on) return; requestAnimationFrame(step); act(); };
