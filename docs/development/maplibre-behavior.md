@@ -848,6 +848,8 @@ The camera methods of the entry `@map-jr/map-jr-gl/maplibre-compat` (`jumpTo`, `
 
 As in MapLibre GL JS, `jumpTo`, `setCenter`, `setZoom`, `setBearing`, `setPitch`, `setPadding`, and `easeTo`, `flyTo` and `fitBounds` with `duration: 0` and without `around`, fire all the events of their move before they return, and the engine's later report of the same move fires no second `move`.
 
+As in MapLibre GL JS, the events of eases and jumps wait in one queue. A camera call in a listener of these events changes the camera at once, and its events fire after every listener has got the event that is firing: first the end events and the `moveend` of the ease that it replaces, then its own `movestart`. A listener that moves the map in every `movestart` or `moveend` therefore never ends, also when it ignores its own events with a variable that it sets back right after the call. The events of a gesture do not wait.
+
 As in MapLibre GL JS, an `easeTo`, `flyTo` or `fitBounds` that is called during a mouse drag does not stop the drag. The call fires `movestart` for the ease, and `zoomstart`, `rotatestart` and `pitchstart` for each axis that it changes. The end of the ease fires `moveend`, and the release of the pointer fires `dragend` and a second `moveend`.
 
 A release while the ease runs fires `dragend` and `moveend`, and the ease then ends with its own `moveend` and no second `movestart`.

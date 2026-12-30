@@ -594,6 +594,89 @@ export default async function besideMapLibre({page, mode}) {
             r.maplibre.bounds?.[0] === 1 && !Object.keys(r.compat).length && Object.keys(r.maplibre).length === 1, JSON.stringify(r));
         await page.unroute(png);
     }
+    // #5846: the events of eases and jumps wait in one queue. An ease that a listener starts, stops or replaces ends with its own `moveend`, the
+    // new one has its own `movestart` and its own `eventData`, and a listener that MapLibre GL JS runs a few times runs as often here.
+    {
+        const r = await beside(page, mode, async ({ready, wait, mine}) => {
+            const d = {duration: 50}, zero = {duration: 0}, busy = ms => { for (const t = performance.now(); performance.now() - t < ms;); };
+            const zoom = (o = d) => m => m.zoomTo(4, o, {tag: 'A'}), all = (o = d) => m => m.easeTo({center: [1, 2], zoom: 4, bearing: 10, pitch: 15, ...o}, {tag: 'A'});
+            const turn = (o = d) => m => m.rotateTo(40, o, {tag: 'B'}), pan = (o = d) => m => m.panTo([6, 2], o, {tag: 'C'}), jump = m => m.jumpTo({zoom: 5, pitch: 10}, {tag: 'J'}), stop = m => m.stop();
+            const guard = (is, o) => m => { if (!m[is]()) m.easeTo({zoom: 5, ...o}); };
+            // [the first call, the event whose listener makes the second call, that call, how often]
+            const cases = {
+                'zoom, turn in movestart': [zoom(), 'movestart', turn()], 'turn at once': [zoom(), 'movestart', turn(zero)], 'jump in movestart': [zoom(), 'movestart', jump], 'stop in movestart': [zoom(), 'movestart', stop],
+                'fly in zoomstart': [zoom(), 'zoomstart', m => m.flyTo({center: [4, 2], zoom: 5, ...d}, {tag: 'F'})], 'no eventData': [zoom(), 'movestart', m => m.rotateTo(40, d)],
+                'all, turn in rotatestart': [all(), 'rotatestart', turn()], 'pan in pitchstart': [all(), 'pitchstart', pan()], 'zoom in pitchstart': [all(), 'pitchstart', zoom()],
+                'turn in move': [zoom(), 'move', turn()], 'stop in move': [all(), 'move', stop], 'jump in move': [all(), 'move', jump],
+                'turn in zoomend': [all(), 'zoomend', turn()], 'turn in moveend': [zoom(), 'moveend', turn()], 'jump in moveend': [zoom(), 'moveend', jump],
+                'no duration, turn in movestart': [all(zero), 'movestart', turn()], 'no duration, turn in move': [all(zero), 'move', turn(zero)], 'no duration, stop in zoomstart': [all(zero), 'zoomstart', stop], 'animate false': [all({animate: false}), 'rotatestart', pan({animate: false})],
+                'jump, turn in movestart': [jump, 'movestart', turn()], 'jump, jump in move': [jump, 'move', m => m.jumpTo({bearing: 5}, {tag: 'K'})],
+                'two calls': [zoom(), 'movestart', m => { turn()(m); pan()(m); }], 'turn and stop': [zoom(), 'movestart', m => { turn()(m); m.stop(); }],
+                'in each movestart': [zoom(), 'movestart', (m, i) => m.easeTo({zoom: 3 + i / 10, bearing: i, ...d}), 4], noMoveStart: [zoom(), 'movestart', m => m.easeTo({bearing: 20, noMoveStart: true, ...d}), 9], easeId: [zoom(), 'movestart', m => m.easeTo({bearing: 20, easeId: 'x', ...d}), 9],
+                'isMoving() is true': [all(zero), 'movestart', guard('isMoving', zero), 9], 'isZooming() is true': [all({animate: false}), 'movestart', guard('isZooming', zero), 9],
+                // (The camera does not move with the ease that the listener of its `movestart` replaces, also in the worker renderer.)
+                'an ease in moveend that is replaced': [pan(), 'moveend', (m, i) => { if (i < 2) { m.once('movestart', () => { busy(30); turn()(m); }); zoom()(m); } }, 9],
+            };
+            const types = ['move', 'zoom', 'rotate', 'pitch'].flatMap(a => [a + 'start', a, a + 'end']), frame = /^(move|zoom|rotate|pitch)[A-Z]?$/, todo = mine(cases), out = {};
+            const run = async m => {
+                for (let c; (c = todo.shift());) {
+                    const [name, [first, on, then, times = 1]] = c, log = [], after = [];
+                    m.stop(); m.jumpTo({center: [0, 0], zoom: 3, bearing: 0, pitch: 0}); await wait(60);
+                    let n = 0;
+                    const act = () => { if (n < times) { n++; log.push('<'); then(m, n); log.push('>'); } }, hear = e => log.push(e.type + (e.tag ?? '')), last = e => after.push(e.type + (e.tag ?? ''));
+                    // (The listeners after the one that makes the call hear the same order.)
+                    for (const t of types) m.on(t, hear);
+                    m.on(on, act);
+                    for (const t of types) m.on(t, last);
+                    first(m); log.push('returned');
+                    for (let i = 0; i < 600 && m.isMoving(); i++) await wait(25);
+                    await wait(80);
+                    for (const t of types) { m.off(t, hear); m.off(t, last); }
+                    m.off(on, act);
+                    // (The number of frames differs from run to run: the events of the frames in a row are one entry.)
+                    const short = list => { const r = []; let set; for (const e of list) if (frame.test(e)) { if (!set) r.push(set = []); if (!set.includes(e)) set.push(e); } else { set = undefined; r.push(e); } return r.map(e => Array.isArray(e) ? e.join('+') : e).join(' '); };
+                    // (The place where a listener of `move` stops an ease depends on the time.)
+                    const view = [m.getCenter().lng, m.getCenter().lat, m.getZoom(), m.getBearing(), m.getPitch()].map(v => +v.toFixed(3) + 0), moving = [m.isMoving(), m.isZooming(), m.isRotating()].map(Number).join('');
+                    out[name] = [short(log), short(after), moving, on === 'move' && !name.startsWith('no duration') && !name.startsWith('jump,') ? '' : view.join()];
+                }
+            };
+            await Promise.all([run(await ready()), run(await ready()), run(await ready())]);
+            return out;
+        }, 3);
+        const wrong = Object.keys(r.maplibre).filter(k => JSON.stringify(r.maplibre[k]) !== JSON.stringify(r.compat[k]));
+        check(`[${mode}] maplibre-compat: a camera call in a listener of an ease or a jump fires its events after the end of that movement, with its own eventData (#5846)`,
+            Object.keys(r.maplibre).length === 29 && !wrong.length, typeof r.maplibre === 'string' || typeof r.compat === 'string' ? JSON.stringify(r) : JSON.stringify(wrong.slice(0, 4).map(k => [k, r.maplibre[k], r.compat[k]])));
+    }
+    // #5846: the events of a gesture do not wait, so a jump in the `moveend` of a drag fires its own `moveend` during the call. A page that
+    // ignores the `moveend` of its own jump with a variable would jump without end otherwise.
+    {
+        const seen = {};
+        for (const lib of ['ml', mode]) {
+            await page.evaluate(async lib => {
+                const L = lib === 'ml' ? await import('/ml/maplibre-gl.mjs') : await import('/dist/map-jr-gl-maplibre-compat.js');
+                if (lib === 'ml') L.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px;z-index:99'}));
+                const m = new L.Map({container: el, ...lib !== 'ml' && {renderer: lib}, attributionControl: false, center: [0, 0], zoom: 3, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}});
+                await new Promise(r => m.once('load', r));
+                const log = [];
+                let own = false;
+                m.on('moveend', () => { log.push(own); if (own || log.length > 9) return; own = true; m.jumpTo({center: [5, 5]}); own = false; });
+                window.dragged = {m, el, log};
+            }, lib);
+            await page.mouse.move(200, 150); await page.mouse.down();
+            for (let i = 1; i < 6; i++) await page.mouse.move(200 + 10 * i, 150);
+            await page.waitForTimeout(400); // (no inertia)
+            await page.mouse.up();
+            seen[lib] = await page.evaluate(async () => {
+                const {m, el, log} = window.dragged;
+                for (let i = 0; i < 400 && !log.length; i++) await new Promise(r => setTimeout(r, 25));
+                await new Promise(r => setTimeout(r, 100));
+                m.remove(); el.remove();
+                return log.join();
+            });
+        }
+        check(`[${mode}] maplibre-compat: a jump in the moveend of a drag fires its moveend during the call (#5846)`, seen.ml === 'false,true' && seen[mode] === seen.ml, JSON.stringify(seen));
+    }
 
     // #5484: a listener that calls `once` for its own type adds a function that hears the same event, so it runs each time.
     {
