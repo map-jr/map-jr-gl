@@ -3159,7 +3159,7 @@ export class Engine {
             for (const [key, t] of old.slice(0, over)) this.dropTile(key, t);
         }
 
-        const camera = `${tr.padding},${tr.lng},${tr.lat},${tr.zoom},${tr.bearing},${tr.pitch},${tr.roll},${Math.round(tr.elevation)},${this.exaggeration}`, cameraChanged = camera !== this.lastCamera;
+        const camera = `${tr.padding},${tr.lng},${tr.lat},${tr.zoom},${tr.bearing},${tr.pitch},${tr.roll},${tr.fov},${Math.round(tr.elevation)},${this.exaggeration}`, cameraChanged = camera !== this.lastCamera;
         // (The first camera of the map is not a movement: a map that starts is at rest, and the wait for a camera that
         // has just stopped would hold up the first `idle` by a fifth of a second, #436.)
         // (Nor is a new height of the ground under the camera, which comes with the elevation data of 3D terrain and not
