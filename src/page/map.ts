@@ -2636,13 +2636,21 @@ export class Map {
         };
         return {
             ...spec, id, setData: (data: unknown) => this.setGeoJSON(id, data),
-            // (A URL: the answer that the map keeps for the source, and a request only when it has none for this URL.)
-            // (The source object of the map now: `setData` can have replaced it with a copy, #857.)
+            // (A URL: the answer to the request of the map, or its error, and a request only when the map makes none. Data that is
+            // set during the wait takes the place of that answer, as in MapLibre GL JS, #5851.)
             getData: async () => {
-                const now = this.rawStyle?.sources[id] ?? spec;
-                if (typeof now.data !== 'string') return now.data;
-                const url = absolute(now.data, baseOf(now, this.styleBase));
-                return kept(now, url) ?? this.geoJSONOf(url);
+                for (;;) {
+                    // (The source object of the map now: `setData` can have replaced it with a copy, #857.)
+                    const source = () => this.rawStyle?.sources[id] ?? spec;
+                    // (The style asks for a new source in a microtask, or after the code of its projection has loaded, as in `updateGeoJSON`.)
+                    if (typeof source().data === 'string') { await null; await projectionWait(this.projectionType); }
+                    const now = source(), {data} = now;
+                    if (typeof data !== 'string') return data;
+                    const url = absolute(data, baseOf(now, this.styleBase)), request = asked(now, url) ?? this.geoJSONOf(url);
+                    try { await request; } catch { /* (the caller gets the error below) */ }
+                    const next = this.rawStyle?.sources[id];
+                    if (!next || next === now && next.data === data && (asked(now, url) ?? request) === request) return request;
+                }
             },
             updateData: (diff: GeoJSONDiff) => this.updateGeoJSON(id, diff),
             // The cluster methods give promises, as in MapLibre. The page makes its own copy of the cluster index for them.
