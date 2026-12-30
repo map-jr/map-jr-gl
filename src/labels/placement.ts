@@ -148,6 +148,8 @@ export interface Placed {
     east?: number;
     /** For text that follows its line: its size without the perspective ratio, to lay it along the line again in each frame (see `moveLabel`). */
     follow?: number;
+    /** For a symbol of a layer whose `text-size` or `icon-size` depends on the zoom: what gives it the size of each frame (see `moveLabel`, #5857). */
+    grows?: Grows;
     /** On the copy that is drawn: the `view` of `moveLabel` for which its text along a line was laid out. */
     view?: number;
     opacity: number;
@@ -159,6 +161,29 @@ export interface Placed {
     boxes?: number[][];
     iconBox?: number[];
 }
+
+/** The `text-size` and the `icon-size` of the layer `L` at the zoom of the last `at`, for the labels of a tile of the zoom `z`. */
+class Sizes {
+    private zoom = NaN; private t = 0; private ti = 0; private px = 0; private ipx = 0;
+    constructor(private L: CompiledLayer, private z: number) {}
+    /** (The zoom is the same for all labels of a frame, so the expressions run once for each frame.) */
+    at(zoom: number) {
+        const {size, iconSize} = this.L.p;
+        // (How far each size for each feature is from the zoom of the tile to the next zoom: see `sizeT`.)
+        if (zoom !== this.zoom) { this.zoom = zoom; this.t = sizeT(size, this.z, zoom); this.ti = sizeT(iconSize, this.z, zoom); if (!size.dd) this.px = size.eval(zoom); if (!iconSize.dd) this.ipx = iconSize.eval(zoom); }
+        return this;
+    }
+    // (A size that is the same for the layer is found at the zoom of the map. A size for each feature is known at two levels only, and is mixed between them.)
+    text(l: LabelSrc): number { return (this.L.p.size.dd ? l.size0 + (l.size1 - l.size0) * this.t : this.px) || NO_SIZE; }
+    icon(l: LabelSrc): number { const ic = l.icon; return !ic ? 0 : this.L.p.iconSize.dd ? ic.size + (ic.size1 - ic.size) * this.ti : this.ipx; }
+}
+/**
+ * `px` and `sz` are the `text-size` and the `icon-size` of the placement. `still` is the part of the shift to an anchor of a list that is
+ * `text-padding` and does not grow, in the axes and the pixels of `Placed.lay`. `fit` is for an icon that does not grow evenly, because
+ * `icon-text-fit` fits it or its size was 0: its place from its anchor before it turns, its size and its `k`, for text that is `r` times as
+ * large and an `icon-size` of `sz`, with the perspective of the placement.
+ */
+interface Grows { sizes: Sizes; px: number; sz: number; still: [number, number]; fit?: (r: number, sz: number) => IconSpot & {k: number} }
 
 /**
  * Whether a label whose anchor is at the distance `depth` from the camera is too far away to be drawn. On a tilted map
@@ -378,6 +403,7 @@ function mercOf(tr: Transform, it: RenderItem<unknown>, x: number, y: number, an
  * `now` has the `text-translate` and the `icon-translate` of the layer in this frame, each with its anchor. Each moves what is
  * drawn by its offset at the camera of this frame, also in a transition, as MapLibre GL JS applies them when it draws (#5662). The
  * boxes for collisions keep the translate of the placement until the next one, as in MapLibre GL JS (#2478).
+ * A size that depends on the zoom is the one at the zoom of this frame (`evaluateSizeForZoom` in MapLibre GL JS, #5857).
  * Returns whether the copy is turned.
  */
 export function moveLabel(tr: Transform, p: Placed, d: Placed, ax: number, ay: number, depth: number, turn: number, turned: boolean, now: (unknown[] | undefined)[] = [], F?: LineLists, view?: number): boolean {
@@ -387,14 +413,17 @@ export function moveLabel(tr: Transform, p: Placed, d: Placed, ax: number, ay: n
     const grounds = p.follow || p.lay || p.icon?.lay;
     if (view !== undefined && grounds && d.view === view) return turned;
     const grow = perspective(tr, depth) / ratioAt(p.cam, p.depth);
+    // (`r` and `ri`: how many times as large the style makes the text and the icon now. `fitted`: the icon where it does not grow evenly.)
+    const G = p.grows, sizes = G?.sizes.at(tr.zoom), r = G ? sizes!.text(p.src) / G.px : 1, sz = G ? sizes!.icon(p.src) : 0, ri = G && !G.fit && G.sz ? sz / G.sz : 1;
+    const fitted = G?.fit && (r !== 1 || sz !== G.sz) ? G.fit(r, sz) : undefined, sx0 = G ? G.still[0] * (1 - r) : 0, sy0 = G ? G.still[1] * (1 - r) : 0;
     // (Text that `text-translate` moved takes the perspective at its translated anchor, with the translate of this frame,
     // as at its placement (see `tdepth`): `td` and `pd` are its distances from the camera now and when placed.)
     // (One projection of the translated anchor gives that distance and the offset of the translate, `tx` and `ty`.)
     const m = movedAnchor(tr, p.tile, p.src, p.tt && (now[0] ?? p.tt)), tx = m ? m[0] - ax : 0, ty = m ? m[1] - ay : 0, hidden = !!m && m[2] <= 0;
     let td = depth, pd = p.depth, tg = grow;
     if (p.tdepth !== undefined || !p.follow && m) { td = m ? m[2] : depth; pd = p.tdepth ?? pd; tg = perspective(tr, td) / ratioAt(p.cam, pd); }
-    const far = td > 0 ? pd / td : 1, k = p.fixedSize ? p.ground ? far : 1
-        : p.ground ? flatSize(tr, td) / flatSize(tr, pd) * far : tg;
+    const far = td > 0 ? pd / td : 1, k = r * (p.fixedSize ? p.ground ? far : 1
+        : p.ground ? flatSize(tr, td) / flatSize(tr, pd) * far : tg);
     d.size = p.size * k;
     // (`st`: the turn on the screen, which is the turn of the line for a label along a line, and of the east at a point. A frame on the ground turns
     // by the turn of the map, `turn`.)
@@ -404,7 +433,7 @@ export function moveLabel(tr: Transform, p: Placed, d: Placed, ax: number, ay: n
     // (The places of the glyphs of text along a line keep the ratio, also where the glyphs are drawn at another size:
     // on the ground, and in a layer with `icon-offset`. Each glyph keeps its start point near its place, a fraction
     // of a pixel off until the next placement.)
-    const kc = p.curve ? p.ground ? far / tg : tg : k;
+    const kc = p.curve ? r * (p.ground ? far / tg : tg) : k;
     const turns = !!(st || turn), rotate = turns && (!p.src.upright || (!p.shaped && !!p.icon && !p.src.icon!.upright));
     // (`own`: whether the icon turns. It turns by its own alignment, which can differ from that of its text (#5649). In a layer whose text or
     // glyphs are upright on a line it does not turn with the line, but one with `icon-pitch-alignment: map` turns with the map, as at its placement.)
@@ -417,6 +446,7 @@ export function moveLabel(tr: Transform, p: Placed, d: Placed, ax: number, ay: n
     // as at its placement: `o` is the factor of that shift, and `k` of another offset.)
     const shifted = p.fixedSize && p.anchor, o = shifted ? k * tg : k, os = rotate ? ss * o : 0, oc = rotate ? sc * o : o;
     d.x = ax + ox * oc - oy * os + tx; d.y = ay + ox * os + oy * oc + ty; d.angle = p.angle + (rotate ? st : 0);
+    if (sx0 || sy0) { const e = perspective(tr, td), c = Math.cos(d.angle) * e, s = Math.sin(d.angle) * e; d.x += sx0 * c - sy0 * s; d.y += sx0 * s + sy0 * c; }
     // (Text and an icon on the ground, as `placing` puts them there. A map without a tilt has no frames, but one that was tilted at the
     // placement keeps them until the next one. `near`: the shift to an anchor of a list has the perspective ratio of the screen, see `dk`.)
     const tilted = !!(tr.pitch || tr.globeness), near = tilted ? 0.5 + 0.5 * tr.cameraDistance / depth : 1, north = -tr.turn * Math.PI / 180;
@@ -429,15 +459,15 @@ export function moveLabel(tr: Transform, p: Placed, d: Placed, ax: number, ay: n
     if (lay) {
         textX = ax + tx; textY = ay + ty; textAngle = p.src.rotate - (p.src.upright ? north : 0);
         const g = flatSize(tr, td), s = p.anchor ? near : g, f = textFrame = frameHere(px, py, textX, textY, textAngle);
-        const [frame, x, y] = frameAt(f, lay[0] * s, lay[1] * s), u = p.fixedSize && !p.anchor ? g : 1;
-        d.x = ax + tx + x / u; d.y = ay + ty + y / u; d.frame = frame; d.angle = Math.atan2(frame[1], frame[0]); d.size = p.fixedSize ? p.size : p.size * g / lay[2];
+        const [frame, x, y] = frameAt(f, (lay[0] * r + sx0) * s, (lay[1] * r + sy0) * s), u = p.fixedSize && !p.anchor ? g : 1;
+        d.x = ax + tx + x / u; d.y = ay + ty + y / u; d.frame = frame; d.angle = Math.atan2(frame[1], frame[0]); d.size = p.size * r * (p.fixedSize ? 1 : g / lay[2]);
     } else if (p.lay) d.frame = undefined;
     const curve = p.curve, ground = p.ground, dc = d.curve, dg = d.ground, sh = p.shaped;
     // (Text that follows its line: its size and the shape of its glyphs as at a placement in this frame. Where the text
     // does not fit its line in this frame, or a glyph is behind the horizon, the copy has no text in this frame, as MapLibre
     // GL JS hides the glyphs (`updateLineLabels`, `notEnoughRoom`; #3994). Its icon stays.)
     const persp = perspective(tr, depth), l = p.src, flat = !!(tr.pitch || tr.globeness) && l.flat, fit = flat ? persp * (p.fixedSize ? 1 : flatSize(tr, depth)) : p.fixedSize ? 1 / persp : 1;
-    const size = (p.follow ?? 0) * persp, s = size / EM;
+    const size = (p.follow ?? 0) * r * persp, s = size / EM;
     const it = F?.it;
     if (it) { it.id = p.tile; it.scale = tr.tileScale(p.tile.z); }
     const along = p.follow && F && sh, c = along ? followLine(tr, it as RenderItem<unknown>, l, sh, s, ax, ay, Math.max(0, sh.width * s), flat ? s / persp / persp : 0, fit, !!p.glyphsUp, F, 0) : null;
@@ -472,19 +502,23 @@ export function moveLabel(tr: Transform, p: Placed, d: Placed, ax: number, ay: n
         const ig = di <= 0 || hidden && !p.icon.tt ? 0 : ilay ? (p.icon.fixedSize ? 1 : flatSize(tr, di)) / ilay[5] : p.icon.fixedSize ? 1 : ir;
         const mx = !p.icon.tt ? tx : im ? im[0] - ax : 0, my = !p.icon.tt ? ty : im ? im[1] - ay : 0;
         // (An icon that moves with its text goes with the shift of the text, and its own offset has the size and the turn of the icon.)
-        const follows = !p.icon.tt, ic = own ? ca : 1, is = own ? sa : 0, ex = (follows ? ix - ox : ix) * ig, ey = (follows ? iy - oy : iy) * ig, sx = follows ? d.x - ax - tx : 0, sy = follows ? d.y - ay - ty : 0;
+        const pc = fitted ? Math.cos(p.icon.angle) : 0, ps = fitted ? Math.sin(p.icon.angle) : 0, gr = ig * ri;
+        const follows = !p.icon.tt, ic = own ? ca : 1, is = own ? sa : 0, ex = (fitted ? fitted.ix * pc - fitted.iy * ps : follows ? ix - ox : ix) * gr, ey = (fitted ? fitted.ix * ps + fitted.iy * pc : follows ? iy - oy : iy) * gr, sx = follows ? d.x - ax - tx : 0, sy = follows ? d.y - ay - ty : 0;
         d.icon.x = ax + ex * ic - ey * is + sx + mx; d.icon.y = ay + ex * is + ey * ic + sy + my; d.icon.angle = p.icon.angle + (own ? st : 0);
         if (ilay) {
             const iq = follows ? tq : im && translatedTile(tr, p.tile, p.src, by!), qx = iq ? iq[0] : p.src.x, qy = iq ? iq[1] : p.src.y, a = ilay[0] - (p.src.icon!.upright ? north : 0), g = p.icon.fixedSize ? 1 : flatSize(tr, di);
             const back = a - p.src.rotate + (p.src.upright ? north : 0), c = Math.cos(back) * near, s = Math.sin(back) * near;
-            const u = ilay[1] * c + ilay[2] * s + ilay[3] * g, v = ilay[2] * c - ilay[1] * s + ilay[4] * g;
+            const hx = ilay[1] * r + (ilay[1] && sx0), hy = ilay[2] * r + (ilay[2] && sy0), u = hx * c + hy * s + (fitted ? fitted.ix / ilay[5] : ilay[3] * ri) * g, v = hy * c - hx * s + (fitted ? fitted.iy / ilay[5] : ilay[4] * ri) * g;
             // (On the globe the icon is drawn between its corners, which are made from `merc` and `depth`: see `groundCorners`.)
             if (tr.globeness) { d.icon.merc = mercOf(tr, on!, qx, qy, a, u, v); d.icon.depth = di; }
             else { const same = !!textFrame && qx === px && qy === py && ax + mx === textX && ay + my === textY && a === textAngle, [frame, x, y] = frameAt(same ? textFrame! : frameHere(qx, qy, ax + mx, ay + my, a), u, v); d.icon.x = ax + mx + x; d.icon.y = ay + my + y; d.icon.frame = frame; d.icon.angle = Math.atan2(frame[1], frame[0]); }
         } else if (p.icon.lay) d.icon.frame = undefined;
-        d.icon.w = p.icon.w * ig; d.icon.h = p.icon.h * ig;
+        d.icon.w = (fitted ? fitted.iw : p.icon.w) * gr; d.icon.h = (fitted ? fitted.ih : p.icon.h) * gr;
+        // (Only for a size by zoom: the width of the halo of an icon follows its size, see `PlacedIcon.k`.)
+        if (G) d.icon.k = (fitted ? fitted.k : p.icon.k) * gr;
+        if (fitted) { d.icon.gx = fitted.gx; d.icon.gy = fitted.gy; }
         // (A stretched icon: the odd entries of its pairs are screen pixels.)
-        stretch(p.icon.gx, d.icon.gx, ig); stretch(p.icon.gy, d.icon.gy, ig);
+        stretch(fitted ? fitted.gx : p.icon.gx, d.icon.gx, gr); stretch(fitted ? fitted.gy : p.icon.gy, d.icon.gy, gr);
     }
     return any;
 }
@@ -1343,8 +1377,7 @@ export function* placing(
             runs = single(runs).sort((a, b) => { const p = order.get(a.labels[0])!, q = order.get(b.labels[0])!; return p[0] - q[0] || -byY(a.labels[0], b.labels[0]); });
         }
         for (const {it, labels, no: itemNo, of} of runs) {
-            // (How far each size for each feature is from the zoom of the tile to the next zoom: see `sizeT`.)
-            const tz = it.tile.z ?? it.id.z, t = sizeT(L.p.size, tz, tr.zoom), ti = sizeT(L.p.iconSize, tz, tr.zoom);
+            const tz = it.tile.z ?? it.id.z, sizes = new Sizes(L, tz).at(tr.zoom), zoomed = L.p.size.zoom || L.p.iconSize.zoom;
             // As in MapLibre GL JS (`layoutTextSize`, `layoutIconSize`), the collision boxes have the size at the zoom of the tile plus
             // 1: each is this many times the drawn one, with its offset from the anchor (#5464).
             // (For a `text-size` of the zoom alone, MapLibre GL JS also draws the text no larger than that size
@@ -1389,8 +1422,6 @@ export function* placing(
                 }
                 // (A label that 3D terrain hides is placed and keeps its room, as in MapLibre GL JS: each frame draws it faint or
                 // leaves it out by how much of it the ground hides (see `Transform.seen` and the frame of engine.ts, #4588).)
-                // (A size that is the same for the layer is found at the zoom of the map. A size for each feature is known at
-                // two levels only, and is mixed between them.)
                 // On a tilted map, labels and icons far from the camera are smaller and near ones are larger, by half of what
                 // the perspective does to the map itself (as in MapLibre). On the globe this is so also at pitch 0 (#2201).
                 const ratio = 0.5 + 0.5 * tr.cameraDistance / depth;
@@ -1414,7 +1445,7 @@ export function* placing(
                 const bturn = line || !turns ? 0 : east;
                 // (Text that lies on the ground has its size on the ground: see `flatSize`.)
                 // (`scaleFactor` of the description scales the text and the icon of every layer: `tr.symbolScale`, #4105.)
-                const px = (L.p.size.dd ? l.size0 + (l.size1 - l.size0) * t : L.p.size.eval(tr.zoom)) || NO_SIZE;
+                const px = sizes.text(l);
                 let size = px * tk * tr.symbolScale, s = size / EM;
                 const K = L.p.size.dd ? (l.size1 || NO_SIZE) / px : tgrown;
                 const alpha = L.p.opacity.dd ? 1 : L.p.opacity.eval(tr.zoom);
@@ -1473,7 +1504,7 @@ export function* placing(
                         // (Its boxes go into the grid after its icon is placed: as in MapLibre, an icon is not blocked by its own text.)
                         bentBoxes = !curved || l.ignore || twin ? NO_CIRCLES : curved.boxes;
                         const key = labelKey(L.id, l, it.id, true);
-                        if (curved) bent = {x: ax + mx, y: ay + my, angle: 0, size: (curved.ground ? size / persp / persp : size) * fit, shaped, src: l, curve: curved.curve, glyphsUp: up || undefined, ground: curved.ground, second: curved.second, behind: behind || undefined, key, layer: L.id, tile: it.id, ax, ay, depth, cam: camOf(tr), line: lineAngle, follow: size / persp, opacity: 1, alpha, fixedSize: L.fixedSize || undefined, tt, move: tm, boxes: twin ? twin.boxes : curved.boxes};
+                        if (curved) bent = {x: ax + mx, y: ay + my, angle: 0, size: (curved.ground ? size / persp / persp : size) * fit, shaped, src: l, curve: curved.curve, glyphsUp: up || undefined, ground: curved.ground, second: curved.second, behind: behind || undefined, key, layer: L.id, tile: it.id, ax, ay, depth, cam: camOf(tr), line: lineAngle, follow: size / persp, opacity: 1, alpha, fixedSize: L.fixedSize || undefined, tt, move: tm, boxes: twin ? twin.boxes : curved.boxes, grows: zoomed ? {sizes, px, sz: 0, still: NO_MOVE} : undefined};
                         // (No icon: the text is all. With an icon, the icon is found below, as for other text.)
                         if (!meta) { if (shaper.commit?.(shaped!) === false) continue; for (let i = 0; i < bentBoxes.length; i++) grid.insertBox(bentBoxes[i], !!l.overlap); if (!of) twins?.set(l, {i: -1, boxes: bent!.boxes, icon: null}); out.push(bent!); continue; }
                     } else if (behind) continue;
@@ -1559,7 +1590,7 @@ export function* placing(
                 const pinned = anchors.length > 0 && line && !!ic && !ic.upright;
                 const fgk = igk / tk, fk = ip / tk;
                 // (An icon that is fitted to text has the size of its box here, with the perspective ratio. It is drawn at the size that is set below.)
-                const sz = ic ? (L.p.iconSize.dd ? ic.size + (ic.size1 - ic.size) * ti : L.p.iconSize.eval(tr.zoom)) : 0, isize = sz * (hasText && ic?.fit !== 'none' ? ip : L.fixedSize ? 1 : iflat ? igk : ip) * tr.symbolScale;
+                const sz = ic ? sizes.icon(l) : 0, isize = sz * (hasText && ic?.fit !== 'none' ? ip : L.fixedSize ? 1 : iflat ? igk : ip) * tr.symbolScale;
                 // Where the icon goes and its size: see `iconAt`, which reads the label from `S`.
                 const move = ic && iconMoves ? translateAt(tr, it.id, l, ax, ay, itt) : NO_MOVE;
                 if (ic) { S.it = it; S.l = l; S.meta = meta!; S.ax = ax; S.ay = ay; S.move = move; S.depth = idep; S.q = iq; S.lift = lift; S.isize = isize; S.sz = sz || 1; S.centered = anchors.length > 0; S.gpad = gpad; S.unit = unit; }
@@ -1627,7 +1658,7 @@ export function* placing(
                 if (dropped && !(rejected && ic && ic.fit === 'none')) continue;
                 if (!textBox) { w = hw; h = hh; }
 
-                let icon: PlacedIcon | undefined, lay: number[] | undefined, iconBox: Box | null = null;
+                let refit: Grows['fit'], icon: PlacedIcon | undefined, lay: number[] | undefined, iconBox: Box | null = null;
                 // As in MapLibre GL JS, an icon that is fitted to text has its own size where the feature has no text. In a layer
                 // with `text-variable-anchor` (or `text-variable-anchor-offset`) MapLibre GL JS places that icon and does not
                 // draw it where another feature of the layer has text in the tile, because it moves the icons of the tile with the
@@ -1704,7 +1735,7 @@ export function* placing(
                         // (At an anchor of `text-variable-anchor`, `icon-translate` moves the box of a fitted icon and not the drawn icon, which
                         // stays around its text with `text-translate`, as in MapLibre GL JS (`updateVariableAnchorsForBucket`, #5547).)
                         const follows = fitted && list && !pinned, gs = L.fixedSize ? 1 : iflat ? igk : ip;
-                        let hx = 0, hy = 0, back = up ? Math.PI / 2 : 0;
+                        let hx = 0, hy = 0, back = up ? Math.PI / 2 : 0, fu = 0;
                         if (fitted) {
                             // The icon is fitted to the size that the text has in its layout, times `u` for the size of the icon (`tk`: that of the text).
                             // MapLibre GL JS draws it so whether the text and the icon lie on the ground or face the screen.
@@ -1712,6 +1743,7 @@ export function* placing(
                             // JS fits it to the `text-size` at the next zoom level of the tile (`layoutTextSize` in `fitIconToText`): #5724.)
                             const u = gs / tk, tw = w * u, th = h * u;
                             let v = u;
+                            fu = u;
                             S.isize = sz * gs * tr.symbolScale;
                             if (list) {
                                 // (On the ground the shift to the anchor has the perspective ratio of the screen, as that of the text: see `dk`. An icon that
@@ -1724,6 +1756,11 @@ export function* placing(
                             // (The usual icon has the place of its collision box.)
                             spot = !onGround && !list && !over && K === 1 && gs === ip ? S.spot : laidOut(S, fit, back, sx * v, sy * v, up ? th : tw, up ? tw : th);
                             drawn = turnTo(S, angle, ga, spot.ix, spot.iy, spot.iw, spot.ih, iflat);
+                        }
+                        // (See `Grows.fit`. The place is from the anchor, or from the shifted text at an anchor of a list.)
+                        if (zoomed && (ic.fit !== 'none' || !sz)) {
+                            const F = Object.assign(new IconInput(tr, north), S, {ax: 0, ay: 0, move: NO_MOVE}), e = gs * tr.symbolScale, cx = list ? 0 : sx * fu, cy = list ? 0 : sy * fu, tw = (up ? h : w) * fu, th = (up ? w : h) * fu, turned = back;
+                            refit = (r, sz) => { F.isize = sz * e; F.sz = sz || 1; return {...laidOut(F, fit, turned, cx * r, cy * r, tw * r, th * r), k: F.isize / meta.pixelRatio}; };
                         }
                         // (See `PlacedIcon.lay`. Columns of text do not lie on the ground, so their icon waits for the next placement too.)
                         if (ic.flat && !(up && l.flat)) { const k = iflat ? ratio : 0, c = Math.cos(back) * k, sn = Math.sin(back) * k; lay = [ga + (ic.upright ? north : 0), hx, hy, (spot.ix - S.ax - S.move[0] - hx * c - hy * sn) / gs, (spot.iy - S.ay - S.move[1] - hy * c + hx * sn) / gs, gs]; }
@@ -1743,13 +1780,20 @@ export function* placing(
                 // (The glyphs of a label that shows its text take their places in the atlas now: see `Shaper.commit`.)
                 if ((bent || textBox) && shaper.commit?.(shaped!) === false) continue;
                 if (!of && (bent || textBox || icon)) twins?.set(l, {i: chosen, boxes: bent ? bent.boxes : textBox ? [textBox] : undefined, icon: iconBox});
-                if (bent) { bent.key = ownKey(key); bent.icon = icon; bent.iconBox = iconBox ?? undefined; for (let i = 0; i < bentBoxes.length; i++) grid.insertBox(bentBoxes[i], !!l.overlap); if (iconBox && !of && !l.icon!.ignore) grid.insertBox(iconBox, !!l.icon!.overlap); out.push(bent); continue; }
+                let grows: Grows | undefined;
+                if (zoomed) {
+                    // (`text-padding` in the shift to an anchor of a list, turned back as the candidates are: see `variableAnchors`.)
+                    const pad = anchor ? l.padding * (Math.abs(Math.cos(l.rotate)) + Math.abs(Math.sin(l.rotate))) : 0, still: [number, number] = [side(anchor ?? '', pad, false), side(anchor ?? '', pad, true)];
+                    if (pad) turnAll(still, 1, -l.rotate);
+                    grows = {sizes, px, sz, still, fit: refit};
+                }
+                if (bent) { bent.grows = grows; bent.key = ownKey(key); bent.icon = icon; bent.iconBox = iconBox ?? undefined; for (let i = 0; i < bentBoxes.length; i++) grid.insertBox(bentBoxes[i], !!l.overlap); if (iconBox && !of && !l.icon!.ignore) grid.insertBox(iconBox, !!l.icon!.overlap); out.push(bent); continue; }
                 if (unseen) { if (iconBox && !of && !l.icon!.ignore) grid.insertBox(iconBox, !!l.icon!.overlap); continue; }
                 if (!textBox && !icon) continue;
                 if (textBox && !l.ignore && !twin) grid.insertBox(textBox, !!l.overlap);
                 if (iconBox && !of && !l.icon!.ignore) grid.insertBox(iconBox, !!l.icon!.overlap);
                 if (textBox && !line) seen.add(l.text, ax, ay, itemNo);
-                out.push({x: tx, y: ty, angle: textAngle, frame, size, shaped: textBox ? shaped : null, src: l, icon, key: ownKey(key), layer: L.id, tile: it.id, ax, ay, depth, cam: camOf(tr), tdepth: tq && textBox ? td : undefined, lay: textBox && l.flat && chosen < vstart ? [gcand[chosen * 2] / tk, gcand[chosen * 2 + 1] / tk, tk] : undefined, line: line ? lineAngle : undefined, glyphsUp: line && glyphsUp || undefined, east: !line && (textBox && turns || ic && !ic.upright && !iflat) ? turns && !tq ? east : eastAngle(tr, it.id, l.x, l.y, lift) : undefined, opacity: 1, justify, alpha, anchor, fixedSize: fixed || undefined, tt: textBox ? tt : undefined, move: textBox ? m : undefined, boxes: textBox ? [textBox] : undefined, iconBox: iconBox ?? undefined});
+                out.push({x: tx, y: ty, angle: textAngle, frame, size, shaped: textBox ? shaped : null, src: l, icon, key: ownKey(key), layer: L.id, tile: it.id, ax, ay, depth, cam: camOf(tr), tdepth: tq && textBox ? td : undefined, lay: textBox && l.flat && chosen < vstart ? [gcand[chosen * 2] / tk, gcand[chosen * 2 + 1] / tk, tk] : undefined, line: line ? lineAngle : undefined, glyphsUp: line && glyphsUp || undefined, east: !line && (textBox && turns || ic && !ic.upright && !iflat) ? turns && !tq ? east : eastAngle(tr, it.id, l.x, l.y, lift) : undefined, opacity: 1, justify, alpha, anchor, fixedSize: fixed || undefined, tt: textBox ? tt : undefined, move: textBox ? m : undefined, boxes: textBox ? [textBox] : undefined, iconBox: iconBox ?? undefined, grows});
             }
         }
         room?.();
