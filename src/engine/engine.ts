@@ -1,7 +1,7 @@
 import {heightsChanged} from '../geo/geo.ts';
 import {EngineTransform as Transform} from '../geo/engine-transform.ts';
 import {aboveSeaLevel, EXTENT, MIN_TILE_SIZE, TILE_SIZE, bezier, flatName, flats, globeStops, groundHeight, clamp, demLevel, keepSize, projectionOf, tileOrder, type HeightGrid, type LngLatLike, type TileID} from '../geo/geo.ts';
-import {compileFor, geo, IMAGE_OR, mergeFeatureState, parseColor, pickImage, sizeT, warnOnce, type Feature, type MapStates} from '../style/expr.ts';
+import {compileFor, geo, IMAGE_IN_TEXT, IMAGE_OR, mergeFeatureState, parseColor, pickImage, sizeT, warnOnce, type Feature, type MapStates} from '../style/expr.ts';
 import {VARIANT, variantName} from '../style/markers.ts';
 import {layerRules} from './rules.ts';
 import {EASINGS, compileLayer, compileLight, lightTransition, transition, type EasingName, type LayerAnimation, isGeometrySource, screenTranslate, mapTranslate, loadSprite, tileURL, promoteIds, geometrySeeds, mltSources, type CompiledLayer, type FontSource, type ResolvedStyle, type Sprite, type SpriteIcon} from '../style/style.ts';
@@ -290,7 +290,7 @@ const PLACE_SLICE = 2;
  * are what its result brings, `until` is the end of the slice of this frame, and `cost` is the time of its slices so far.
  * `again` places in one piece with the same arguments.
  */
-type PlaceJob = {run: Generator<void, Placed[]>; again: (shaper: Shaper) => Placed[]; camera: string; layers: CompiledLayer[]; glyphGen: number; angle: number; fade: number; until: number; cost: number; waited: boolean; /** The tiles of `Engine.reloaded` at its start. */ reloaded: Map<string, {was: GLTile['labels']}>; /** The boxes that collisions rejected, for `showCollisionBoxes` (see `placing`). */ rejected?: Rejected[]};
+type PlaceJob = {run: Generator<void, Placed[]>; again: (shaper: Shaper) => Placed[]; camera: string; layers: CompiledLayer[]; glyphGen: number; angle: number; fade: number; until: number; cost: number; waited: boolean; /** The tiles of `Engine.reloaded` at its start. */ reloaded: Map<string, {was: GLTile['labels']}>; /** The boxes that collisions rejected, for `showCollisionBoxes` (see `placing`). */ rejected?: Rejected[]; /** `Engine.ghost` at its start. */ ghost?: (name: string) => boolean};
 /**
  * Says whether the labels are placed again in this frame. `now` and `last` are the times of this frame and of the last
  * placement, and `cost` is how long the last placement took, all in milliseconds. While the camera moves, the time
@@ -1076,10 +1076,24 @@ export class Engine {
      */
     /** The `turn` of the last whole style that the page sent (see `imagemissing`). */
     private styleTurn?: number;
+    /**
+     * For each source, the values of its layers that name images, and the `tilesVersion` when a style last changed them or
+     * the data: a tile whose build began before that can name images of an older style. (A new filter in each frame changes
+     * neither, so the images of the labels that it shows are asked for while the tiles still wait for a build.)
+     */
+    private naming = new Map<string, {text: string; at: number}>();
 
     private setStyle(style: ResolvedStyle, reload: boolean, data?: Record<string, unknown>, instant?: boolean, json?: Record<string, string>) {
         // (A new style can have an image that the style before did not have: the engine asks the page again, #628.)
-        if (reload) this.missing.clear();
+        if (reload) {
+            this.missing.clear();
+            const texts = new Map<string, string>(), at = ++this.tilesVersion;
+            for (const {source, layout, paint} of style.layers) if (source) texts.set(source, (texts.get(source) ?? '') + JSON.stringify([layout?.['icon-image'], layout?.['text-field'], paint?.['fill-pattern'], paint?.['line-pattern'], paint?.['fill-extrusion-pattern']]));
+            for (const source in style.sources) {
+                const text = texts.get(source) ?? '', was = this.naming.get(source);
+                if (was?.text !== text || data && source in data) this.naming.set(source, {text, at});
+            }
+        }
         // (The record of the changes of feature state of a source goes with the source.)
         for (const id of this.stateLog.keys()) if (!style.sources[id]) { this.stateLog.delete(id); this.stateParts.delete(id); }
         // A source that the new style removes or replaces drops its values of setSourceTileLodParams, as in MapLibre GL JS (#1059).
@@ -1405,7 +1419,8 @@ export class Engine {
     /** The slots of each SVG template (see the command `templates`). */
     private slots: Record<string, string[]> = {};
     /** An image for a pattern: the name of a template with `params` names one of its variants (see `variantName`). */
-    private pattern = (name: string) => this.icon(name.includes(VARIANT) ? name.split(IMAGE_OR).map(n => variantName(n, this.slots)).join(IMAGE_OR) : name);
+    private pattern = (name: string) => this.icon(this.patternName(name));
+    private patternName(name: string) { return name.includes(VARIANT) ? name.split(IMAGE_OR).map(n => variantName(n, this.slots)).join(IMAGE_OR) : name; }
 
     /**
      * Asks the page for the images of a tile that the map does not have, when the tile arrives. The page then makes them
@@ -1442,6 +1457,32 @@ export class Engine {
     private quiet = false;
     /** A tile that was built for the rules before the present ones, or waits for a build: its icons name the images of the style before. */
     private outdated = (key: string, t: TileState, building = false) => !!(t.stale || t.stateStale || !building && t.rebuilding) || t.rules !== this.sourceSigs.get(key.slice(0, key.lastIndexOf('|')))?.[1];
+    /** While a frame places and draws old labels: whether no tile of the present style and no layer names this image. It is not asked for (#5824). */
+    private ghost?: (name: string) => boolean;
+    /**
+     * Makes `ghost`, or none when no tile waits for its build with a new style. With `always` it is made in any case, for
+     * the labels that fade out after their tile has gone. (The names are collected only when an image is missing.)
+     */
+    private ghosts(always = false) {
+        const now: GLTile[] = [];
+        for (const [key, t] of this.tiles) if (t.gl) { if (t.began! < this.naming.get(key.slice(0, key.lastIndexOf('|')))?.at! && this.outdated(key, t)) always = true; else now.push(t.gl); }
+        if (!always) return;
+        let names: Set<string> | undefined;
+        const add = (n?: string) => { if (n) for (const one of n.split(IMAGE_OR)) names!.add(one); };
+        const pattern = (n: unknown) => { if (n) add(this.patternName(String(n))); };
+        return (name: string) => {
+            if (!names) {
+                names = new Set();
+                for (const gl of now) {
+                    for (const l of Object.values(gl.labels).flat()) { add(l.icon?.name); for (const m of l.text.matchAll(IMAGE_IN_TEXT)) add(m[1]); }
+                    for (const b of Object.values(gl.icons ?? {})) b.src.names.forEach(n => add(n));
+                    for (const b of Object.values(gl.batches)) b.pats?.forEach(pattern);
+                }
+                for (const L of this.layers) if (L.p.pattern && !L.p.pattern.dd) pattern(L.p.pattern.eval(this.tr.zoom));
+            }
+            return !names.has(name);
+        };
+    }
     private icon = (name: string) => {
         // (One name that the map has: the placement asks this for each label in each frame of a moving map, and the steps
         // below make lists and functions, #3380. They find the same image and ask for nothing.)
@@ -1461,7 +1502,7 @@ export class Engine {
         const k = all.indexOf(name);
         if (!this.quiet && (this.sprite || !this.spriteUrl)) all.forEach((n, i) => {
             const loud = !found && i === k, key = loud ? n : IMAGE_OR + n;
-            if ((loud || (i < k || !found && !k) && i !== k && !have(n)) && !this.missing.has(key)) { this.missing.add(key); this.emit({type: 'imagemissing', name: n, later: !loud, turn: this.styleTurn}); }
+            if ((loud || (i < k || !found && !k) && i !== k && !have(n)) && !this.missing.has(key) && !this.ghost?.(n)) { this.missing.add(key); this.emit({type: 'imagemissing', name: n, later: !loud, turn: this.styleTurn}); }
         });
         return found;
     };
@@ -3206,7 +3247,7 @@ export class Engine {
             const shown = (key: string) => { const st = this.wentIdle ? this.labels.get(key) : undefined; return st?.target ? st.placed.anchor : undefined; };
             const reserve = (L: CompiledLayer, g: CollisionGrid) => this.reserve(g, items, L, at);
             const rejected = this.renderer.debug?.showCollisionBoxes ? [] : undefined;
-            const made: PlaceJob = {
+            const made: PlaceJob = {ghost: this.ghosts(),
                 run: placing(at, from, layers, this.atlas, new CollisionGrid(), this.icon, reserve, shown, this.bySource, sliced ? () => performance.now() > made.until : undefined, low, rejected), rejected,
                 reloaded: new Map(this.reloaded), again: shaper => placeLabels(at, from, layers, shaper, new CollisionGrid(), this.icon, reserve, shown, this.bySource, undefined, low, rejected && (made.rejected = [])), camera, layers, glyphGen: this.atlas.resets,
                 angle: -tr.turn * Math.PI / 180, fade: zooming ? ZOOMING_FADE : FADE, until: 0, cost: 0,
@@ -3230,6 +3271,7 @@ export class Engine {
             atlas.hold = sliced || extend;
             // (A placement to the end draws its glyphs when it is kept: one that `placeAgain` drops does not draw them.)
             if (!sliced) this.atlas.defer();
+            this.ghost = job.ghost;
             let placed;
             try {
                 let step;
@@ -3250,7 +3292,7 @@ export class Engine {
                 // text, adds its own.)
                 if (atlas.resets !== f.at) { f.camera = job.camera; f.layers = job.layers; f.at = atlas.resets; } else if (f.camera !== job.camera || f.layers !== job.layers && !(placed && starts(placed))) f.camera = '';
                 if (placed && f.camera === job.camera) { f.layers = job.layers; f.labels = placed; }
-            } finally { this.atlas.drawDeferred(); }
+            } finally { this.atlas.drawDeferred(); this.ghost = undefined; }
             job.cost += performance.now() - start;
             if (placed) {
                 this.placeJob = null;
@@ -3397,10 +3439,12 @@ export class Engine {
             this.skyWaits = skyLoads && (shows || low && tr.pitch > 60) || spaceLoads && space && shows;
         } else this.skyWaits = false;
         if (!hold) this.fenceUp();
+        this.ghost = this.ghosts(fading);
         const behind = hold || this.renderer.render({live, anim: this.anim, tr, layers: this.layers, items, labels, gridTiles, atlas: this.atlas, clock: clockAt, icon: this.pattern, light: this.light.p, sky, moving: settling, glide: settling || followed, globe: globeScene, layerCode: this.layerCode, spaceCode: this.spaceCode, skyCode: this.skyCode, skyWaits: this.skyWaits && skyLoads,
             // (Past the time limit and still unplaced: draw the ground flat, with its draped layers, rather than raise
             // terrain around a camera in the wrong place; #2589.)
             terrain: ground ? {exaggeration: unplaced ? 0 : this.exaggeration, tiles: ground, dem: id => this.terrainCode!.demUnder.call(this, id), code: this.terrainCode!, noSkirt: this.noSkirt} : undefined});
+        this.ghost = undefined;
 
         // (The grid of `loadingGrid` waits or fades in. The timer does not keep the map from `idle`, #4297.)
         if (!hold && this.renderer.gridNext < Infinity) this.wake(Date.now() + this.renderer.gridNext - performance.now());

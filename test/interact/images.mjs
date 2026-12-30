@@ -347,6 +347,56 @@ export default async function images({page, mode}) {
         return out;
     }, mode).catch(e => String(e));
     check(`[${mode}] setStyle drops the images of addImage with diff: false and keeps them with diff, without onRemove (#2309)`, swap.kept?.every(Boolean) && swap.dropped?.every(h => !h) && !swap.names?.includes('drawn') && !swap.names?.includes('plain') && swap.removed === 0, JSON.stringify(swap));
+    // #5824: after a change of the style, the labels of the old style stay on the map until the tiles of the new one are built, and an image
+    // that only they name is not asked for. Without `icon-allow-overlap` the placement looks up their icons, and with an image in the text
+    // so does the shaping. A pattern of each feature is looked up when the old tile is drawn, and an image in the text while an old label fades. An image that the new style names is asked for once, also when the old style names it too.
+    await page.route('**/test-5824/*.json', async r => { await new Promise(res => setTimeout(res, 500)); await r.fulfill({json: {}}); });
+    await page.route('**/test-5824/*.png', async r => { await new Promise(res => setTimeout(res, 500)); await r.fulfill({contentType: 'image/png', body: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64')}); });
+    const ghosts = await page.evaluate(async mode => {
+        const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), out = {};
+        const icon = name => ({'icon-image': name}), text = name => ({'text-field': ['format', 'A', ['image', name]], 'text-font': ['Open Sans Regular']});
+        const style = (layouts, more) => ({version: 8, ...more, sources: {spot: {type: 'geojson', data: {type: 'Point', coordinates: [0, 0]}}},
+            layers: layouts.map((layout, i) => ({id: 'spot' + i, type: 'symbol', source: 'spot', layout}))});
+        const sprite = {sprite: `${location.origin}/test-5824/sprite`};
+        const area = name => ({version: 8, sources: {area: {type: 'geojson', data: {type: 'Feature', properties: {name}, geometry: {type: 'Polygon', coordinates: [[[-9, -9], [9, -9], [9, 9], [-9, 9], [-9, -9]]]}}}},
+            layers: [{id: 'area', type: 'fill', source: 'area', paint: {'fill-pattern': ['image', ['get', 'name']]}}]});
+        const moved = s => (s.sources.spot.data.coordinates = [3, 3], s), other = s => (s.sources.spot.maxzoom = 5, s);
+        // (All maps are on the page at the same time, and two of them have the same names in the other order.)
+        await Promise.all(Object.entries({
+            icon: [style([icon('old')]), style([icon('new')])],
+            'other order': [style([icon('new')]), style([icon('old')])],
+            text: [style([text('old')]), style([text('new')])],
+            'new data': [style([text('old')]), moved(style([text('new')]))],
+            'new source': [style([text('old')]), other(style([text('new')]))],
+            pattern: [area('old'), area('new')],
+            'both styles': [style([icon('old')]), style([{...icon('new'), 'icon-offset': [0, 60]}, icon('old')])],
+            'late sprite': [style([icon('old')]), style([icon('new')], sprite)],
+            'images still load': [style([icon('old')], {metadata: {'map-jr:images': {old: `${location.origin}/test-5824/old.png`}}}), style([icon('new')])],
+            'sprite still loads': [style([icon('old')], sprite), style([icon('new')])],
+            'two changes': [style([icon('old')]), style([icon('between')]), style([icon('new')])]
+        }).map(async ([name, [first, ...next]]) => {
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:200px;height:200px'})), ids = [];
+            const m = new mod.Map({container: el, renderer: mode, attributionControl: false, center: [0, 0], zoom: 1, style: first});
+            const idle = () => new Promise((r, j) => { m.once('idle', r); setTimeout(() => j(new Error(`no idle within 30 s in "${name}"`)), 30000); });
+            m.on('styleimagemissing', e => ids.push(e.id));
+            // (Two of the changes come while the images of the first style still load.)
+            await (name.includes('still') ? new Promise(r => setTimeout(r, 250)) : idle());
+            // (The event comes from a task after the message of the engine.)
+            if (!name.includes('still')) await new Promise(r => setTimeout(r, 500));
+            const before = name.includes('still') ? '' : ids.join();
+            let settled;
+            for (const s of next) { settled = idle(); settled.catch(() => {}); ids.length = 0; m.setStyle(s, {diff: false}); await new Promise(r => setTimeout(r)); }
+            await settled;
+            await new Promise(r => setTimeout(r, 500));
+            out[name] = `${before} > ${ids.sort().join()}`;
+            m.remove(); el.remove();
+        }));
+        return out;
+    }, mode).catch(e => ({error: String(e)}));
+    await page.unroute('**/test-5824/*.json'); await page.unroute('**/test-5824/*.png');
+    check(`[${mode}] a new style asks once for each missing image that it names, and for none that only the old labels name (#5824)`,
+        Object.entries({icon: 'old > new', 'other order': 'new > old', text: 'old > new', 'new data': 'old > new', 'new source': 'old > new', pattern: 'old > new', 'both styles': 'old > new,old', 'late sprite': 'old > new', 'images still load': ' > new', 'sprite still loads': ' > new', 'two changes': 'old > new'})
+            .every(([name, ids]) => ghosts[name] === ids), JSON.stringify(ghosts));
     // #2233: pixels with the wrong length are an error of addImage. The compat entry throws at once, as MapLibre GL JS does, and
     // calls neither onAdd nor render; the main API rejects. The page gets no uncaught error.
     const size = await page.evaluate(async () => {
