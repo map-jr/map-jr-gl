@@ -246,11 +246,12 @@ options.
 - **A mistake in a style:** The map draws the other layers. MapLibre GL JS does not load the style.
 - **Attribution:** The map shows the text and links of an attribution, without images or bold text.
 - **Popups:** The Escape key closes a popup that has a close button and the keyboard focus.
-- **Dashes and hillshade:** A line uses the first 16 values of `line-dasharray`, and a hillshade uses at most 8 lights.
+- **Dashes and hillshade:** A line uses the first 16 values of `line-dasharray`. Its dashes keep their size with
+  `line-gradient`. A hillshade uses at most 8 lights.
 
 ## What Map Jr. GL adds
 
-These features work with both entries:
+These also work with the main API:
 
 - [Contour lines](../guide/terrain.md#draw-contour-lines) and
   [stars around the globe](../guide/globe.md#show-the-stars-around-the-globe)
@@ -258,8 +259,7 @@ These features work with both entries:
 - [World maps in the Equal Earth projection](../examples/equal-earth.md)
 - [PMTiles](../examples/pmtiles.md) without a plugin
 
-You can also show an image of the map while the page loads. See [Render on the server](../guide/server-rendering.md) to
-add it.
+You can also [show an image of the map](../guide/server-rendering.md) while the page loads.
 
 Points that move smoothly, dark mode and the components for Vue, React and Svelte need the main API. See
 [Move to the main API](compat-to-main-api.md).
