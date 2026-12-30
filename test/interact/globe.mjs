@@ -998,13 +998,40 @@ export default async function globe({page, mode, workerCan}) {
                 at(16).forEach((p, k) => send('pointerup', 41 + k, p)); await wait(60);
             }
             on = false;
+            // One finger rests from the start, in both projections: the other one moves by 6 and by 2 px in each touch move, and toward it.
+            // `late`: a tilt whose second finger starts after 12 px. `tap`: a tap of two fingers that moves by 6 px.
+            // `slant`: a tilt with the fingers at a slant that rest for 150 ms after one of them has moved by 1 px.
+            const rests = {}, resting = {fast: i => [[160, 200], [220 + 6 * i, 200]], slow: i => [[180, 200], [220 + 2 * i, 200]], closer: i => [[100, 200], [300 - 6 * i, 200]], late: i => [[150, 260 - 3 * i], [250, 260 - 3 * Math.max(0, i - 4)]], tap: i => [[150, 200], [250, 200 + Math.min(6, 2 * i)]], slant: i => [[156, 236 - 16 * Math.max(0, i - 1)], [244, 284 - (i && 1) - 16 * Math.max(0, i - 1)]]};
+            for (const type of ['globe', 'mercator']) {
+                m.setProjection({type});
+                for (const [name, at] of Object.entries(resting)) {
+                    m.jumpTo({center: [10, 30], zoom: 2.5, bearing: 0, pitch: 0}); await wait(60);
+                    const steps = {fast: 16, slow: 30, closer: 10, late: 20, tap: 3, slant: 7}[name];
+                    at(0).forEach((p, k) => send('pointerdown', 41 + k, p));
+                    for (let i = 1; i <= steps; i++) {
+                        at(i).forEach((p, k) => { if (String(p) !== String(at(i - 1)[k])) send('pointermove', 41 + k, p); });
+                        c.dispatchEvent(new Event('touchmove', {bubbles: true, cancelable: true}));
+                        if (name !== 'tap') await new Promise(requestAnimationFrame);
+                        if (name === 'slant' && i === 1) await wait(150);
+                    }
+                    if (name !== 'tap') await wait(300);
+                    const held = [m.getZoom(), m.getPitch()];
+                    at(steps).forEach((p, k) => send('pointerup', 41 + k, p));
+                    if (name === 'tap') { for (let i = 0; i < 100 && m.getZoom() > 1.501; i++) await wait(50); held[0] = m.getZoom(); }
+                    await wait(60);
+                    (rests[type] ??= {})[name] = held.map(v => +v.toFixed(4));
+                }
+            }
             m.remove(); el.remove();
-            return {...out, lags, ends};
+            return {...out, lags, ends, rests};
         }, mode);
         // (In MapLibre GL JS each touch move is drawn in the next frame, and the center goes 1.48 px away. Before, the changes came a frame late
         // and one finger at a time after the first finger had moved alone: 3.3 px, and the pinch ended at 10.0199, 29.9946.)
         check(`[${mode}] the globe: after one finger has moved alone, a pinch still moves the camera once for each touch move (#5894)`,
             touched.ends.alone.every((n, i) => Math.abs(n - [4.4866, 9.9535, 30, 1.48][i]) < 0.01), JSON.stringify(touched.ends));
+        // (The zoom of MapLibre GL JS 6.23.1 for the same touches. The part before the gesture was decided was lost: `fast` ended at 3.2011.)
+        check(`[${mode}] a pinch where one finger rests from the start keeps its beginning, a late second finger and a slanted pair tilt, and a tap of two fingers zooms out (#5913)`,
+            ['globe', 'mercator'].every(type => Object.entries({fast: [3.8785, 0], slow: [3.7515, 0], closer: [2.0747, 0], late: [2.5, 27], tap: [1.5, 0], slant: [2.5, 48.25]}).every(([k, v]) => v.every((n, i) => Math.abs(touched.rests[type][k][i] - n) < 0.01))), JSON.stringify(touched.rests));
         if (mode === 'main') check(`[${mode}] a pinch is drawn in the frame after the touch move, also when one finger rests (#5894)`, /^1{8,}$/.test(touched.lags.alone) && /^1{8,}$/.test(touched.lags.rests), JSON.stringify(touched.lags));
         check(`[${mode}] the globe: a pinch, a turn and a pan of two fingers end at the camera of MapLibre GL JS, and a pinch about the middle keeps the center (#5894)`,
             Object.entries(fingers).every(([k, v]) => v.every((n, i) => Math.abs(touched[k][i] - n) < 0.01)), JSON.stringify(touched));
