@@ -459,11 +459,16 @@ export default async function drawing({page, mode}) {
             await new Promise(r => { m.once('render', r); m.triggerRepaint(); setTimeout(r, 2000); });
             const still = read().filter(Boolean), half = v => Math.abs(v - Math.floor(v) - 0.5);
             out[kind] = {frames, over, worst: +worst.toFixed(3), icons: still.length, restOff: +Math.max(...still.map(i => Math.max(half(i.cx), half(i.cy)))).toFixed(3)};
-            // (What a failure needs to show whether an image moved or its mean is wrong: the means, and the offsets of image
-            // 13, which is the farthest from its point, in each frame.)
+            // (What a failure needs to show whether an image moved or its mean is wrong: the means, how far the offset of
+            // each image moved over the frames, which does not depend on a mean, and the offsets of image 13, which is the
+            // farthest from its point, in each frame.)
+            const range = n => {
+                const all = seen.flat().filter(i => i.n === n).map(i => i.d);
+                return all.length ? +Math.hypot(...[0, 1].map(k => Math.max(...all.map(d => d[k])) - Math.min(...all.map(d => d[k])))).toFixed(2) : null;
+            };
             const pair = d => d && d.map(v => +v.toFixed(2));
             if (missing.length) out[kind].error = `no mean offset for the images ${missing.join(', ')}: they were found in no frame of the move, or their mean is not a number`;
-            if (kind === 'text' && (missing.length || over > frames / 10)) Object.assign(out[kind], {means: means.map(pair), image13: seen.map(frame => pair(frame.find(i => i.n === 13)?.d ?? null))});
+            if (kind === 'text' && (missing.length || over > frames / 10)) Object.assign(out[kind], {means: means.map(pair), ranges: feats.map((f, n) => range(n)), image13: seen.map(frame => pair(frame.find(i => i.n === 13)?.d ?? null))});
             m.remove(); el.remove();
         }
         return out;
