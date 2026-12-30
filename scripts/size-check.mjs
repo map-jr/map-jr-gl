@@ -88,7 +88,7 @@ const sizes = [
     // The parts of the worker that a worker loads when the style needs one (src/engine/parts.ts, #79). They are not in the
     // download of a usual map. The part `mlt` is the decoder of MapLibre Tiles of the MLT project (`@maplibre/mlt`, 18 KB),
     // which only a map with a source with `encoding: 'mlt'` loads (#1436).
-    ...readdirSync('dist').filter(f => /^map-jr-gl-worker-\w+\.js$/.test(f)).map(f => [`${f}, on demand`, gz([f]), f === 'map-jr-gl-worker-mlt.js' ? 20 : f === 'map-jr-gl-worker-query.js' ? 13 : 12]), // (13 KB for the queries: the owner's decision of 2026-12-25 in #5383)
+    ...readdirSync('dist').filter(f => /^map-jr-gl-worker-\w+\.js$/.test(f)).map(f => [`${f}, on demand`, gz([f]), f === 'map-jr-gl-worker-mlt.js' ? 20 : f === 'map-jr-gl-worker-query.js' ? 14 : 12]), // (14 KB for the queries: the owner's decision of 2026-12-30 in #5800. It was 13 KB since #5383.)
     // The standalone files (everything in one file, for a page without a bundler or an import map), the module for Nuxt,
     // the adapter for Svelte and the on-demand chunks that are not parts of the worker. Their ceilings are about 15%
     // above their size on 2026-12-03 (#693, the owner's decision), and they only catch an accident. The owner raised the
@@ -105,9 +105,9 @@ const sizes = [
     ['nuxt.js', gz(['nuxt.js']), 8],
     ...readdirSync('dist').filter(f => /^nuxt-[\w-]+\.js$/.test(f)).map(f => [f, gz([f]), 8]),
     ['svelte.js', gz(['svelte.js']), 1],
-    // (6 KB for the query chunk: the owner's decision of 2026-12-25 in #5319. It had 3 bytes left under 5 KB after #5310.)
+    // (7 KB for the query chunk: the owner's decision of 2026-12-30 in #5800. It was 6 KB since #5319.)
     // (5.5 KB for the GeoJSON chunk: the owner's decision of 2026-12-27 in #5616. The dashes of #5650 put it 30 bytes over 5 KB.)
-    ...readdirSync('dist').filter(f => /^map-jr-gl-(geojson|query)-[\w-]+\.js$/.test(f)).map(f => [`${f}, on demand`, gz([f]), f.startsWith('map-jr-gl-query-') ? 6 : 5.5]),
+    ...readdirSync('dist').filter(f => /^map-jr-gl-(geojson|query)-[\w-]+\.js$/.test(f)).map(f => [`${f}, on demand`, gz([f]), f.startsWith('map-jr-gl-query-') ? 7 : 5.5]),
     ...readdirSync('dist').filter(f => /^map-jr-gl-sync-query-[\w-]+\.js$/.test(f)).map(f => [`${f}, on demand`, gz([f]), 1.5]),
     // The other chunks of the page and of the engine on the main thread that load on demand (#4299). The ceiling is 12 KB
     // for each, the same as for a part of the worker (the owner's decision of 2026-12-12 in #4299), and 20 KB for the
