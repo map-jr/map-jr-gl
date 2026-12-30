@@ -1323,10 +1323,12 @@ export class Map {
             this.atRest = undefined;
             if (!still && this.loud(e)) {
                 // (An ease during a drag that goes on after the release continues the movement: the release has fired the `moveend` of the drag, #2469.)
-                if (!this.moving && !this.easedDuringDrag) this.fire('movestart');
+                // (The movement and its axes begin before their start events: a listener that calls `stop()` ends them, #5922.)
+                const starts = !this.moving && !this.easedDuringDrag;
                 this.moving = true;
+                if (starts) this.fire('movestart');
                 // (As in MapLibre GL JS, the start of each axis comes before the first `move`, #2601.)
-                for (const [moves, on, type] of axes) if (moves && !this[on]) this.fire(type + 'start');
+                for (const [moves, on, type] of axes) if (moves && !this[on]) { this[on] = true; this.fire(type + 'start'); }
                 this.fire('move');
                 if (this.dragMove && (e.seq ?? this.dragSeq) >= this.dragSeq) { const ev = this.dragMove; this.dragMove = undefined; this.fire('drag', {originalEvent: ev}); }
                 for (const [moves, on, type] of axes) if (moves) { this[on] = true; this.fire(type); }
