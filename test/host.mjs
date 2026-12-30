@@ -1430,6 +1430,8 @@ for (const renderer of renderers) {
                 if (kind === 'tap and drag') { send('down', 0); send('up', 0); }
                 send('down', 0);
                 for (let d = 8; d <= 48; d += 8) { send('move', d); await wait(16); }
+                // (The report of the engine can come more than 16 ms after the last move on a loaded machine, #5852.)
+                for (let i = 0; i < 250 && !host.state.get().moving; i++) await wait(20);
                 const moving = host.state.get().moving;
                 for (let i = 0; i < 250 && !host.state.get().idle; i++) await wait(20);
                 const held = host.state.get().idle;
@@ -3249,7 +3251,7 @@ for (const renderer of renderers) {
                     const host = t.lib.createMap(el, {style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#f0f'}}]}, renderer, attribution: false});
                     await t.idle(host);
                     if (wait) await new Promise(r => setTimeout(r, wait));
-                    const c = el.querySelector('canvas'), g = new OffscreenCanvas(1, 1).getContext('2d');
+                    const c = el.querySelector('canvas'), g = (typeof OffscreenCanvas === 'function' ? new OffscreenCanvas(1, 1) : Object.assign(document.createElement('canvas'), {width: 1, height: 1})).getContext('2d');
                     g.drawImage(c, c.width / 2, c.height / 2, 1, 1, 0, 0, 1, 1);
                     out.push([...g.getImageData(0, 0, 1, 1).data].join(','));
                     if (host.state.get().renderer !== 'worker') out.push('renderer ' + host.state.get().renderer);
@@ -7250,7 +7252,7 @@ for (const renderer of renderers) {
                         layers: [{id: 'b', type: 'background', paint: {'background-color': '#fff'}}, {id: 'c', type: 'line', source: 'c', 'source-layer': 'contours', paint: {'line-width': 2}}]})};
                 });
                 const pixels = async host => {
-                    const b = await createImageBitmap(await host.toBlob()), c = new OffscreenCanvas(b.width, b.height).getContext('2d');
+                    const b = await createImageBitmap(await host.toBlob()), c = (typeof OffscreenCanvas === 'function' ? new OffscreenCanvas(b.width, b.height) : Object.assign(document.createElement('canvas'), {width: b.width, height: b.height})).getContext('2d');
                     c.drawImage(b, 0, 0);
                     return c.getImageData(0, 0, b.width, b.height).data;
                 };
@@ -16181,9 +16183,9 @@ else for (const renderer of renderers) {
         await page.context().route(/\/map-jr-gl-worker\.js/, async route => { const res = await route.fetch(); await route.fulfill({response: res, body: hold5472 + await res.text()}); });
         await page.goto(`${origin}/bench`);
         await page.evaluate(async renderer => {
-            const {createMap} = await import('/dist/map-jr-gl.js'), canvas = new OffscreenCanvas(8, 8), ctx = canvas.getContext('2d');
+            const {createMap} = await import('/dist/map-jr-gl.js'), canvas = Object.assign(document.createElement('canvas'), {width: 8, height: 8}), ctx = canvas.getContext('2d');
             ctx.fillStyle = '#0a0'; ctx.fillRect(0, 0, 8, 8);
-            const url = URL.createObjectURL(await canvas.convertToBlob()), step = 12 * 360 / (512 * 2 ** 6); // (12 pixels at zoom 6)
+            const url = URL.createObjectURL(await new Promise(r => canvas.toBlob(r))), step = 12 * 360 / (512 * 2 ** 6); // (12 pixels at zoom 6)
             const sources = n => ({pic: {type: 'image', url, coordinates: [[-3, 10], [n * step, 10], [n * step, 7], [-3, 7]]}, handle: {type: 'geojson'}});
             const point = n => ({type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: [n * step, 10]}});
             // (Two maps: the second one has corners of its own, and the first one does not wait for its data.)
