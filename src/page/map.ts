@@ -393,8 +393,15 @@ export class Map {
     /** The `idle` of the engine that waits for them, and the end of that wait, 10 s after the first `idle` that it held (`null`: that time is over, and no `idle` has fired since). */
     private idleLater?: EngineEvent;
     private imageDeadline?: ReturnType<typeof setTimeout> | null;
-    /** Whether an image of `firstDrawings` still counts: no other one has its name, and the 10 s of `holdsForImages` are not over. */
-    private awaitsImages() { return this.imageDeadline !== null && [...this.firstDrawings].some(([name, {turn}]) => this.imageTurns.get(name) === turn); }
+    /** The questions for a missing image that the resolver of the page has not answered (`asksPage`). */
+    private questions = new Set<object>();
+    /**
+     * Whether `load` and `idle` wait for the answer of the resolver, at most the 10 s of `holdsForImages`. MapLibre GL JS waits too, and without a
+     * limit (#5790). It is so only for a resolver of the page: the map does not wait for the file of an image of the style that has a URL.
+     */
+    protected asksPage() { return false; }
+    /** Whether a question of `questions` or an image of `firstDrawings` still counts: no other image has its name, and the 10 s of `holdsForImages` are not over. */
+    private awaitsImages() { return this.imageDeadline !== null && (!!this.questions.size || [...this.firstDrawings].some(([name, {turn}]) => this.imageTurns.get(name) === turn)); }
     /**
      * Whether the report `e` waits for the first drawing of an image; it is then run again by `idleAgain` (#4980). A new
      * engine (a restart, a fall back) draws each image for the first time again. A later change of the image does not count
@@ -406,7 +413,7 @@ export class Map {
     private holdsForImages(e: EngineEvent) {
         if (this.awaitsImages()) {
             this.idleLater = e;
-            this.imageDeadline ??= setTimeout(() => { this.imageDeadline = null; this.firstDrawings.clear(); this.idleAgain(); }, 10000);
+            this.imageDeadline ??= setTimeout(() => { this.imageDeadline = null; this.firstDrawings.clear(); this.questions.clear(); this.idleAgain(); }, 10000);
             return true;
         }
         this.idleLater = undefined;
@@ -726,7 +733,7 @@ export class Map {
     private firstRequest?: AbortController;
     private async start() {
         const o = this.options;
-        this.endImageWait(); // (of the engine before, when this is a restart)
+        this.endImageWait(); this.questions.clear(); // (of the engine before, when this is a restart)
         if (!o.style) return; // the style comes later, with setStyle
         // (`setStyle` during this request ends it and gives another style, which loads at once.)
         // The workers start now, at the same time as the request for the style: each is a download of its own.
@@ -1467,9 +1474,11 @@ export class Map {
             if (template || values.length) { if (template && values.length) this.addVariant(e.name, image, template, values); return; }
             // Give the resolver the first chance to supply the image; the event is for anything it leaves unresolved.
             // (A later name of a `coalesce` (`later`) fires no event: the resolvers of the entries give only an image of the style for it.)
+            const question = {};
+            if (!e.later && this.asksPage()) this.questions.add(question);
             Promise.resolve(this.imageResolver?.(e.name, e.later)).catch(error => this.fire('error', {error})).then((answer: unknown) => {
                 if (!e.later && answer !== 'map-jr:asked-again' && answer !== 'map-jr:old-style' && !this.imageNames.has(e.name)) this.fire('styleimagemissing', {id: e.name});
-            });
+            }).finally(() => { if (this.questions.delete(question)) this.idleAgain(); });
         }
         else if (e.type === 'error' && e.flat) { flats.delete(e.flat); this.projectionWarned.add('name'); void this.globeReady(); this.restyle(false); this.fire('error', {error: new Error(e.message)}); }
         // (The worker runs a moment longer than the map: an error that it sent before `remove` finds no listener, and is not logged.)
@@ -2275,7 +2284,7 @@ export class Map {
             this.warnUnsupported(style.unsupported);
             const reload = this.reloadPending;
             this.reloadPending = false;
-            if (reload) this.engineTurn = turn;
+            if (reload) { this.engineTurn = turn; this.questions.clear(); } // (the new style does not wait for an image of the one before)
             if (Object.keys(this.globalState).length) style.state = {...style.state, ...this.globalState};
             // The data of a GeoJSON source goes to the engine only when it, or the options of the source, changed (#8).
             const sent = this.geoSent ??= geoOf(this.resolved), data: Record<string, unknown> = Object.create(null), sources: typeof style.sources = Object.create(null);

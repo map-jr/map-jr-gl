@@ -1051,6 +1051,8 @@ export class Map extends CoreMap {
     private removedImages = new Set<string>();
     private resolver: ((id: string) => void | Promise<void>) | null = null;
     setMissingStyleImageResolver(resolver: ((id: string) => void | Promise<void>) | null) { this.resolver = resolver; return this; }
+    // (On a map with `plugins`, the resolver is that of the main API, which gives the images of the description.)
+    protected override asksPage() { return this.forMapLibre && !!this.resolver; }
     /** Adds an image for `icon-image` under `name`, and returns a promise of the map. The image can be a `StyleImageInterface` whose `data` is a `StyleImageWebGLData`, as in MapLibre GL JS. */
     addImage(name: string, image: Parameters<CoreMap['addImage']>[1] | StyleImageInterface, options?: Parameters<CoreMap['addImage']>[2]) {
         const args = [name, image as Parameters<CoreMap['addImage']>[1], options] as const;
