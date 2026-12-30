@@ -1521,7 +1521,7 @@ export class Engine {
                 }
                 if (c.center) this.unfollow();
                 if (c.tell) this.easeSent = true;
-                if (c.padding) tr.padding = c.padding; if (c.fov) tr.fov = c.fov; tr.set(c.center, c.zoom, c.bearing, c.pitch, c.roll); if (c.center || c.zoom !== undefined) this.centreGiven = true;
+                if (c.padding) tr.padding = c.padding; if (c.fov) { tr.fov = c.fov; this.invalidate(); } tr.set(c.center, c.zoom, c.bearing, c.pitch, c.roll); if (c.center || c.zoom !== undefined) this.centreGiven = true;
                 // (A turn or a tilt by a call is not a gesture: over 3D terrain the camera solves the pitch and the zoom again, as in MapLibre GL JS, #1486.)
                 if (!c.gesture && (c.bearing !== undefined || c.pitch !== undefined)) this.lastTilt = `${tr.bearing},${tr.pitch}`;
                 if (c.elevation !== undefined && (this.heldElevation = c.elevation) === null) this.centreGiven = true;
@@ -3339,7 +3339,7 @@ export class Engine {
             st.turned = moveLabel(tr, p, d, q[0], q[1], q[2], turn, !!st.turned, movesOf(p.layer), this.lineLists, viewNo);
             // (The drawn copy has the distance of its anchor in this frame: the edge of text on the ground widens with it, see `textQuads`.)
             d.depth = q[2];
-            if (p.icon?.merc) d.icon!.corners = globeness ? tr.globe!.groundCorners(tr, p, q[2], movesOf(p.layer)[p.icon.tt ? 1 : 0], GROUND) : undefined;
+            if (d.icon?.merc) d.icon.corners = globeness ? tr.globe!.groundCorners(tr, d, q[2], movesOf(p.layer)[d.icon.tt ? 1 : 0], GROUND) : undefined;
         }
         // Labels are drawn in the order of the layers, as in MapLibre GL JS: placement puts the top layer first, and an
         // icon of a later layer was drawn under one of an earlier layer (#2700). The sort is stable, so the labels of one

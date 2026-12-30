@@ -8,7 +8,7 @@ import * as globe from '../../src/geo/globe.ts';
 import {compileLayer} from '../../src/style/style.ts';
 import {buildTile} from '../../src/tiles/tile.ts';
 import {prepareGeoJSON, sliceGeoJSON} from '../../src/tiles/geojson.ts';
-import {CollisionGrid, moveLabel, perspective, placeLabels, renderItems} from '../../src/labels/placement.ts';
+import {CollisionGrid, GROUND, moveLabel, perspective, placeLabels, renderItems} from '../../src/labels/placement.ts';
 import {EstimateShaper} from '../../src/labels/text.ts';
 
 const z = 14, tx = 8000, ty = 5000, n = 2 ** z, id = {z, x: tx, y: ty, w: 0, key: `${z}/${tx}/${ty}`};
@@ -293,7 +293,8 @@ test('a fitted icon on the ground around upright text on a line turns with the m
         moveLabel(tr, p, d, ax, ay, depth, -turn, false);
         for (const k of ['x', 'y'] as const) near(d.icon[k], next.icon![k], `${what}: ${k}`);
         assert.ok(Math.abs(d.icon.angle - next.icon!.angle) < 0.02, `${what}: the angle: ${d.icon.angle}, expected ${next.icon!.angle}`);
-        for (let i = 0; i < 4 && sphere; i++) assert.ok(Math.abs(d.icon.frame![i] - next.icon!.frame![i]) < 0.02, `${what}: the frame: ${d.icon.frame}, expected ${next.icon!.frame}`);
+        // (On the globe the icon is drawn between its corners.)
+        if (sphere) { const [moved, placed] = [{...d, depth}, next].map(l => globe.groundCorners(tr, l, depth, undefined, GROUND)); placed.forEach((v, i) => { if (i % 4 < 2) near(moved[i], v, `${what}: the corner ${i >> 2}`); }); }
     }
 });
 
