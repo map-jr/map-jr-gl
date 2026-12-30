@@ -265,7 +265,7 @@
 "debug/padding/ease-to-top-distort": "match",
 "debug/padding/set-padding": "match",
 "debug/raster": "near",
-"debug/tile": "near",
+"debug/tile": "match",
 "debug/tile-raster": "match",
 "distance/paint-text": "match",
 "empty/empty": "match",

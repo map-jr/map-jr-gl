@@ -969,31 +969,52 @@ export default async function compatApi({page, mode, errors, canWorker, workerCa
             const m = new mod.Map({container: el, style: style('a', '#fff', '#f00', from, 0), center: [0, 20], zoom: 1, renderer: mode, attributionControl: false});
             await new Promise(res => { m.once('idle', res); setTimeout(res, 20000); });
             const c = Object.assign(document.createElement('canvas'), {width: 100, height: 75}), cx = c.getContext('2d', {willReadFrequently: true}), frames = [];
-            // The shares of the new background and of the new water in the picture. (The page reads the canvas of a worker
-            // in its own frames, and the canvas of the main renderer in the event `render`, before the browser clears it.)
-            const sample = () => {
+            // The shares of the new background, of the new water and of the old water (red) in the picture, or `null` for
+            // an empty read: a canvas with no opaque pixel. (The page reads the canvas of a worker in its own frames, and
+            // the canvas of the main renderer in the event `render`, before the browser clears it.)
+            const read = () => {
                 cx.clearRect(0, 0, 100, 75); cx.drawImage(m.getCanvas(), 0, 0, 100, 75);
-                const d = cx.getImageData(0, 0, 100, 75).data, n = d.length / 4; let bg = 0, water = 0;
-                for (let i = 0; i < d.length; i += 4) if (d[i] > 200 && d[i + 1] < 60 && d[i + 2] > 200) bg++; else if (d[i] < 60 && d[i + 1] < 60 && d[i + 2] > 200) water++;
-                frames.push([+(bg / n).toFixed(2), +(water / n).toFixed(2)]);
+                const d = cx.getImageData(0, 0, 100, 75).data, n = d.length / 4; let bg = 0, water = 0, old = 0, opaque = 0;
+                for (let i = 0; i < d.length; i += 4) {
+                    if (d[i + 3]) opaque++;
+                    if (d[i] > 200 && d[i + 1] < 60 && d[i + 2] > 200) bg++; else if (d[i] < 60 && d[i + 1] < 60 && d[i + 2] > 200) water++; else if (d[i] > 200 && d[i + 1] < 60 && d[i + 2] < 60) old++;
+                }
+                return opaque ? [+(bg / n).toFixed(2), +(water / n).toFixed(2), +(old / n).toFixed(2)] : null;
             };
             const worker = m.renderer === 'worker';
-            let done = false, idle = false;
+            // The check reads the old picture before `setStyle`, so that each read after it has a picture to read.
+            let before = null;
+            const onRender = () => { before = read() ?? before; };
+            if (!worker) { m.on('render', onRender); m.triggerRepaint(); }
+            for (const t = performance.now(); !(before?.[2] > 0.3) && performance.now() - t < 20000;) await new Promise(res => requestAnimationFrame(() => { if (worker) onRender(); res(); }));
+            m.off('render', onRender);
+            let done = false, idle = false, empty = 0, after = 0;
+            const sample = () => {
+                const f = read();
+                if (!f) { empty++; return; }
+                frames.push(f);
+                // (`after` counts the frames with a new picture that the page reads after `idle`.)
+                if (idle && f[0] + f[1] > 0) after++;
+            };
             m.on('render', () => { if (!done && !worker) sample(); });
             const tick = () => { if (done) return; if (worker) sample(); requestAnimationFrame(tick); };
             m.setStyle(style(ids ? 'b' : 'a', '#f0f', '#00f', to, ids ? 50 : 0), {diff: true});
             requestAnimationFrame(tick);
             m.once('idle', () => idle = true);
+            // The check reads until it has some frames of the new picture after `idle`. (A loaded machine delays the frames
+            // of the page: `idle` came more than 500 ms after `setStyle` and before the next frame of the page, which had
+            // then read the old picture only: #5842.) The main renderer draws no frame after `idle`.
             const t0 = performance.now();
-            await new Promise(res => { const wait = () => idle && performance.now() - t0 > 500 || performance.now() - t0 > 20000 ? res() : setTimeout(wait, 50); wait(); });
+            await new Promise(res => { const wait = () => idle && performance.now() - t0 > 500 && (!worker || after >= 5) || performance.now() - t0 > 20000 ? res() : setTimeout(wait, 50); wait(); });
             done = true;
             m.remove(); el.remove();
             const last = frames[frames.length - 1] ?? [0, 0];
-            return {idle, last, flashes: frames.filter(f => f[0] > last[0] + 0.15).length, frames: frames.map(f => f.join('/')).join(' ')};
+            const unread = !(before?.[2] > 0.3) ? 'the page read no frame of the old picture before setStyle' : empty ? `${empty} reads of the canvas were empty, which is no reading of a frame` : '';
+            return {idle, unread, last, flashes: frames.filter(f => f[0] > last[0] + 0.15).length, frames: frames.map(f => f[0] + '/' + f[1]).join(' ')};
         }, [mode, ids, from, to, tag]);
         page.off('request', count);
         check(`[${mode}] setStyle with ${what} on the same vector source: no frame shows the new background alone between the old picture and the new, the new water has the new seed, and the tile is requested once (#4101)`,
-            r.idle && r.last[1] > 0.3 && asked === 1 && !r.flashes, JSON.stringify({...r, asked}));
+            r.idle && !r.unread && r.last[1] > 0.3 && asked === 1 && !r.flashes, JSON.stringify({...r, asked}));
     }
     // #3577: the style before that `transformStyle` gets has ordinary objects, as in MapLibre GL JS, although the map
     // keeps its sources in an object without a prototype.
