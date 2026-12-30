@@ -378,6 +378,116 @@ export default async function besideMapLibre({page, mode}) {
         await page.unroute(answers);
     }
 
+    // #5851: getData() and getBounds() wait for the request that the map makes for a URL, and make none of their own.
+    {
+        const answers = `${origin}/no-such-given-*`, asked = {};
+        // (A URL: `<library><case><letter>-<ms>`. `x` answers 404. The points of `B` are farther east. A second answer of a URL has another name.
+        // The answers that a call must come before are slow, for a loaded runner.)
+        await page.route(answers, async route => {
+            const [, name, ms] = /given-(\w+)-(\d+)/.exec(route.request().url());
+            const nth = asked[name] = (asked[name] ?? 0) + 1;
+            await new Promise(r => setTimeout(r, +ms));
+            const feature = {type: 'Feature', id: 1, properties: {name: `${name.replace(/^(ml|our)/, '')}-${nth}`}, geometry: {type: 'LineString', coordinates: [[0, 0], [name.includes('B') ? 20 : 10, 5]]}};
+            const headers = {'access-control-allow-origin': '*', 'cache-control': 'no-store'};
+            await route.fulfill(name.includes('x') ? {status: 404, body: 'none', headers} : {status: 200, contentType: 'application/json', body: JSON.stringify({type: 'FeatureCollection', features: [feature]}), headers}).catch(() => {});
+        });
+        const r = await beside(page, mode, async ({lib, ready, wait}) => {
+            const url = name => `${location.origin}/no-such-given-${lib === 'ml' ? 'ml' : 'our'}${name}`, out = {};
+            const point = (id, x) => ({type: 'Feature', id, properties: {name: `p${id}`}, geometry: {type: 'Point', coordinates: [x, 0]}});
+            const source = data => ({type: 'geojson', data}), layer = {id: 'p', type: 'line', source: 'p'};
+            // (`waits`: no answer in 20 s, the time that a map can take to load. MapLibre GL JS waits for ever after a URL that failed, so only the compat entry has such cases.)
+            const settled = p => Promise.race([p, wait(20000).then(() => 'waits')]).catch(e => e.status ?? e.name);
+            const ask = s => settled(Promise.all([s.getData().then(d => d.features.map(f => f.properties.name).join()), s.getBounds().then(b => b.toArray().join())]).then(a => a.join(' ')));
+            const run = async (name, data, steps) => {
+                let early;
+                const m = await ready({style: {version: 8, sources: {p: source(data)}, layers: [layer]}}, m => { m.on('error', () => {}); early = (async () => { while (!m.getSource('p')) await wait(5); return steps(m.getSource('p'), m); })(); });
+                out[name] = await early;
+                m.remove();
+            };
+            const loaded = async m => { for (let i = 0; i < 200 && !m.isSourceLoaded('p'); i++) await wait(50); };
+            const old = {type: 'FeatureCollection', features: [point(1, 1), point(2, 2)]};
+            const cases = {
+                'while the URL loads': [url('A1-300'), async s => { const first = ask(s); await wait(100); return [await first, await ask(s)]; }],
+                'after it loaded': [url('A2-0'), async (s, m) => { await loaded(m); return [await ask(s), await ask(s)]; }],
+                'while setData() loads': [old, s => { s.setData(url('A3-300')); return ask(s); }],
+                'setData() with another URL': [url('A4-1500'), async s => { const first = ask(s); await wait(100); s.setData(url('B4-400')); return [await ask(s), await first]; }],
+                'two calls of setData()': [old, async s => { s.setData(url('A5-1500')); const first = ask(s); await wait(100); s.setData(url('B5-400')); return [await first, await ask(s)]; }],
+                'then an object': [url('A6-1500'), async s => { const first = ask(s); await wait(100); s.setData(old); return first; }],
+                'updateData() after the call': [url('A7-300'), async s => { const first = ask(s); s.updateData({add: [point(9, 30)]}); return first; }],
+                'updateData() before the call': [url('A8-300'), async s => { s.updateData({add: [point(9, 30)]}); await wait(50); return ask(s); }],
+                'in the task of addSource()': [old, (s, m) => { m.addSource('q', source(url('A9-100'))); return ask(m.getSource('q')); }],
+            };
+            if (lib !== 'ml') Object.assign(cases, {
+                'failed': [url('x20-100'), async (s, m) => { const first = ask(s); await loaded(m); await wait(300); return [await first, await ask(s), await ask(s)]; }],
+                'setData() fails': [old, async s => { const done = s.setData(url('x21-200')), first = ask(s); await done; return [await first, await ask(s)]; }],
+                'failed, then setData() during the wait': [url('x22-1500'), async s => { const first = ask(s); await wait(100); s.setData(url('B22-500')); return first; }],
+                'removed source': [url('A23-1500'), async (s, m) => { const first = ask(s); await wait(100); m.removeLayer('p'); m.removeSource('p'); return first; }],
+                'removed source of setData()': [old, async (s, m) => { s.setData(url('A24-1500')); const first = ask(s); await wait(100); m.removeLayer('p'); m.removeSource('p'); return first; }],
+                'removed and added': [url('A25-1500'), async (s, m) => { const first = ask(s); await wait(100); m.removeLayer('p'); m.removeSource('p'); m.addSource('p', source(url('B25-300'))); return first; }],
+                'two maps': [old, async (s, m) => {
+                    const other = await ready(), both = [m, other].map(x => { x.addSource('q', source(url('A29-4000'))); return ask(x.getSource('q')); });
+                    await wait(100);
+                    other.remove();
+                    return Promise.all(both);
+                }],
+                'the same URL again': [old, async s => { s.setData(url('A26-1500')); const first = ask(s); await wait(100); s.setData(url('A26-1500')); return first; }],
+            });
+            // (Five maps at a time: a browser has 16 WebGL contexts.)
+            for (const all = Object.entries(cases); all.length;) await Promise.all(all.splice(0, 5).map(([name, [data, steps]]) => run(name, data, steps)));
+            // (The first call comes from a listener, before the style has asked for the URL.)
+            let first;
+            await ready({style: {version: 8, sources: {p: source(url('A10-100'))}, layers: [layer]}}, m => m.on('sourcedataloading', () => { first ??= ask(m.getSource('p')); }));
+            out['in a listener of sourcedataloading'] = await first;
+            const remove = async (name, set) => {
+                const m = await ready({style: {version: 8, sources: {p: source(old)}, layers: [layer]}});
+                if (set) m.getSource('p').setData(url(name)); else m.addSource('q', source(url(name)));
+                const first = ask(m.getSource(set ? 'p' : 'q'));
+                await wait(100);
+                m.remove();
+                out[set ? 'removed map of setData()' : 'removed map'] = await first;
+            };
+            if (lib !== 'ml') await Promise.all([remove('A27-4000'), remove('A28-4000', true)]);
+            return out;
+        });
+        const a = name => `${name}-1 0,0,10,5`, b = name => `${name}-1 0,0,20,5`, kept = 'p1,p2 1,0,2,0', {maplibre: ml, compat: our} = r;
+        // (MapLibre GL JS draws the diff of an `updateData()` before the call in a second step, and gives the data without it.)
+        const diff = 'updateData() before the call', off = Object.keys(ml).filter(k => k !== diff && JSON.stringify(ml[k]) !== JSON.stringify(our[k]));
+        // (Two requests: the same URL again, and one for each of the two maps. MapLibre GL JS can leave out the request of a URL that is replaced early.)
+        const twice = Object.entries(asked).filter(([name, n]) => n !== (/^ourA2[69]/.test(name) ? 2 : 1));
+        check(`[${mode}] maplibre-compat: getData() and getBounds() wait for the request of a GeoJSON URL and give the newest data, as MapLibre GL JS does, with no second request (#5851)`,
+            Object.keys(ml).length === 10 && !off.length && ml[diff] === a('A8') && our[diff] === 'A8-1,p9 0,0,30,5' && !twice.length, JSON.stringify({off: off.map(k => [k, ml[k], our[k]]), diff: [ml[diff], our[diff]], twice}));
+        const want = {
+            'failed': [404, 404, 404], 'setData() fails': [kept, kept], 'failed, then setData() during the wait': b('B22'),
+            'removed source': a('A23'), 'removed source of setData()': a('A24'), 'removed and added': b('B25'),
+            'two maps': [a('A29'), 'AbortError'], 'the same URL again': 'A26-2 0,0,10,5', 'removed map': 'AbortError', 'removed map of setData()': kept,
+        };
+        const wrong = Object.keys(want).filter(k => JSON.stringify(our[k]) !== JSON.stringify(want[k]));
+        check(`[${mode}] maplibre-compat: getData() and getBounds() settle after a URL that failed and when the source or the map is removed, with no second request (#5851)`, !wrong.length && !twice.length, JSON.stringify({wrong: wrong.map(k => [k, our[k]]), twice}));
+        // The main API: two maps with one source object share the request, and one of them is removed while it runs.
+        const main = await page.evaluate(async renderer => {
+            const {createMap} = await import('/dist/map-jr-gl.js'), {custom} = await import('/dist/controls.js'), wait = ms => new Promise(r => setTimeout(r, ms));
+            const style = {version: 8, sources: {}, layers: []}, sources = {p: {type: 'geojson', data: `${location.origin}/no-such-given-mainA-1000`}}, layers = [{id: 'p', type: 'line', source: 'p'}];
+            const both = [0, 1].map(() => {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px'})), made = {el};
+                made.map = createMap(el, {renderer, style, sources, layers, initialView: {center: [0, 0], zoom: 3}, onError: () => {}, controls: [custom({key: 'c', onAdd(m) { made.m = m; return document.createElement('div'); }, onRemove() {}})]});
+                return made;
+            });
+            const asked = both.map(async ({m}, i) => {
+                while (!m.getSource('p')) await wait(5);
+                const answer = m.getSource('p').getData();
+                await wait(100);
+                if (i) both[i].map.destroy();
+                return (await answer).features[0].properties.name;
+            });
+            const names = await Promise.all(asked.map(p => Promise.race([p, wait(20000).then(() => 'waits')]).catch(e => e.name)));
+            both[0].map.destroy();
+            for (const {el} of both) el.remove();
+            return names.join();
+        }, mode).catch(e => e.message);
+        check(`[${mode}] main API: getData() on two maps with one source object uses the one request, also when one map is removed (#5851)`, main === 'mainA-1,mainA-1' && asked.mainA === 1, JSON.stringify({main, asked: asked.mainA}));
+        await page.unroute(answers);
+    }
+
     // updateData() on a source whose data is a URL. A URL answers one time and then with 404, so that a second request for it shows.
     {
         const answers = `${origin}/no-such-diff-*`, asked = {};
