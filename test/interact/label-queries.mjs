@@ -192,6 +192,7 @@ export default async function labelQueries({page, mode, workerCan}) {
     await circlesOfNoSize(mode);
     await symbolOffsets(mode);
     await iconsInOrder(mode);
+    await groundOffsets(mode);
     await symbolUnits(mode);
     await emptyText(mode);
     if (mode === 'main') {
@@ -1681,6 +1682,61 @@ async function iconsInOrder(mode) {
     } catch (e) { errors.push(String(e.message).split('\n')[0]); } finally { await own.close(); }
     check(`[${mode}] compat: an icon without text that may overlap takes its space in the order of the features, and hides the names that it hides in MapLibre GL JS (#5719)`,
         !errors.length && Object.keys(out).length === 8 && out['one point'][0] === 'One' && out['one point, the icon first'][0] === '' && Object.values(out).every(([ml, ours]) => ml === ours), JSON.stringify({errors, out}));
+}
+
+/**
+ * A symbol on the ground with an offset stays at its place while a tilted map turns (#5809) or tilts (#5680): the frame of a camera has it
+ * where the placement for that camera puts it. Two jumps follow each other at once, so that the second one moves the label of the first
+ * without a placement. (Each reading is one camera, so a slow runner cannot add a step.)
+ */
+async function groundOffsets(mode) {
+    const own = await browser.newPage({viewport: {width: 400, height: 400}}), out = {}, errors = [];
+    own.on('pageerror', e => errors.push(String(e)));
+    try {
+        await own.route(/\/test-glyphs-5809\//, route => route.fulfill({status: 200, contentType: 'application/x-protobuf', body: readFileSync(new URL('../fixtures/glyphs/open-sans-semibold-0-255.pbf', import.meta.url))}));
+        await own.route(/\/blank-5809$/, route => route.fulfill({status: 200, contentType: 'text/html', body: '<!doctype html><body style="margin:0"></body>'}));
+        await own.goto(`${origin}/blank-5809`);
+        const turns = [[50, 0], [50, 20], [50, 40], [50, 60], [50, 80]], tilts = [[20, 0], [60, 0], [30, 0], [55, 0], [10, 0]];
+        const cases = {'an icon fitted to upright text on a line': [{'symbol-placement': 'line-center', 'text-rotation-alignment': 'viewport', 'text-offset': [5, 0], 'icon-image': 'blue', 'icon-text-fit': 'both', 'icon-text-fit-padding': [4, 4, 4, 4]}, 'rgba(0,0,0,0)', turns],
+            'text on the ground': [{'text-pitch-alignment': 'map', 'text-offset': [0, 5]}, '#00f', tilts]};
+        for (const [name, [layout, color, views]] of Object.entries(cases)) out[name] = await own.evaluate(async ([mode, layout, color, views]) => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:0;top:0;width:400px;height:400px'}));
+            const m = new mod.Map({container: el, renderer: mode, center: [30, 30], zoom: 5, pitch: views[0][0], bearing: views[0][1], attributionControl: false, fadeDuration: 0, pixelRatio: 1, canvasContextAttributes: {antialias: true}, style: {version: 8, glyphs: location.origin + '/test-glyphs-5809/{fontstack}/{range}.pbf',
+                sources: {s: {type: 'geojson', data: {type: 'Feature', properties: {}, geometry: layout['symbol-placement'] ? {type: 'LineString', coordinates: [[27, 30], [33, 30]]} : {type: 'Point', coordinates: [30, 30]}}}, mark: {type: 'geojson', data: {type: 'Point', coordinates: [27, 32]}}},
+                layers: [{id: 'b', type: 'background', paint: {'background-color': '#fff'}}, {id: 'mark', type: 'circle', source: 'mark', paint: {'circle-color': '#f00', 'circle-radius': 6}}, {id: 's', type: 'symbol', source: 's', layout: {'text-field': 'ONE', 'text-size': 16, 'text-font': ['Open Sans Semibold'], ...layout}, paint: {'text-color': color}}]}});
+            const ctx = Object.assign(document.createElement('canvas'), {width: 400, height: 400}).getContext('2d', {willReadFrequently: true}), frame = () => new Promise(r => requestAnimationFrame(r));
+            const idle = () => new Promise((r, no) => { m.once('idle', r); setTimeout(() => no(new Error('no idle in 30 s')), 30000); });
+            // The center of the blue pixels (the symbol), and of the red ones (a circle, which says for which camera the picture is).
+            const read = () => {
+                ctx.clearRect(0, 0, 400, 400); ctx.drawImage(m.getCanvas(), 0, 0, 400, 400);
+                const {data} = ctx.getImageData(0, 0, 400, 400);
+                return [0, 2].map(c => {
+                    let n = 0, x = 0, y = 0;
+                    for (let i = 0; i < data.length; i += 4) { const w = data[i + 3] && 255 - data[i + c]; if (w > 20) { n += w; x += w * (i / 4 % 400); y += w * Math.floor(i / 1600); } }
+                    return n > 2000 ? [x / n, y / n] : null;
+                });
+            };
+            const far = (a, b) => !a || !b ? 1e3 : Math.hypot(a[0] - b[0], a[1] - b[1]);
+            try {
+                m.once('style.load', () => m.addImage('blue', {width: 10, height: 10, data: new Uint8Array(400).map((_, i) => i % 4 > 1 ? 255 : 0)}));
+                await idle();
+                const steps = [], moved = [];
+                for (let i = 1; i < views.length; i++) {
+                    const [p0, b0] = views[i - 1], [pitch, bearing] = views[i];
+                    // (This jump places the labels, because the last placement is some time ago, and the next one comes before another placement.)
+                    m.jumpTo({pitch: p0 + 0.01, bearing: b0 + 0.01}); await new Promise(r => m.once('render', r));
+                    const [from, mark] = read(); let now;
+                    m.jumpTo({pitch, bearing});
+                    for (const t = performance.now(); !(now = read())[0] || !now[1] || far(now[1], mark) < 5;) { if (performance.now() - t > 20000) throw new Error(`no picture of ${pitch}, ${bearing} in 20 s`); await frame(); }
+                    m.triggerRepaint(); await idle(); await frame(); await frame();
+                    const [rest] = read(); steps.push(+far(now[0], rest).toFixed(2)); moved.push(Math.round(far(from, rest)));
+                }
+                return {steps, moved};
+            } finally { m.remove(); el.remove(); }
+        }, [mode, layout, color, views]);
+    } catch (e) { errors.push(String(e.message).split('\n')[0]); } finally { await own.close(); }
+    check(`[${mode}] compat: text and a fitted icon on the ground with an offset are at most 2 px off the place of their next placement while a tilted map turns or tilts (#5809, #5680)`,
+        !errors.length && Object.keys(out).length === 2 && Object.values(out).every(o => o.steps.length === 4 && o.steps.every(s => s <= 2) && o.moved.every(d => d > 5)), JSON.stringify({errors, out}));
 }
 
 /**
