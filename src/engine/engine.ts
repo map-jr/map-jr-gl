@@ -479,6 +479,8 @@ export class Engine {
      * jump, which it writes in advance, and the movement had no events (#4327).
      */
     private easeSent = false;
+    /** A jump has come since the last frame: the page has its camera already, and a pan, a zoom or a turn after it is reported also when it ends at the last camera. */
+    private leapt = false;
     /** `lastCamera` without the height of the ground and the exaggeration of the terrain. */
     private lastView = '';
     private wasIdle = false;
@@ -1525,6 +1527,7 @@ export class Engine {
                 }
                 if (c.center) this.unfollow();
                 if (c.tell) this.easeSent = true;
+                this.leapt = true;
                 if (c.padding) tr.padding = c.padding; if (c.fov) { tr.fov = c.fov; this.invalidate(); } tr.set(c.center, c.zoom, c.bearing, c.pitch, c.roll); if (c.center || c.zoom !== undefined) this.centreGiven = true;
                 // (A turn or a tilt by a call is not a gesture: over 3D terrain the camera solves the pitch and the zoom again, as in MapLibre GL JS, #1486.)
                 if (!c.gesture && (c.bearing !== undefined || c.pitch !== undefined)) this.lastTilt = `${tr.bearing},${tr.pitch}`;
@@ -1571,6 +1574,7 @@ export class Engine {
                 break;
             }
             case 'pan': {
+                this.easeSent ||= this.leapt;
                 this.unadjust(); this.unfollow();
                 this.fling = null; this.endEase(); this.target = null;
                 const now = performance.now();
@@ -1590,6 +1594,7 @@ export class Engine {
                 break;
             }
             case 'zoom':
+                this.easeSent ||= this.leapt;
                 this.unadjust();
                 this.centreGiven = false;
                 this.stop();
@@ -1606,6 +1611,7 @@ export class Engine {
                 break;
             }
             case 'rotate': {
+                this.easeSent ||= this.leapt;
                 this.unadjust(); this.arrived = false;
                 // With a point (the center of the fingers of a pinch) the turn keeps the place under that point, as MapLibre GL JS does (#2678).
                 const at = c.x === undefined ? undefined : tr.unproject(c.x, c.y!);
@@ -3424,6 +3430,7 @@ export class Engine {
 
         // (The grid of `loadingGrid` waits or fades in. The timer does not keep the map from `idle`, #4297.)
         if (!hold && this.renderer.gridNext < Infinity) this.wake(Date.now() + this.renderer.gridNext - performance.now());
+        this.leapt = false;
         if (cameraChanged || animating !== this.moving || proposed || this.easeSent) {
             this.lastCamera = camera; this.easeSent = false;
             this.moving = animating;
