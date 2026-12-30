@@ -1663,6 +1663,11 @@ async function symbolOffsets(mode) {
     const hidden = {...fit, 'text-optional': true, 'icon-allow-overlap': true, 'icon-size': 5, 'icon-text-fit-padding': [10, 10, 10, 10]}, over = {'text-field': 'OO', 'text-allow-overlap': true};
     await offsetPictures(mode, 'a fitted icon whose optional text a collision hides looks (#5665)', 12, projections.flatMap(projection => Object.entries({'fixed anchor': hidden, 'on the ground': {...ground, ...hidden}, 'list of anchors': {...hidden, 'text-variable-anchor': ['left']}})
         .map(([name, layout]) => [`${name}, ${projection}`, layout, {}, undefined, [0, 60], {projection, over}])));
+    // (Text that follows its line: under a name, and on a tilted map where the line is too short for it.)
+    const shown = {...line, 'icon-image': 'blue', 'icon-size': 5, 'text-optional': true, 'icon-allow-overlap': true}, fitted = {...shown, 'icon-text-fit': 'both', 'icon-text-fit-padding': [10, 10, 10, 10]}, screen = {'text-pitch-alignment': 'viewport', 'icon-pitch-alignment': 'viewport'};
+    await offsetPictures(mode, 'an icon on a line whose optional text is hidden looks (#5870)', 12, projections.flatMap(projection => [
+        ...Object.entries({icon: shown, fitted}).map(([name, layout]) => [`${name}, a collision, ${projection}`, layout, {}, undefined, [0, 60], {projection, over: {...upright, ...over}}]),
+        ...Object.entries({icon: shown, fitted}).map(([name, layout]) => [`${name}, no room, ${projection}`, {...layout, ...screen}, {}, undefined, [60], {projection, bearing: 90, line: [[28.2, 30], [31.8, 30]]}])]));
 }
 
 /**
