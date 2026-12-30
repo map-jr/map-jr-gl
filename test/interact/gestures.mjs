@@ -349,24 +349,26 @@ export default async function gestures({page, mode}) {
     check(`[${mode}] follow: the keys + and - and Shift with an arrow, a drag of the compass and a double click keep the follow around the point, and an arrow key pans and ends it (#4698)`,
         kept(fs.plus, 17, 0) && kept(fs.minus, 16, 0) && kept(fs.compassDrag, 16, 20) && kept(fs.dblclick, 17, 20) && fs.arrow?.ended === 1, JSON.stringify(fc));
     // #5960: a tap of two fingers and the second tap of a double tap that the browser cancels (`pointercancel`) do not zoom, as in MapLibre GL JS.
-    const canceled = await page.evaluate(async () => {
+    // (`touchend` and `touchcancel`: the browser tells the end of the touch with that event only, as Safari on iOS can, #3837. Only Chromium constructs Touch objects.)
+    const canceled = await page.evaluate(async ends => {
         const {Map} = await import('/dist/map-jr-gl-maplibre-compat.js'), out = {}, wait = n => new Promise(r => setTimeout(r, n));
         const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:50px;top:30px;width:300px;height:200px;z-index:99'}));
         const m = new Map({container: el, renderer: window.map.renderer, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}, center: [0, 0], zoom: 3, attributionControl: false});
         await new Promise(r => m.once('load', r));
         const send = (type, ...ids) => ids.forEach(id => m.getCanvas().dispatchEvent(new PointerEvent(type, {pointerId: id, pointerType: 'touch', isPrimary: id === 41, clientX: 150 + (id - 41) * 100, clientY: 130, button: 0, buttons: type === 'pointerdown' ? 1 : 0, bubbles: true})));
-        for (const end of ['pointerup', 'pointercancel']) for (const kind of ['two', 'double']) {
+        const finish = (end, ...ids) => end.startsWith('pointer') ? send(end, ...ids) : m.getCanvas().dispatchEvent(new TouchEvent(end, {touches: [], targetTouches: [], changedTouches: ids.map(identifier => new Touch({identifier, target: m.getCanvas(), clientX: 150, clientY: 130})), bubbles: true, cancelable: true}));
+        for (const end of ends) for (const kind of ['two', 'double']) {
             m.jumpTo({zoom: 3}); await wait(600);
-            if (kind === 'two') { send('pointerdown', 41, 42); send(end, 41, 42); } else { send('pointerdown', 41); send('pointerup', 41); send('pointerdown', 41); send(end, 41); }
+            if (kind === 'two') { send('pointerdown', 41, 42); finish(end, 41, 42); } else { send('pointerdown', 41); send('pointerup', 41); send('pointerdown', 41); finish(end, 41); }
             await wait(100);
             for (let i = 0; i < 100 && m.isMoving(); i++) await wait(50);
             out[`${kind} ${end}`] = +m.getZoom().toFixed(3);
         }
         m.remove(); el.remove();
         return out;
-    });
+    }, ['pointerup', 'pointercancel', ...browserName === 'chromium' ? ['touchend', 'touchcancel'] : []]);
     check(`[${mode}] touch: a tap of two fingers and a double tap that the browser cancels do not zoom (#5960)`,
-        JSON.stringify(canceled) === '{"two pointerup":2,"double pointerup":4,"two pointercancel":3,"double pointercancel":3}', JSON.stringify(canceled));
+        Object.entries(canceled).length >= 4 && Object.entries(canceled).every(([k, zoom]) => zoom === (k.endsWith('cancel') ? 3 : k.startsWith('two') ? 2 : 4)), JSON.stringify(canceled));
     // #3837: a touch that ends with touchend and no pointerup or pointercancel (Safari on iOS) does not stay down: the next
     // touch of one finger drags the map and does not pinch against the lost finger. The touch identifiers are the pointer ids
     // as in WebKit, and then other numbers, as in Chromium.
