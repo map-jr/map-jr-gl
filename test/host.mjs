@@ -1430,6 +1430,8 @@ for (const renderer of renderers) {
                 if (kind === 'tap and drag') { send('down', 0); send('up', 0); }
                 send('down', 0);
                 for (let d = 8; d <= 48; d += 8) { send('move', d); await wait(16); }
+                // (The report of the engine can come more than 16 ms after the last move on a loaded machine, #5852.)
+                for (let i = 0; i < 250 && !host.state.get().moving; i++) await wait(20);
                 const moving = host.state.get().moving;
                 for (let i = 0; i < 250 && !host.state.get().idle; i++) await wait(20);
                 const held = host.state.get().idle;
