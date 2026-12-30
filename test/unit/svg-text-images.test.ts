@@ -48,3 +48,8 @@ test('renderToSVG draws an image inside text along a line at the height of the m
     const {point, line} = places();
     assert.ok(Math.abs(line[1] - point[1]) < 0.1, `y ${line[1]} along a line and ${point[1]} at a point`);
 });
+
+test('renderToSVG draws an image inside text along a line as far along as the map (#5939)', () => {
+    const {point, line} = places();
+    assert.ok(Math.abs(line[0] - point[0]) < 0.1, `x ${line[0]} along a line and ${point[0]} at a point`);
+});
