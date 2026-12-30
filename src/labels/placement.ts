@@ -1654,20 +1654,22 @@ export function* placing(
                     else {
                         spot = iconAt(S, fit, ax, ay, 0, 0, S.isize);
                         // (`ix`, `iy`, `iw` and `ih` are those of the collision box: the drawn ones grown about the anchor. See `K`.)
-                        const P = L.p.iconSize.dd ? sz ? ic.size1 / sz : 1 : igrown, ix = X + (spot.ix - X) * P, iy = Y + (spot.iy - Y) * P, iw = spot.iw * P, ih = spot.ih * P;
+                        // (An icon whose size is 0 at this zoom has the box of its size at the next level, laid out at that size: #5874. `k`: the size of
+                        // the box for each pixel of `iw`, which has the size of the drawn icon.)
+                        const k = L.fixedSize ? 1 : iflat ? igk : ip, dd = L.p.iconSize.dd, P = sz ? dd ? ic.size1 / sz : igrown : 1, full = sz ? spot : iconAt(S, fit, ax, ay, 0, 0, (dd ? ic.size1 : L.p.iconSize.eval(Math.floor(tz) + 1)) * k * tr.symbolScale);
+                        const ix = X + (full.ix - X) * P, iy = Y + (full.iy - Y) * P, iw = full.iw * P, ih = full.ih * P;
                         drawn = turnTo(S, angle, ga, spot.ix, spot.iy, spot.iw, spot.ih, iflat);
                         // As in MapLibre GL JS, the collision box of an icon along a line is not turned with the line: it is the box
                         // that the icon would have at a point (#1774).
                         const base = ic.upright ? 0 : turnOfMap;
-                        const held = line ? turnTo(S, base + rot, base + rot - north, ix, iy, iw, ih, iflat) : P === 1 ? drawn : turnTo(S, angle, ga, ix, iy, iw, ih, iflat);
+                        const held = line ? turnTo(S, base + rot, base + rot - north, ix, iy, iw, ih, iflat) : full === spot && P === 1 ? drawn : turnTo(S, angle, ga, ix, iy, iw, ih, iflat);
                         // As in MapLibre GL JS, the collision box keeps the perspective ratio where the drawn icon has none
                         // (`L.fixedSize`, a layer with `icon-offset`): the box and its offset from the anchor grow with it.
                         const r = L.fixedSize ? iflat ? igk : ip : 1, qx = X + (held.bx - X) * r, qy = Y + (held.by - Y) * r;
                         // As in MapLibre GL JS, `text-pitch-alignment` and `text-rotation-alignment` decide the collision box of the icon
                         // too, whatever `icon-pitch-alignment` and `icon-rotation-alignment` are (#2202). An icon at a point has the box of
-                        // its picture, turned by `icon-rotate` with its offset from the anchor. (`k`: the size
-                        // of the box for each pixel of `iw`, which has the size of the drawn icon.)
-                        const k = L.fixedSize ? 1 : iflat ? igk : ip, dx = ix - X, dy = iy - Y;
+                        // its picture, turned by `icon-rotate` with its offset from the anchor.
+                        const dx = ix - X, dy = iy - Y;
                         // (On the globe without pitch, the box lies on the ground only with text on the ground (`flat`): as in
                         // MapLibre GL JS, `text-pitch-alignment` decides it, so a box does not change at the switch to Mercator.)
                         // (On the screen the box has the perspective ratio, `e` for each pixel of `iw`, and turns by the bearing with `bt`.)

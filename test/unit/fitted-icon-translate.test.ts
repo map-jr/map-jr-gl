@@ -319,6 +319,16 @@ test('a fitted icon with an icon-size of 0 has no size, and its text shows as wi
     }
 });
 
+test('the text of a label whose icon-size is 0 and larger at the next level shows, and the icon has the box of that size (#5874)', () => {
+    const grow = ['interpolate', ['linear'], ['zoom'], z, 0, z + 1, 2], data = ['interpolate', ['linear'], ['zoom'], z, ['*', 0, ['length', 'a']], z + 1, ['+', 1, ['length', 'a']]];
+    for (const pitch of [0, 60]) for (const layout of [{}, {'icon-offset': [10, 5], 'icon-rotate': 30}, list, {'symbol-placement': 'line-center'}, {...laid, 'icon-pitch-alignment': 'map'}]) for (const size of [grow, data]) {
+        const all = {...layout, 'icon-text-fit': 'none'}, what = `${JSON.stringify({...all, 'icon-size': size})}, pitch ${pitch}`, {p} = place({...all, 'icon-size': size}, {}, pitch), {p: next} = place({...all, 'icon-size': 2}, {}, pitch);
+        assert.ok(p.shaped, `${what}: the text shows`);
+        assert.deepEqual([p.icon!.w, p.icon!.h], [0, 0], `${what}: the size of the icon`);
+        p.iconBox!.forEach((v, i) => near(v, next.iconBox![i], `${what}: the box, ${i}`));
+    }
+});
+
 for (const align of ['viewport', 'viewport-glyph']) test(`an icon on a line does not turn with the line where text-rotation-alignment is ${align}, also without icon-text-fit (#5655, #5871)`, () => {
     const turn = 40 * Math.PI / 180, line = {'symbol-placement': 'line-center', 'text-rotation-alignment': align, 'icon-text-fit': 'none'};
     for (const sphere of [false, true]) for (const pitch of [0, 50]) for (const layout of [{}, list, {'text-field': ''}]) for (const [flat, angle] of [['viewport', 0], ['map', -turn]] as const) {
