@@ -267,7 +267,8 @@ export default async function events({page, mode, workerCan}) {
     // #5890: a state that is set during a zoom past the `maxzoom` of the source stays, also when a build with the old state was ready then and is
     // shown after the zoom. The state comes in the first frame of the ease at or past the zoom `at`. On the way back to the zoom of the start, a layer
     // that shows only there (`filter`) has no feature in the build for the other zoom. The order of the zooms matters: the first one shows the held
-    // build, and the second one goes to a zoom that the tile was built for before.
+    // build, and the second one goes to a zoom that the tile was built for before. With `other`, a state of a feature that is not in the tile follows
+    // while the build is held. A build that is held is also shown while the state changes faster than the tile is built, and not only after the last change.
     if (!workerCan) skip(`[${mode}] maplibre-compat: a feature state set during a zoom past the maxzoom of its source stays (#5890)`, noWorkerRender);
     else for (const kind of ['vector', 'geojson']) {
         const r = await page.evaluate(async ([renderer, kind]) => {
@@ -276,33 +277,40 @@ export default async function events({page, mode, workerCan}) {
             // The features 1 and 2: two squares of 256 units side by side in the middle of the tile 1/0/0.
             const v = n => { const o = []; while (n > 127) { o.push(n & 127 | 128); n >>>= 7; } o.push(n); return o; }, z = n => v((n << 1) ^ (n >> 31)), len = a => [...v(a.length), ...a];
             const square = (id, x) => [0x12, ...len([8, id, 0x18, 3, 0x22, ...len([9, ...z(x), ...z(1920), 26, ...z(256), 0, 0, ...z(256), ...z(-256), 0, 15])])];
-            const tile = new Uint8Array([0x1a, ...len([0x78, 2, 0x0a, 1, 0x61, ...square(1, 1792), ...square(2, 2048), 0x28, 0x80, 0x20])]).buffer;
+            // The feature 3: a long zigzag line outside the view, which makes a build of the layers `slow` take longer than a frame.
+            const zigzag = Array.from({length: 3000}, (_, i) => [i % 300 * 4, 100 + i % 2 * 60 + Math.floor(i / 300) * 80]), steps = zigzag.slice(1).flatMap(([x, y], i) => [...z(x - zigzag[i][0]), ...z(y - zigzag[i][1])]);
+            const long = [0x12, ...len([8, 3, 0x18, 2, 0x22, ...len([9, ...z(0), ...z(100), ...v(2999 << 3 | 2), ...steps])])];
+            const tile = new Uint8Array([0x1a, ...len([0x78, 2, 0x0a, 1, 0x61, ...square(1, 1792), ...square(2, 2048), ...long, 0x28, 0x80, 0x20])]).buffer;
             const lng = x => x / 4096 * 180 - 180, lat = y => Math.atan(Math.sinh(Math.PI * (1 - y / 4096))) * 180 / Math.PI;
             const ring = x => [[x, 1920], [x, 2176], [x + 256, 2176], [x + 256, 1920], [x, 1920]].map(([a, b]) => [lng(a), lat(b)]);
             mod.addProtocol(scheme, async p => ({data: p.url.endsWith('/1/0/0') ? tile.slice(0) : new ArrayBuffer(0)}));
             const of = kind === 'vector' ? {source: 's', 'source-layer': 'a'} : {source: 's'}, feature = id => kind === 'vector' ? {source: 's', sourceLayer: 'a', id} : {source: 's', id};
             const color = on => ['case', ['boolean', ['feature-state', 'on'], false], on, '#00f'];
             const m = new mod.Map({container: el, renderer, center: [-90, lat(2048)], zoom: 1.2, fadeDuration: 0, canvasContextAttributes: {preserveDrawingBuffer: true}, style: {version: 8,
-                sources: {s: kind === 'vector' ? {type: 'vector', tiles: [`${scheme}://{z}/{x}/{y}`], minzoom: 1, maxzoom: 1} : {type: 'geojson', maxzoom: 1, data: {type: 'FeatureCollection', features: [1, 2].map(id => ({type: 'Feature', id, properties: {}, geometry: {type: 'Polygon', coordinates: [ring(1536 + 256 * id)]}}))}}},
+                sources: {s: kind === 'vector' ? {type: 'vector', tiles: [`${scheme}://{z}/{x}/{y}`], minzoom: 1, maxzoom: 1} : {type: 'geojson', maxzoom: 1, data: {type: 'FeatureCollection', features: [1, 2, 3].map(id => ({type: 'Feature', id, properties: {}, geometry: id === 3 ? {type: 'LineString', coordinates: zigzag.map(([a, b]) => [lng(a), lat(b)])} : {type: 'Polygon', coordinates: [ring(1536 + 256 * id)]}}))}}},
                 layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, {id: 'f', type: 'fill', ...of, paint: {'fill-antialias': false, 'fill-color': color('#f00')}},
                     {id: 'low', type: 'fill', ...of, filter: ['<', ['zoom'], 2], paint: {'fill-antialias': false, 'fill-color': color('#0f0')}}]}});
-            // The colors of the two features at the next `idle`, read in its frame.
+            // The colors of the two features, read in the frame of an event.
+            const read = () => {
+                const c = Object.assign(document.createElement('canvas'), {width: 200, height: 200}).getContext('2d');
+                c.drawImage(m.getCanvas(), 0, 0, 200, 200);
+                return [1920, 2176].map(x => { const p = m.project([lng(x), lat(2048)]); return [...c.getImageData(p.x, p.y, 1, 1).data.slice(0, 3)].map(n => n > 127 ? 1 : 0).join(''); }).join();
+            };
             const colors = () => new Promise(done => {
                 const late = setTimeout(() => done('no idle in 20 s'), 20000);
-                m.once('idle', () => {
-                    clearTimeout(late);
-                    const c = Object.assign(document.createElement('canvas'), {width: 200, height: 200}).getContext('2d');
-                    c.drawImage(m.getCanvas(), 0, 0, 200, 200);
-                    done([1920, 2176].map(x => { const p = m.project([lng(x), lat(2048)]); return [...c.getImageData(p.x, p.y, 1, 1).data.slice(0, 3)].map(n => n > 127 ? 1 : 0).join(''); }).join());
-                });
+                m.once('idle', () => { clearTimeout(late); done(read()); });
             });
             await colors();
             const out = {};
             const state = on => { for (const id of [1, 2]) m.setFeatureState(feature(id), {on}); };
-            const run = async (name, wanted, at, back) => {
-                const set = new Promise(r => { const move = () => { if (m.getZoom() < at) return; m.off('move', move); state(true); r(); }; m.on('move', move); });
-                m.easeTo({zoom: back ? 2.4 : 3.6, duration: back ? 300 : 700, easing: t => t});
+            const wait = ms => new Promise(r => setTimeout(r, ms));
+            const past = (at, act) => new Promise(r => { const move = () => { if (m.getZoom() < at) return; m.off('move', move); act(); r(); }; m.on('move', move); });
+            const run = async (name, wanted, at, back, other) => {
+                const set = past(at, () => state(true));
+                m.easeTo({zoom: other ? 2.9 : back ? 2.4 : 3.6, duration: other ? 1500 : back ? 300 : 700, easing: t => t});
                 await set;
+                // (The zoom goes on meanwhile, so that the build stays held.)
+                if (other) { await wait(150); m.setFeatureState(feature(99), {on: true}); await wait(150); }
                 if (back) m.easeTo({zoom: 1.2, duration: 100});
                 let got = await colors();
                 // (An `idle` that was on its way when the state came is of the picture before it: a wrong color must stay to count.)
@@ -314,6 +322,21 @@ export default async function events({page, mode, workerCan}) {
             };
             for (const at of [3.45, 2.5]) await run(`at ${at}`, '100,100', at);
             await run('back from 2.35', '010,010', 2.35, true);
+            await run('back after a state of another feature', '010,010', 2.35, true, true);
+            // The layer `high` reads no state, and only the build that is held has its features.
+            const added = colors();
+            m.addLayer({id: 'high', type: 'fill', ...of, filter: ['>=', ['zoom'], 3], paint: {'fill-antialias': false, 'fill-color': '#ff0'}});
+            for (let i = 0; i < 20; i++) m.addLayer({id: `slow${i}`, type: 'line', ...of, filter: ['==', ['id'], 3], layout: {'line-join': 'round'}, paint: {'line-width': 4, 'line-color': color('#f00')}});
+            await added;
+            let timer, on = false;
+            const begun = past(3.1, () => { timer = setInterval(() => m.setFeatureState(feature(1), {on: on = !on}), 4); });
+            m.easeTo({zoom: 3.3, duration: 700, easing: t => t});
+            await begun;
+            out.high = await new Promise(done => {
+                const late = setTimeout(() => done('not shown in 10 s of changes'), 10000);
+                m.on('render', () => { if (read() === '110,110') { clearTimeout(late); done('ok'); } });
+            });
+            clearInterval(timer);
             m.remove(); el.remove(); mod.removeProtocol(scheme);
             return out;
         }, [mode, kind]);
