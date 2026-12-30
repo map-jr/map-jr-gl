@@ -848,11 +848,13 @@ The camera methods of the entry `@map-jr/map-jr-gl/maplibre-compat` (`jumpTo`, `
 
 As in MapLibre GL JS, `jumpTo`, `setCenter`, `setZoom`, `setBearing`, `setPitch`, `setPadding`, and `easeTo`, `flyTo` and `fitBounds` with `duration: 0` and without `around`, fire all the events of their move before they return, and the engine's later report of the same move fires no second `move`.
 
-As in MapLibre GL JS, an `easeTo`, `flyTo` or `fitBounds` that is called during a mouse drag does not stop the drag. The call fires `movestart` for the ease, and `zoomstart`, `rotatestart` and `pitchstart` for each axis that it changes. The end of the ease fires `moveend`, and the release of the pointer fires `dragend` and a second `moveend`.
+As in MapLibre GL JS, the events of eases and jumps wait in one queue, also during a gesture. When a listener of these events calls `jumpTo`, `easeTo`, `flyTo` or `stop`, the events of that call fire after every listener has got the event that is firing: first the end events and the `moveend` of the ease that it replaces, then its own `movestart`. A listener that moves the map in every `movestart`, `move` or `moveend` therefore never ends, also when it ignores its own events with a variable that it sets back right after the call. The events of a gesture, of `resize` and of `setVerticalFieldOfView` do not wait.
+
+As in MapLibre GL JS, an `easeTo`, `flyTo` or `fitBounds` that is called during a mouse drag does not stop the drag. The call fires `movestart` for the ease, and `zoomstart`, `rotatestart` and `pitchstart` for each axis that it changes. The end of the ease fires `moveend`, and the release of the pointer fires `dragend` and a second `moveend`. During a turn with the right button, the release fires `rotateend` in place of `dragend`.
 
 A release while the ease runs fires `dragend` and `moveend`, and the ease then ends with its own `moveend` and no second `movestart`.
 
-`stop()`, `jumpTo` and a second `easeTo` during the drag can still fire other events than MapLibre GL JS does.
+A camera call in a listener of an event of the drag itself can still fire other events than MapLibre GL JS does.
 
 The options `zoomSnap` and `zoomSnapOffset` and their methods work as in MapLibre GL JS: with a `zoomSnap` above 0, the zoom of `jumpTo`, `easeTo`, `flyTo` and `zoomIn` or `zoomOut` goes to the nearest multiple of it plus the offset, and `cameraForBounds` and `fitBounds` go to the one below. The double click, the double tap, the keys and the navigation buttons move by `zoomSnap` when it is above 1. A turn of a mouse wheel and the inertia of a pinch end at the next one in their direction. A trackpad, and a pinch that ends without inertia, do not snap.
 

@@ -1853,21 +1853,23 @@ export class Map {
     }
     /** @internal Called when `easeTo` has sent an animation (not a jump). The compat entry starts the movement here. */
     protected easeStarted(_c: Extract<Command, {type: 'ease'}>) {}
-    /** Fires the start events that wait for the `movestart` of an animation (the compat entry). */
-    protected fireStarts?(): void;
     /** @internal Starts a movement now, with `movestart`, instead of at the first report of the engine. */
     protected begin(on?: () => void) { this.easedDuringDrag = false; this.beganAt = this.seq; on?.(); if (!this.moving) { this.moving = true; this.fire('movestart'); } }
     /** @internal Ends an ease that runs during a gesture, with its end events: the gesture goes on (#2591). */
     protected endEase() {
         if (!this.easedDuringDrag) return;
-        const g = this.gestureAxes;
+        const g = this.gestureAxes, held = this.byGesture();
         this.settle();
-        // (The drag is not over: its release fires `dragend` and the `moveend` of the drag.)
-        this.moving = this.dragging;
-        [this.zooming, this.rotating, this.pitching] = this.dragging ? g : [false, false, false];
+        // (The gesture is not over: its release fires `dragend` and the `moveend` of the gesture.)
+        this.moving = held && (this.dragging || !!g[4]);
+        [this.zooming, this.rotating, this.pitching, this.rolling] = held ? g : [false, false, false, false];
     }
-    /** The zoom, rotate and pitch of the gesture while an ease runs during it. */
-    protected gestureAxes = [false, false, false];
+    /** @internal True while a drag, a pinch or a turn moves the map. */
+    protected byGesture() { return this.dragging || this.startsDrag || this.dragRotate.active; }
+    /** True while the `movestart` and the `dragstart` of a drag fire. */
+    protected startsDrag = false;
+    /** The zoom, rotate, pitch and roll of the gesture while an ease runs during it, and whether the gesture has moved the map. */
+    protected gestureAxes = [false, false, false, false];
     protected easedDuringDrag = false;
     /** The command that began the movement: a report of the engine from before it does not end the movement. */
     protected beganAt = 0;
@@ -3315,7 +3317,7 @@ export class Map {
             [this.zooming, this.rotating, this.pitching] = g;
         }
         const own = this.easedDuringDrag, axes = own ? this.gestureAxes : [this.zooming, this.rotating, this.pitching];
-        this.gestureAxes = [false, false, false];
+        this.gestureAxes = [false, false, false, false];
         this.moving = !!inertia;
         // (A report of the worker that answers a command from before the release can arrive after it, and it starts no second movement, #2397.)
         if (!own) this.silenced = this.seq;
@@ -3331,7 +3333,7 @@ export class Map {
     /** Ends the zoom, rotate and pitch of a gesture whose drag goes on, with their end events (#2651). */
     private endAxes() {
         const own = this.easedDuringDrag, axes = own ? this.gestureAxes : [this.zooming, this.rotating, this.pitching];
-        if (own) this.gestureAxes = [false, false, false];
+        if (own) this.gestureAxes = [false, false, false, false];
         else { this.zooming = this.rotating = this.pitching = false; this.axesEnded = this.seq; }
         this.endsOf(axes);
     }
@@ -3360,7 +3362,6 @@ export class Map {
     private moveEnded() { this.fire('moveend'); if (!this.removed && this._still()) this.pass({type: 'repaint'}); }
     /** Ends a movement: the end events of zoom, rotate, pitch and roll, then `moveend`. */
     private settle() {
-        this.fireStarts?.();
         this.moving = false; this.easedDuringDrag = false;
         this.eased = undefined; // (the ease, if one ran, has ended: a restart does not run it again)
         // (All of them end before the first event: isRotating() is false in zoomend, as in MapLibre GL JS, #5321.)
@@ -3770,8 +3771,11 @@ export class Map {
                 const pan = () => {
                     // As in MapLibre GL JS, `movestart` comes before `dragstart`, and the camera moves (`move`) before `drag`.
                     if (!this.dragging) {
-                        if (!this.moving) { this.moving = true; this.fire('movestart', {originalEvent: e}); }
-                        this.fire('dragstart', {originalEvent: e});
+                        this.startsDrag = true;
+                        try {
+                            if (!this.moving) { this.moving = true; this.fire('movestart', {originalEvent: e}); }
+                            this.fire('dragstart', {originalEvent: e});
+                        } finally { this.startsDrag = false; }
                     }
                     this.dragging = this.dragged = this.dragPan.active = true;
                     // (With 3D terrain the page does not know the ground well enough, and the engine moves the camera alone.)
@@ -3947,6 +3951,8 @@ export class Map {
             // that the drag asked for, because the view of a worker renderer can be a frame behind.
             const spin = rotating && !turnOff && turnInertia(samples, now);
             if (rotating) samples = [];
+            // (An ease that began during the turn goes on, as in MapLibre GL JS.)
+            if (rotating && this.easedDuringDrag) this.released();
             if (spin) this.actOn(e, () => this.easeTo({bearing: this.spinBearing(last.x + spin.bearing), pitch: last.y + spin.pitch, duration: spin.duration, easing: spin.easing ?? bezier(0, 0, 0.3, 1)}));
             // A rotate drag released after a pause ends here; one released while the engine still turns ends at its next report.
             else endTurn();
