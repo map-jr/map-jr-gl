@@ -4308,6 +4308,37 @@ for (const renderer of renderers) {
             return {notIdle: samples.filter(v => !v).length, moved};
         }, renderer);
         check(`[${renderer}] a map that follows a live point with a loop stays idle while new positions come (#1870)`, followIdle.notIdle === 0 && followIdle.moved > 0.0005, JSON.stringify(followIdle));
+        // The same map gets each position right after the `moveend` of the glide before it, with `patch()` and `update()`:
+        // `idle` stays true, and new data of a source that is not live still ends it (#5704).
+        const afterGlide = await page.evaluate(async renderer => {
+            const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:600px;height:400px'}));
+            const point = k => ({type: 'Feature', id: 'me', properties: {}, geometry: {type: 'Point', coordinates: [k / 5000, 0]}});
+            const spec = {style: {version: 8, sources: {}, layers: []}, renderer, attribution: false, initialView: {center: [0, 0], zoom: 16},
+                sources: {me: {type: 'geojson', live: {glide: 200}}, other: {type: 'geojson'}}, layers: ['me', 'other'].map(id => ({id, type: 'circle', source: id})),
+                data: {me: point(0), other: point(0)}, follow: {source: 'me', id: 'me'}};
+            const host = t.lib.createMap(el, spec);
+            await t.idle(host);
+            let notIdle = 0, data = spec.data;
+            const off = host.state.subscribe(state => { if (!state.idle) notIdle++; });
+            // (The promise of `once` goes on after all that the map does at the end of the glide, and before the next frame.)
+            const glide = send => Promise.race([host.once('moveend').then(() => { send(); return true; }), new Promise(r => setTimeout(r, 8000, false))]);
+            const next = k => () => { data = {...data, me: point(k)}; if (k % 2) host.patch({data: {me: data.me}}); else host.update({...spec, data}); };
+            next(1)();
+            let glides = 0;
+            for (let k = 2; k <= 5; k++) if (await glide(next(k))) glides++;
+            let once;
+            await glide(() => { once = Promise.race([host.once('idle').then(() => true), new Promise(r => setTimeout(r, 8000, false))]); });
+            const out = {glides, notIdle, once: await once, moved: host.state.get().view.center[0]};
+            off();
+            host.patch({data: {other: point(1)}});
+            out.busy = !host.state.get().idle;
+            await t.idle(host);
+            host.destroy(); el.remove();
+            t.gpuDone();
+            return out;
+        }, renderer);
+        check(`[${renderer}] live data right after the moveend of a glide keeps state.idle true, once('idle') resolves, and other new data ends it (#5704)`,
+            afterGlide.glides === 4 && afterGlide.notIdle === 0 && afterGlide.once && afterGlide.moved > 0.0008 && afterGlide.busy, JSON.stringify(afterGlide));
         // With `extrapolate` (#4363), a point fed once a second with `speed` and `heading` moves on from each position: the
         // camera of `follow`, which is the drawn point at each frame, is within 1 m of the true position of the point at the time
         // of that frame. (Without it, the point is one interval, 5 m, behind.) A wrong `extrapolate`, and a feature with `speed`
