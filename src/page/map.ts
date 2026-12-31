@@ -3573,11 +3573,13 @@ export class Map {
         let firstPan: (() => void) | undefined;
         /** The `stop` of the press of the first pointer, or 0 when a wheel zoom goes on. */
         let pressed = 0;
+        /** At the start of a drag or a turn: the movement that the press stopped ends here, before that of the gesture, when the engine
+         * has not answered the `stop` of the press yet (#6001, #6024). Its reports up to here fire no events. */
+        const endStopped = () => { if (this.moving && this.reported < pressed && !this.followed) { this.axesEnded = this.silenced = this.seq; this.halt(); } };
         const startPan = () => { const pan = firstPan; firstPan = undefined; if (!panOff && !this.removed) pan?.(); };
         /** Fires `dragstart`. As in MapLibre GL JS, `movestart` comes before it, and the camera moves (`move`) before `drag`: see `dragMove`. */
         const startDrag = (e: PointerEvent) => {
-            // (The engine has not answered the `stop` of the press yet: the movement that it stopped ends here, before that of the drag, #6001.)
-            if (this.moving && this.reported < pressed && !this.followed) { this.axesEnded = this.seq; this.halt(); }
+            endStopped();
             this.startsDrag = true;
             try {
                 if (!this.moving) { this.moving = true; this.fire('movestart', {originalEvent: e}); }
@@ -3868,7 +3870,7 @@ export class Map {
                     const list = pinchSamples;
                     pinchFrame ||= requestAnimationFrame(() => { pinchFrame = 0; list.push({t: performance.now(), x: pinchZ, y: pinchB}); });
                 }
-            } else if (rotating) { if (!turnOff) { this.dragRotate.active = true; const b = ctrlRight ? 0 : turn(prev, p), t = performance.now(); aim = {b: aim.b + b, p: Math.max(this.tr.minPitch, Math.min(this.tr.maxPitch, aim.p - dy * 0.5))}; addTurnSample(samples, {t, x: aim.b, y: aim.p}); postTurn({type: 'rotate', delta: b, pitch: -dy * 0.5, ...rolls && {roll: (p.x - prev.x) * (p.y < this.tr.cy ? -.3 : .3)}}); } } // right- or ctrl-drag: turn and tilt
+            } else if (rotating) { if (!turnOff) endStopped(); if (!turnOff && !this.removed) { this.dragRotate.active = true; const b = ctrlRight ? 0 : turn(prev, p), t = performance.now(); aim = {b: aim.b + b, p: Math.max(this.tr.minPitch, Math.min(this.tr.maxPitch, aim.p - dy * 0.5))}; addTurnSample(samples, {t, x: aim.b, y: aim.p}); postTurn({type: 'rotate', delta: b, pitch: -dy * 0.5, ...rolls && {roll: (p.x - prev.x) * (p.y < this.tr.cy ? -.3 : .3)}}); } } // right- or ctrl-drag: turn and tilt
             else if (moved > 3 && pointers.size === 1 && !panOff && this.dragPan.isEnabled() && !(e.pointerType === 'touch' && this.gated && (solo(e), true))) {
                 const pan = () => {
                     if (!this.dragging) startDrag(e);
