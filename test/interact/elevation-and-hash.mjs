@@ -462,12 +462,15 @@ export default async function elevationAndHash({page, mode, workerCan}) {
                 layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, {id: 'relief', type: 'hillshade', source: 'dem'}]}});
             const idle = new Promise(r => { m.once('idle', () => r(true)); setTimeout(() => r(false), 60000); }), out = {};
             if (kind === 'pictures') {
-                // The three other tiles are drawn: no draw for 2 seconds.
-                const until = performance.now() + 30000;
-                while ((!made.size || performance.now() - drawn < 2000) && performance.now() < until) await new Promise(r => setTimeout(r, 100));
-                out.quiet = performance.now() < until;
-                out.before = made.size;
-                made.clear();
+                // The three other tiles are drawn: no draw for 2 seconds. (A worker renderer draws where the page does not see it, and
+                // only the color is judged there: the tile comes at once.)
+                if (mode === 'main') {
+                    const until = performance.now() + 30000;
+                    while ((!made.size || performance.now() - drawn < 2000) && performance.now() < until) await new Promise(r => setTimeout(r, 100));
+                    out.quiet = performance.now() < until;
+                    out.before = made.size;
+                    made.clear();
+                }
                 await window.release5394();
             }
             out.idle = await idle;
