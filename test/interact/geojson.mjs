@@ -457,8 +457,8 @@ export default async function geojson({page, mode, canWorker}) {
         protos.forEach((p, i) => { p.postMessage = function (msg, ...rest) {
             if (msg?.type === 'geojson') count.geojson++;
             if (msg?.type === 'style' && msg.style) count.data += Object.keys(msg.data ?? {}).length + Object.values(msg.style.sources).filter(s => s.data !== undefined).length;
-            if (msg?.type === 'style' && msg.layers) count.rules++;
-            if (msg?.type === 'contours') count.contours++;
+            if (msg?.name === 'setStyle') count.rules++;
+            if (msg?.name === 'setContours') count.contours++;
             return real[i].call(this, msg, ...rest);
         }; });
         const settle = () => new Promise(r => setTimeout(r, 300));
