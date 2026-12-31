@@ -3377,7 +3377,7 @@ export class Engine {
             const q = tr.projectTile(p.tile, p.src.x, p.src.y, lift, at);
             // (An anchor that is too far away or beyond the horizon is not drawn in this frame, as at a placement (#924).
             // It keeps its state, as on the globe.)
-            if (tooFar(tr, q[2], far)) continue;
+            if (tooFar(tr, q[2], far, p.stays)) continue;
             // With 3D terrain, a label behind a ridge is drawn faint, or not drawn when the ground hides it, in each frame, as
             // MapLibre GL JS does in its shaders (`calculate_visibility`). It keeps its place and its room (#4588).
             const seen = seenOf(tr, p, q[2]);
