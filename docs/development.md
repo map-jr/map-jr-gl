@@ -605,9 +605,10 @@ The build gives short names to private class members (`scripts/private-names.mjs
 shorten property names. Declare a member `private` and use it as `this.name` to get a short name in the built files. Run
 `node scripts/private-names.mjs` to see the names that the build shortens. A name is kept when a class has a public
 member with it, or when code can read it in another way than `this.name`: through `any` (`(map as any).name`), as a string
-(`'name' in map`, `this[key]`) or as a field of a type in a cast. The comment of `uses` has the list. An untyped value
-that the script does not see as `any`, such as the parameter of a callback, must not be an object of a class whose private
-members the code reads: write a function with `this: any` and call it with the object, as `src/page/shot.ts` does.
+(`'name' in map`, `this[key]`) or as a field of a type in a cast. The comment of `uses` has the list. The type checker of
+TypeScript adds the reads that only the types show (`readByType`, #5966): a property of a value of the type `any`, such as
+`list.map(m => m.name)` over `any[]`, a property that a cast to a named type or `Object.assign()` reaches. Such a read
+keeps the long name in each class, also when the value is another object, so give a value its type where you can.
 `test/unit/private-names.test.ts` checks the types of `src/` after the renaming, which finds each read with a type.
 
 Some members cannot be private, because other files use them (`tr.worldSize`). The list `INTERNAL` in the script has
