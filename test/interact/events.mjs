@@ -805,6 +805,17 @@ export default async function events({page, mode, workerCan}) {
         await new Promise(f => setTimeout(f, 1000)); window.popup?.remove(); return r;
     });
     check(`[${mode}] a tap whose features come after 700 ms: the click waits for them (#5059)`, lateTap.ms > 600 && lateTap.found > 0, JSON.stringify(lateTap));
+    // #5962: a press loads no tile, so the map stays loaded from that task on, also while the engine has not answered. (Until the next
+    // `idle`, so that a late report cannot say otherwise.)
+    await page.waitForFunction(() => window.map.areTilesLoaded() && !window.map.isMoving(), null, {timeout: 30000});
+    const pressed = await page.evaluate(async () => {
+        const m = window.map, is = () => m.areTilesLoaded() && m.loaded(), r = {before: is()};
+        const idle = new Promise(f => { m.once('idle', () => f(true)); setTimeout(f, 20000, false); }), timer = setInterval(() => { r.later &&= is(); }, 5);
+        r.later = true; window.touch('pointerdown', 11, 300, 300); r.press = is();
+        r.idle = await idle; clearInterval(timer);
+        window.touch('pointercancel', 11, 300, 300); return r;
+    });
+    check(`[${mode}] a press on a map at rest keeps areTilesLoaded() and loaded() true (#5962)`, pressed.before && pressed.press && pressed.later && pressed.idle, JSON.stringify(pressed));
     // (No question gets an answer until `release`. The first click asks about a new place, and the answer for the place of the second
     // one is there. A timer of 1 s that starts with the double click says whether its wait is the short one, also on a slow machine.)
     const lateOrder = await page.evaluate(async () => {

@@ -1709,6 +1709,8 @@ export class Engine {
                     if (!this.inPreFrame) this.extraFrame();
                     return;
                 }
+                // (The image takes the place of an icon of the sprite, which the buffers of the tiles have: they are made again, #5841.)
+                if (this.imageOf(c.name)) this.iconsAll = true;
                 this.dropImage(c.name);
                 const rect = this.addSprite(c.w, c.h, c.data);
                 if (rect) this.images.set(c.name, {x: rect[0], y: rect[1], width: c.w, height: c.h, pixelRatio: c.w / c.width, custom: true, stretchX: c.stretchX, stretchY: c.stretchY, content: c.content, textFitWidth: c.textFitWidth, textFitHeight: c.textFitHeight, sdf: c.sdf});
@@ -2794,9 +2796,10 @@ export class Engine {
         if (this.terrainPart && !this.terrainCode && this.renderer.linked('terrain')) this.terrainCode = this.terrainPart;
         this.skipPreFrame = false;
         this.served = this.wants;
-        // (After the last paint transition the layers get their new values back, and a frame does no work for them, #960.)
+        // (After the last paint transition the layers get their new values back, and a frame does no work for them, #960. A translate of
+        // a symbol layer that ends has moved its symbols: the labels are placed again, and a query takes the reach of the icons again, #5980.)
         this.drawnAt = clockAt;
-        if (this.transitionEnd && clockAt >= this.transitionEnd) { this.transitionEnd = 0; for (const l of [...this.layers, this.light]) for (const k in l.p) l.p[k] = (l.p[k] as any).to ?? l.p[k]; }
+        if (this.transitionEnd && clockAt >= this.transitionEnd) { this.transitionEnd = 0; for (const l of [...this.layers, this.light]) for (const k in l.p) { const to = (l.p[k] as any).to; if (!to) continue; l.p[k] = to; if (l.type === 'symbol' && (k === 'translate' || k === 'iconTranslate')) this.placeDirty = true, this.reaches.clear(); } }
         compileFor(this.states); // (the sky of the style is compiled when it is drawn)
         if (this.lost || (tr.globeStops && !tr.globe)) return;
         // A map of size 0 (a container with `display: none`) needs no tiles and draws nothing. As in MapLibre GL JS, it is
@@ -3375,7 +3378,7 @@ export class Engine {
             const q = tr.projectTile(p.tile, p.src.x, p.src.y, lift, at);
             // (An anchor that is too far away or beyond the horizon is not drawn in this frame, as at a placement (#924).
             // It keeps its state, as on the globe.)
-            if (tooFar(tr, q[2], far)) continue;
+            if (tooFar(tr, q[2], far, p.stays)) continue;
             // With 3D terrain, a label behind a ridge is drawn faint, or not drawn when the ground hides it, in each frame, as
             // MapLibre GL JS does in its shaders (`calculate_visibility`). It keeps its place and its room (#4588).
             const seen = seenOf(tr, p, q[2]);
