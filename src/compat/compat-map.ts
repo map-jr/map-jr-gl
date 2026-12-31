@@ -1102,7 +1102,8 @@ export class Map extends CoreMap {
     /** Replaces the pixels of an image added earlier and keeps its options. An image of another size, or a name that has no image, fires an `error` event and changes nothing, as in MapLibre GL JS. Returns a promise of the map; MapLibre GL JS returns the map. */
     updateImage(name: string, image: Parameters<CoreMap['addImage']>[1] | StyleImageInterface) {
         // (An unknown name fires an `error` with the text of MapLibre GL JS and changes nothing; the main API throws; #2417.)
-        if (!this.imageInputs.has(name)) { this.fire('error', {error: new Error('The map has no image with that id. If you are adding a new image use `map.addImage(...)` instead.')}); return Promise.resolve(this); }
+        // (An icon of the sprite is an image that the map has, but its pixels cannot be changed here, #5995.)
+        if (!this.imageInputs.has(name)) { this.fire('error', {error: this.spriteNames.includes(name) ? new Error(`[map-jr-gl] E5995 updateImage("${name}"): an icon of the sprite cannot be updated. To replace it, call addImage("${name}", image) with the options that you need, such as pixelRatio.`) : new Error('The map has no image with that id. If you are adding a new image use `map.addImage(...)` instead.')}); return Promise.resolve(this); }
         // (An image that draws with WebGL, before or after, takes a new place: addImage gives it, with the options of the old image.)
         if (webgl(image) || webgl(this.animated.get(name))) return this.addImage(name, image, this.imageInputs.get(name)?.[1]);
         const size = (i?: unknown) => { const {width, height, naturalWidth, naturalHeight} = (i ?? {}) as Record<string, number>; return [naturalWidth ?? width, naturalHeight ?? height]; };

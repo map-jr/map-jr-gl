@@ -233,6 +233,21 @@ export default async function images({page, mode}) {
     }, mode).catch(e => ({error: String(e)}));
     check(`[${mode}] removeImage() of a sprite icon warns that the icon stays (#5994)`,
         kept.warnings?.length === 1 && kept.warnings[0].includes('E5994 removeImage("pin")') && kept.has && kept.list.join() === 'pin', JSON.stringify(kept));
+    const refused = await page.evaluate(async renderer => {
+        const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+        const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:200px;height:200px'}));
+        const m = new mod.Map({container: el, renderer, attributionControl: false, center: [0, 0], zoom: 1, style: {version: 8, sprite: `${location.origin}/test-5841/sprite`, sources: {}, layers: []}});
+        const errors = [];
+        m.on('error', e => errors.push(String(e.error?.message)));
+        try {
+            await new Promise((r, j) => { m.once('idle', r); setTimeout(() => j(new Error('no idle within 30 s')), 30000); });
+            await m.updateImage('pin', {width: 60, height: 60, data: new Uint8Array(14400)});
+            await m.updateImage('none', {width: 1, height: 1, data: new Uint8Array(4)});
+            return {errors};
+        } finally { m.remove(); el.remove(); }
+    }, mode).catch(e => ({error: String(e)}));
+    check(`[${mode}] updateImage() of a sprite icon says that the icon cannot be updated, not that the map has no such image (#5995)`,
+        refused.errors?.length === 2 && /E5995 .*pin/.test(refused.errors[0]) && refused.errors[1].startsWith('The map has no image'), JSON.stringify(refused));
     await page.unroute('**/test-5841/sprite*', sheet);
     // #3654: an image that finds no free place makes the map place its images again in a larger texture (#27). An icon of
     // a layer with "icon-allow-overlap" shows its own image from the first frame after that, not the part of the texture
