@@ -1872,9 +1872,10 @@ export default async function compatCamera({page, mode}) {
     // for that one. With `once`, only the feature 2 gets a state. With `zoom`, one jump goes to a zoom at which the tile is built again: the background
     // `z` starts at that zoom and covers the tile, and the layer `q` over it is only in the new build. `load` waits for that build. (The second source is
     // then a raster tile: new GeoJSON would build the vector tile again by itself.)
+    // With `another feature` and `three features` (#5891), the first call sets the states of the features 1 and 2, and `load` waits for them.
     // With a worker, the picture is the one that the worker had drawn at its last `idle` (`drawnWorker`).
     if (mode === 'worker' && !await workerRenders(page)) skip(`[${mode}] maplibre-compat: load fires while the page calls setFeatureState in each frame (#5740)`, noWorkerRender);
-    else for (const call of ['setFeatureState', 'removeFeatureState', 'a state that no layer reads', 'updateImage', 'once', 'zoom']) {
+    else for (const call of ['setFeatureState', 'removeFeatureState', 'a state that no layer reads', 'updateImage', 'once', 'zoom', 'another feature each time', 'three features in turn']) {
         const spots = [[100, 140], [300, 140], [200, 180]], r = await page.evaluate(async ([renderer, call, png, spots, code]) => {
             const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
             const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px;z-index:99'}));
@@ -1904,10 +1905,12 @@ export default async function compatCamera({page, mode}) {
                 if (!on || !m?.getSource('v')) return;
                 const i = ++at.calls;
                 if (call === 'updateImage') return m.hasImage('i') ? m.updateImage('i', image(i)) : m.addImage('i', image(i));
+                const turn = call.startsWith('another') ? 10 + i : call.startsWith('three') ? [1, 3, 4][i % 3] : 1;
+                if (turn > 1 && !at.once) { at.once = true; m.setFeatureState(feature(1), {n: 100}); m.setFeatureState(feature(2), {n: 200}); }
                 if (call !== 'zoom' && !at.once && at.answered === 2 && (renderer === 'main' || idle && picture()[2][0] > 200)) { at.once = true; m.setFeatureState(feature(2), {n: 200}); }
                 if (call === 'once') return;
                 if (call === 'removeFeatureState') m.removeFeatureState(feature(1));
-                m.setFeatureState(feature(1), {n: 1 + i % 199});
+                m.setFeatureState(feature(turn), {n: 1 + i % 199});
             };
             const createWorker = renderer !== 'worker' ? undefined : () => {
                 const w = new Worker(URL.createObjectURL(new Blob([code], {type: 'text/javascript'})));
@@ -1936,7 +1939,7 @@ export default async function compatCamera({page, mode}) {
             return at;
         }, [mode, call, [...solidPNG(256, [255, 255, 255])], spots, drawnWorker(spots)]);
         const reads = !/reads|updateImage/.test(call), drawn = r.load === 2 && r.left[1] > 200 && r.right[1] > 200 && r.second.every(x => x > 200);
-        check(`[${mode}] maplibre-compat: ${call === 'once' ? 'load waits for a setFeatureState before it' : call === 'zoom' ? 'load waits for the tiles of a new zoom while the page calls setFeatureState in each frame' : `load fires while the page calls ${call.includes(' ') ? `setFeatureState (${call})` : call} in each frame, once both sources are drawn, and idle after that`} (#5740)`,
+        check(`[${mode}] maplibre-compat: ${call === 'once' ? 'load waits for a setFeatureState before it' : call === 'zoom' ? 'load waits for the tiles of a new zoom while the page calls setFeatureState in each frame' : `load fires while the page calls ${call.includes(' ') ? `setFeatureState (${call})` : call} in each frame, once both sources are drawn, and idle after that`} (${/feature(s in| each)/.test(call) ? '#5891' : '#5740'})`,
             r.calls > 0 && r.during === true && drawn && (call === 'zoom' ? r.left.concat(r.right).every(x => x > 200) : !reads || (Math.abs(r.right[0] - 200) < 3) === r.set && (call === 'once' ? r.set : r.left[0] > 0)) && r.idle === true, JSON.stringify(r));
     }
 
