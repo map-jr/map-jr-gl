@@ -649,6 +649,8 @@ the order of declarations:
   except the members that a part of the worker reads, and the names in the shaders (variables, functions, inputs,
   outputs and uniforms, with the JavaScript that sets the uniforms). Two programs can use the same letter for different
   things. A name that a shader or the JavaScript of a part of the worker uses stays.
+  The search starts with random names, so it runs three times for each file, and the build goes on with the result that
+  an estimate of the gzip size says is the smallest. The engine for main-thread rendering gets one start.
 - `refineNames` goes through the one-letter names again, one after the other. It takes another letter when an estimate
   of the compressed size, for gzip and for brotli together, says that the file gets smaller.
 - `orderPieces` moves top-level functions and the methods of classes next to similar ones. A function that a variable

@@ -425,7 +425,8 @@ compactLater([...new Set(['map-jr-gl.js', 'map-jr-gl-maplibre-compat.js'].flatMa
     // (compact.mjs takes a name that a shader of the engine has from another file for a number.)
     for (const f of withStaticImports(engine[0], fromDist)) if (f !== engine[0] && shaderWords(production[f]).all.size) throw new Error(`build.mjs: the engine for main-thread rendering imports dist/${f}, which has shaders. Put its file of src/ into the group engine-entry of chunkGroups.`);
     const words = chunks.filter(f => f !== engine[0]).map(f => shaderWords(production[f]));
-    compactLater(engine, () => ({foreign: Object.fromEntries(['all', 'props'].map(k => [k, new Set(words.flatMap(w => [...w[k]]))]))}));
+    // (One start: a map with a worker does not load this file, and more starts take about a minute of processor time each.)
+    compactLater(engine, () => ({starts: 1, foreign: Object.fromEntries(['all', 'props'].map(k => [k, new Set(words.flatMap(w => [...w[k]]))]))}));
 }
 // (The page of the development build puts the text back into the messages of the worker file, which has only their codes: src/tiles/worker-texts.ts, #5354.)
 const workerTexts = {name: 'worker-texts', enforce: 'pre', transform(code, id) {

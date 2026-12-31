@@ -182,6 +182,13 @@ test('compact: two runs give the same file, and the size of the text goes down',
     assert.ok(size(a.code) < size(code), `${size(a.code)} and ${size(code)}`);
 });
 
+test('compact: of several starts, the file goes on with the smallest', async () => {
+    const code = Array.from({length: 60}, (_, i) => `function f${i}(e,t,n){let r=e.map(e=>e*${i % 7}),i=t[r.length-${i % 3}],a=n(i,r),o=[a,${i},t];for(let s of r)o.push(s+a);return i?n(r,o):t.slice(${i % 5},r[0]).map((e,t)=>e+t)}`).join('') + 'RESULT=f1([1,2],[3,4],(e,t)=>[e,t]);';
+    const one = await compact(code, null, {starts: 1}), best = await compact(code), size = (s: string) => deflateSize(new TextEncoder().encode(s));
+    assert.deepEqual(run(best.code), run(code));
+    assert.ok(size(best.code) < size(one.code), `${size(best.code)} and ${size(one.code)}`);
+});
+
 test('compact: the second search makes the file smaller, and its parts have whole functions', () => {
     // (Each function has a text of its own, and every third one has another name for its first parameter.)
     const code = Array.from({length: 420}, (_, i) => { const e = i % 3 ? 'e' : 'q', own = Array.from({length: 40}, (_, k) => (i * 7919 + k * 104729) % 99991).join(''); return `function f${i}(${e},t,n){let r=${e}.length+${i},i=t[${e}.length];return i?n(${e},i,${e}[0]):${e}.concat(r,"${own}",${e}[1])}`; }).join('') + 'RESULT=f1([1,2],[3,4],(e,t)=>[e,t]);';

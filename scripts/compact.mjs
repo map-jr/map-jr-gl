@@ -21,8 +21,10 @@ const WORD = /[A-Za-z_$][\w$]*|[\d.]+|[^]/g;
 const isNode = v => v && typeof v === 'object';
 /** Without the last digits, in which the logarithms of two systems can differ. */
 const rounded = x => Math.round(x * 0x100000) / 0x100000;
+/** The starts of `chooseNames` that a file gets: `compactWith` goes on with the one that gives the smallest file. */
+const SEEDS = [12345, 1, 2];
 /** A generator of numbers from 0 to 1 that gives the same numbers in each build. */
-const random = (seed = 12345) => () => (seed = Math.imul(seed, 1103515245) + 12345 & 0x7fffffff) / 0x7fffffff;
+const random = seed => () => (seed = Math.imul(seed, 1103515245) + 12345 & 0x7fffffff) / 0x7fffffff;
 
 /**
  * The bindings of a built file: each with its name, the places of its name (`occ`), the scope that declares it (`group`) and
@@ -509,10 +511,11 @@ const editsOf = uses => uses.filter(p => p.v.name !== p.v.old).map(({id, v}) => 
  * can be put together with them), so that the text repeats. The value of a name at a place is the
  * number of copies that the pieces of text around the place (2 to 6 words) have elsewhere, in the whole file and
  * in the 32 KB around it, with a limit: the second copy of a piece is worth more than the tenth. All names change at
- * once, so the search is simulated annealing: early passes also take a name that is a little worse.
+ * once, so the search is simulated annealing: early passes also take a name that is a little worse. Another `seed` gives other
+ * names, and a file whose size can differ by some hundred bytes.
  * @returns the edits of `editsOf`.
  */
-export function chooseNames(code, {passes = 100, ...options} = {}) {
+export function chooseNames(code, {passes = 100, seed = SEEDS[0], ...options} = {}) {
     // (WEIGHT: the value of a piece of 2, 3, 4 and 6 words. These numbers, the heat and the passes gave the smallest worker file of those that #2861 measured.)
     const WEIGHT = [0, 0, 0.5, 2, 3, 0, 3], MAX = WEIGHT.length - 1, HEAT = 8, BLOCK = 14000, BITS = 22, MASK = (1 << BITS) - 1;
     const {vars, uses, hold, namesFor} = nameState(code, options);
@@ -556,7 +559,7 @@ export function chooseNames(code, {passes = 100, ...options} = {}) {
         v.salts = Int32Array.from(lengths, n => salt[n]); v.places = Int32Array.from(starts, i => blockSalt(block[i])); v.worth = Float64Array.from(lengths, n => WEIGHT[n]);
         most = Math.max(most, starts.length);
     }
-    const value = Float64Array.from({length: 65536}, (_, i) => i / (i + 2)), rest = new Int32Array(most), rand = random();
+    const value = Float64Array.from({length: 65536}, (_, i) => i / (i + 2)), rest = new Int32Array(most), rand = random(seed);
     for (let pass = 0; pass < passes; pass++) {
         const t = HEAT * Math.max(0, 1 - pass / (passes - 3));
         for (const v of vars) {
@@ -984,7 +987,7 @@ function ordered(file) {
 
 /** The steps that a thread can run. The names of the members are chosen in the first step only. */
 const STEPS = {
-    start: (file, options) => ordered(renamed(file, chooseNames(file.code, options), options.foreign)),
+    start: (file, options, seed) => { const out = ordered(renamed(file, chooseNames(file.code, {...options, seed}), options.foreign)); return {file: out, size: deflateSize(Buffer.from(out.code))}; },
     refine: (file, options, share) => refineNames(file.code, {script: options.script, foreign: options.foreign, ...share}),
     rename: (file, options, edits) => renamed(file, edits, options.foreign),
     end: file => ordered(file),
@@ -992,10 +995,12 @@ const STEPS = {
 
 /**
  * Makes a built file and its source map (an object, or null) smaller after compression: see the top of this file. `run`
- * runs a step (its name and arguments) and gives its result, or a promise of it.
+ * runs a step (its name and arguments) and gives its result, or a promise of it. `starts` is the number of SEEDS to try. The
+ * size after the first step tells well which start ends smallest (#2861), so only that one goes on.
  */
 async function compactWith(run, code, map = null, options = {}) {
-    let file = await run('start', {code, map}, options);
+    const {starts = SEEDS.length} = options, tries = await Promise.all(SEEDS.slice(0, starts).map(seed => run('start', {code, map}, options, seed)));
+    let {file} = tries.reduce((a, b) => b.size < a.size ? b : a);
     // (A second round of `refine` finds about a third of what the first round finds, a third round little.)
     for (let round = 0; round < 2; round++) {
         const edits = await Promise.all(shares(file.code).map(share => run('refine', {code: file.code}, options, share)));
@@ -1016,8 +1021,8 @@ export async function compactAll(files, cache = '.cache/compact') {
     mkdirSync(cache, {recursive: true});
     const self = readFileSync(import.meta.filename);
     const jobs = files.map((f, i) => {
-        const {members = [], taken = [], script = false, foreign} = f.options ?? {};
-        const key = createHash('sha256').update(self).update(f.code).update(f.map?.mappings ?? '').update(JSON.stringify([script, ...[members, taken, foreign?.all ?? [], foreign?.props ?? []].map(s => [...s])])).digest('hex').slice(0, 24) + '.json';
+        const {members = [], taken = [], script = false, starts, foreign} = f.options ?? {};
+        const key = createHash('sha256').update(self).update(f.code).update(f.map?.mappings ?? '').update(JSON.stringify([script, starts, ...[members, taken, foreign?.all ?? [], foreign?.props ?? []].map(s => [...s])])).digest('hex').slice(0, 24) + '.json';
         return {...f, i, key};
     });
     const out = [], todo = [];
