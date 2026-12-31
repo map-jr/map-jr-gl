@@ -15346,6 +15346,36 @@ const stackedPages = async (pages, n) => {
     } catch (e) { check('the test of failed reloads of expired tiles was completed', false, String(e.message).split('\n')[0]); }
     await page.close();
 }
+// A still map whose expired tile answers 503 three times requests it again without a movement (#5856), after the time of a
+// `Retry-After` when an answer has one, and is idle while it waits.
+for (const renderer of renderers) {
+    const page = await browser.newPage({viewport: {width: 300, height: 200}});
+    try {
+        await page.goto(`${origin}/bench`);
+        const times = [];
+        await page.route(/\/exp5856\//, route => {
+            const n = times.push(Date.now());
+            if (n > 1 && n < 5) return route.fulfill({status: 503, body: '', headers: n === 2 ? {'retry-after': '4'} : {}}).catch(() => {});
+            return route.fulfill({status: 200, contentType: 'image/png', body: solidPNG(8, [255, 0, 0]), headers: {'cache-control': n === 1 ? 'max-age=1' : 'max-age=600'}}).catch(() => {});
+        });
+        await page.evaluate(async renderer => {
+            const lib = await import('/dist/map-jr-gl.js'), el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;inset:0;z-index:99'}));
+            window.idles = 0;
+            window.host = lib.createMap(el, {style: {version: 8, sources: {s: {type: 'raster', tiles: [location.origin + '/exp5856/{z}/{x}/{y}.png'], tileSize: 512, maxzoom: 0}}, layers: [{id: 's', type: 'raster', source: 's'}]}, initialView: {center: [0, 0], zoom: 0.5}, renderer, attribution: false});
+            window.host.listen('idle', () => window.idles++);
+        }, renderer);
+        const until = async (n, ms) => { for (const end = Date.now() + ms; times.length < n && Date.now() < end;) await new Promise(r => setTimeout(r, 50)); };
+        await until(2, 20000);
+        // (The `idle` before the reload, and the one after its failure.)
+        const idle = await page.waitForFunction(() => window.idles >= 2, null, {timeout: 3500}).then(() => times.length === 2, () => false);
+        await until(5, 25000);
+        await new Promise(r => setTimeout(r, 1500));
+        const gaps = times.slice(1).map((t, i) => t - times[i]);
+        check(`[${renderer}] a still map requests an expired tile again after each failed reload, and is idle meanwhile (#5856)`, times.length === 5 && idle && gaps[1] > 3500, JSON.stringify({gaps, idle}));
+        await page.evaluate(() => window.host.destroy());
+    } catch (e) { check(`[${renderer}] the test of failed reloads on a still map was completed (#5856)`, false, String(e.message).split('\n')[0]); }
+    await page.close();
+}
 // An elevation tile (`raster-dem`) whose response has `Cache-Control: max-age=2` is requested again too, as in MapLibre
 // GL JS (#1988). Each answer is 500 m higher than the one before (terrarium, from 1000 m). The terrain of a pitched map
 // takes each new tile, and keeps the old one until then: the point that `project` gives for a place in front of the
