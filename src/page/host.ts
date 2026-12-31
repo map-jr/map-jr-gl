@@ -9,6 +9,7 @@
 import {Map, logError, plain, type FeatureOptions, type FeaturePlace, type SourceOptions, isOptions, type ImageOptions, type MapImageOptions, type MapOptions, type FlyOptions, type RenderedFeature, type RequestTransform} from './map.ts';
 export type {PaddingInput};
 export type {FeatureOptions, FeaturePlace, SourceOptions};
+import {animate, cutTrails, during, livePlace, pin as pinTo} from './host-map.ts';
 import {createStore, type Readable} from './store.ts';
 import {Marker, Popup, part, type PopupOffset} from './overlays.ts';
 export {defaultPin} from './overlays.ts';
@@ -1673,7 +1674,7 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         for (const id in now.data) {
             const data = now.data[id], live = liveOf(now, id);
             if (sent.get(id) === data) continue;
-            if (live) { sent.set(id, data); map._live(id, data, live.glide, live.extrapolate, live.trail?.positions); continue; }
+            if (live) { sent.set(id, data); map._live(id, cutTrails(data, live.trail?.positions), live.glide, live.extrapolate, live.trail?.positions); continue; }
             const source = map.getSource(id) as {setData?: (data: unknown) => void} | undefined;
             if (source?.setData) { sent.set(id, data); source.setData(data); }
         }
@@ -1928,12 +1929,12 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
             if (next.maxZoom !== before.maxZoom) map.setMaxZoom(next.maxZoom);
             if (next.maxPitch !== before.maxPitch) map.setMaxPitch(next.maxPitch);
         }
-        if ((next.centerElevation ?? null) !== (before?.centerElevation ?? null)) map._onward(() => map.setCenterElevation(next.centerElevation ?? null));
+        if ((next.centerElevation ?? null) !== (before?.centerElevation ?? null)) during.call(map, () => map.setCenterElevation(next.centerElevation ?? null));
         if (differ(next.maxBounds, before?.maxBounds)) map.setMaxBounds(next.maxBounds as LngLatBoundsInput | null | undefined);
         if (differ(next.padding ?? 0, before?.padding ?? 0)) {
             // (Each side: a map with `plugins` is a map of the compat entry, whose `jumpTo` keeps a side that is left out, #5483.)
             const [top, right, bottom, left] = sides(next.padding ?? 0);
-            map._onward(() => map.jumpTo({padding: {top, right, bottom, left}}));
+            during.call(map, () => map.jumpTo({padding: {top, right, bottom, left}}));
         }
         // (Before the style is there, the style gets the projection of the description when it comes: see `restyle`.)
         // (The map keeps these values across a new style; only the names whose values changed are set.)
@@ -1973,7 +1974,7 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         if (differ(next.interactiveLayers, before?.interactiveLayers) || !next.hoverState !== !before?.hoverState) hover();
         syncDrag(next);
         // The animations (#1870). A source that gets or loses the option `live` gets its data again by the other way.
-        if (differ(next.animations ?? [], before?.animations ?? [])) map._animations(copy(next.animations ?? []));
+        if (differ(next.animations ?? [], before?.animations ?? [])) animate.call(map, copy(next.animations ?? []));
         let retrail = false;
         for (const id of new Set([...Object.keys(next.sources ?? {}), ...Object.keys(before?.sources ?? {})])) {
             // (A new `trail` takes effect with the positions that the map has: the data goes again, #4361.)
@@ -1990,7 +1991,7 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
             // at the point where it is drawn in each frame; #4586. The animation goes first: an engine in a worker can draw a
             // frame between two commands, and the follow alone would put the center on the point in that frame. A jump has no
             // center: a jump to a center ends a follow, and the follow puts the center on the point.)
-            if (f && Object.keys(move).length) { map._chase = [source, id]; moveTo({...move, center: move.duration || move.fly ? map._livePlace(source, id) : undefined}, 'follow'); map._chase = undefined; }
+            if (f && Object.keys(move).length) { map._chase = [source, id]; moveTo({...move, center: move.duration || move.fly ? livePlace.call(map, source, id) : undefined}, 'follow'); map._chase = undefined; }
             map._follow(f ? {source, id} : null, before?.follow ? {source: before.follow.source, id: before.follow.id} : undefined);
             own = false;
         }
@@ -2131,8 +2132,8 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
             const pin = () => {
                 unpin?.();
                 const p = live();
-                at = p && map._livePlace(p.source, p.id);
-                unpin = p && map._pin(p.source, p.id, place => { at = place; if (made) put(made); });
+                at = p && livePlace.call(map, p.source, p.id);
+                unpin = p && pinTo.call(map, p.source, p.id, place => { at = place; if (made) put(made); });
             };
             const put = <T extends Marker | Popup>(m: T): T => { if (live() && !at) m._hide(); else m.setLngLat(live() ? at! : now.lngLat as Position); return m; };
             const make = () => {

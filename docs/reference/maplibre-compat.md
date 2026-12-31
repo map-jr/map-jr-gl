@@ -106,7 +106,7 @@ adds.
 | `getLayersOrder` | `() => string[]` | Returns the ids of the style layers, from the bottom layer up. |
 | `getLayoutProperty` | `(layerId: string, name: string) => unknown` | Returns the value of a layout property as the style sets it, or `undefined` when the style does not set it. |
 | `getLight` | `() => {anchor?: string; position?: number[]; color?: string; intensity?: number; 'ambient-color'?: string; 'ambient-intensity'?: number}` | Returns the fields of the light that the map draws with, or `{}` when no style and no `setLight` call gave one. |
-| `getMaxBounds` | `() => LngLatBounds \| null` | The box that the center stays in, as a `LngLatBounds`, or `null`. |
+| `getMaxBounds` | `() => LngLatBounds \| null` | Returns the box that the map center stays in, or `null` when there is none. |
 | `getMaxPitch` | `() => number` | Returns the largest pitch that the user can reach, in degrees. |
 | `getMaxZoom` | `() => number` | Returns the largest zoom level that the user can reach. |
 | `getMinPitch` | `() => number` | Returns the smallest pitch that the user can reach, in degrees. |
