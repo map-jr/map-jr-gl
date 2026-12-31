@@ -1424,6 +1424,25 @@ export default async function compatApi({page, mode, errors, canWorker, workerCa
         'gives nothing': 'answer a, missing a, load, idle', rejects: 'error, missing a, load, idle',
         'never answers': 'load, idle', 'never answers for the style before': 'load, idle, setStyle, answer c, missing c, idle',
     }), JSON.stringify(waited));
+    // #5928: toBlob with a size asks the resolver too, and waits for it at most 10 s: then the image has no icon. The maps wait at the same time.
+    const sized = await page.evaluate(async mode => {
+        const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), wait = ms => new Promise(res => setTimeout(res, ms));
+        const run = async resolver => {
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:0;top:0;width:200px;height:150px'})), missing = [];
+            const m = new mod.Map({container: el, renderer: mode, attributionControl: false, center: [0, 0], zoom: 1, style: {version: 8, sources: {spot: {type: 'geojson', data: {type: 'Point', coordinates: [0, 0]}}},
+                layers: [{id: 'bg', type: 'background', paint: {'background-color': '#000'}}, {id: 'spot', type: 'symbol', source: 'spot', layout: {'icon-image': 'a', 'icon-allow-overlap': true}}]}});
+            m.on('styleimagemissing', e => missing.push(e.id));
+            m.setMissingStyleImageResolver(name => resolver(name, m));
+            const blob = await Promise.race([m.toBlob({width: 100, height: 100, pixelRatio: 1}), wait(45000)]);
+            let red = 'no end';
+            if (blob) { const g = Object.assign(document.createElement('canvas'), {width: 100, height: 100}).getContext('2d'); g.drawImage(await createImageBitmap(blob), 0, 0); red = g.getImageData(50, 50, 1, 1).data[0]; }
+            m.remove(); el.remove();
+            return [red, ...missing];
+        };
+        const [never, slow] = await Promise.all([run(() => new Promise(() => {})), run(async (name, m) => { await wait(1500); if (!m.hasImage(name)) m.addImage(name, {width: 8, height: 8, data: new Uint8ClampedArray(256).fill(255)}); })]);
+        return {never, slow};
+    }, mode).catch(e => ({error: String(e)}));
+    check(`[${mode}] compat: toBlob with a size does not wait for ever for the resolver of missing images (#5928)`, JSON.stringify(sized) === '{"never":[0],"slow":[255]}', JSON.stringify(sized));
     // #5863: `updateImage()` with an SVG template keeps the options of `addImage()`: the icon stays 30 pixels wide, where the picture is 90.
     const wide = await page.evaluate(async mode => {
         const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), wait = ms => new Promise(res => setTimeout(res, ms));
