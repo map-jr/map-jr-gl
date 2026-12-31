@@ -391,30 +391,42 @@ export function drag(tr: Transform, x0: number, y0: number, x1: number, y1: numb
 /** The angle from `a` to `b` in degrees, the shorter way (MapLibre GL JS's `differenceOfAnglesDegrees`). */
 const turnOf = (a: number, b: number) => { const d = ((b % 360) + 360) % 360 - ((a % 360) + 360) % 360, o = d > 0 ? d - 360 : d + 360; return Math.abs(d) < Math.abs(o) ? d : o; };
 /**
- * The fit `fit` of `fitBox` of geo.ts (the center and zoom of the box in Mercator) on the globe, as MapLibre GL JS 6.17
- * fits it (`GlobeCameraHelper.cameraForBoxAndBearing`, #2776): the center stays, and the zoom changes so that the
- * corners and the middles of the sides of the box on the sphere, at a pitch of 0, come inside the padding `shift` of
- * the fit, each by the scale of `solveVectorScale`. A map that draws Mercator now keeps the fit in Mercator, as in
- * MapLibre GL JS. (`pad` and `offset` are those of `fitBox`, which the globe does not read.)
+ * The fit `fit` of `fitBox` of geo.ts (with the same arguments) on the globe, as MapLibre GL JS 6.23 fits it
+ * (`cameraForBoxAndBearing` of `vertical_perspective_camera_motions.ts`, #5895): each round turns the globe until the middle of
+ * the box, as the globe draws its edges at a pitch of 0, is in the middle of the area inside `pad`, and then zooms around that
+ * point until the box fills the area. `tr` has the padding of the map. A map that draws Mercator now keeps the fit in Mercator.
  */
-export function fit(tr: Transform, [w, s, e, n]: number[], fit: {center: {lng: number; lat: number}; zoom: number}, _pad: number[], shift: number[], maxZoom: number, bearing = 0, _offset?: number[]) {
+export function fit(tr: Transform, [w, s, e, n]: number[], fit: {center: {lng: number; lat: number}; zoom: number}, pad: number[], _shift: number[], maxZoom: number, bearing = 0, [ox, oy]: number[] = [0, 0]) {
     if (!tr.globeness) return fit;
-    const t = Object.assign(Object.create(Object.getPrototypeOf(tr)), tr) as Transform, W = t.width, H = t.height;
+    const t = Object.assign(Object.create(Object.getPrototypeOf(tr)), tr) as Transform, N = 16, r = bearing * RAD, c = Math.cos(r), sn = Math.sin(r);
+    const right = t.width - pad[1], bottom = t.height - pad[2], x = (pad[3] + right) / 2 + c * ox + sn * oy, y = (pad[0] + bottom) / 2 - sn * ox + c * oy, edges: V3[] = [];
+    if (e < w) e += 360;
+    for (let k = 0; k <= N; k++) { const a = w + (e - w) * k / N, b = s + (n - s) * k / N; edges.push(toVector(a, n), toVector(a, s), toVector(w, b), toVector(e, b)); }
+    // (The whole globe at each zoom, also where the map mixes it with Mercator, as in MapLibre GL JS.)
+    t.globeStops = [0, 1];
     t.set([fit.center.lng, fit.center.lat], fit.zoom, bearing, 0, 0);
-    const m = frame(t).m, vec = (lng: number, lat: number) => [Math.sin(lng * RAD) * Math.cos(lat * RAD), Math.sin(lat * RAD), Math.cos(lng * RAD) * Math.cos(lat * RAD)];
-    const flip = turnOf(w, e) < 0, west = flip ? e : w, east = flip ? w : e, north = Math.max(n, s), south = Math.min(n, s), lm = west + turnOf(west, east) / 2, pm = north + turnOf(north, south) / 2;
-    const c = vec(fit.center.lng, fit.center.lat), sides: [number, number, boolean][] = [[0, shift[3] / W * 2 - 1, false], [0, (W - shift[1]) / W * 2 - 1, true], [1, 1 - shift[0] / H * 2, true], [1, 1 - (H - shift[2]) / H * 2, false]];
-    let scale = Infinity;
-    for (const v of [[w, n], [e, n], [w, s], [e, s], [east, pm], [west, pm], [lm, north], [lm, south]].map(([a, b]) => vec(a, b))) for (const [r, k, past] of sides) {
-        // (Only a side on the far side of the center from the edge: as MapLibre GL JS tests xLeft < 0, xRight > 0, ...)
-        if (past ? k <= 0 : k >= 0) continue;
-        const a = [m[r], m[4 + r], m[8 + r], m[12 + r]], z = [m[3], m[7], m[11], m[15]], vXY = dot(v, a), vZ = dot(v, z), cXY = dot(c, a), cZ = dot(c, z);
-        if (cXY + k * vZ === vXY + k * cZ || z[3] * (vXY - cXY) + a[3] * (cZ - vZ) + vXY * cZ === cXY * vZ) continue;
-        const q = (cXY + a[3] - k * cZ - k * z[3]) / (cXY - vXY - k * cZ + k * vZ);
-        if (q >= 0 && q < scale) scale = q;
+    /** The box [left, top, right, bottom] on the screen. */
+    const drawn = () => {
+        const f = frame(t), box = [Infinity, Infinity, -Infinity, -Infinity];
+        for (const v of edges) {
+            const p = clipOf(f, v, t.ground / EARTH), a = (p[0] / p[2] + 1) / 2 * t.width, b = (1 - p[1] / p[2]) / 2 * t.height;
+            box[0] = Math.min(box[0], a); box[1] = Math.min(box[1], b); box[2] = Math.max(box[2], a); box[3] = Math.max(box[3], b);
+        }
+        return box;
+    };
+    const put = (at: [number, number]) => { turnTo(t, at[0], at[1], x, y); t.constrain(); }, room = (space: number, reach: number) => reach > 0 ? space / reach : Infinity;
+    for (let i = 0; i < 16; i++) {
+        const a = drawn(), mx = (a[0] + a[2]) / 2, my = (a[1] + a[3]) / 2;
+        put(toLngLat(t, mx, my));
+        const b = drawn(), zoom = Math.min(maxZoom, t.zoom + Math.log2(Math.min(room(x - pad[3], x - b[0]), room(right - x, b[2] - x), room(y - pad[0], y - b[1]), room(bottom - y, b[3] - y))));
+        // (MapLibre GL JS gives no camera when nothing fits. The fit in Mercator stays then.)
+        if (!Number.isFinite(zoom)) return fit;
+        const at = toLngLat(t, x, y), grown = Math.abs(2 ** (zoom - t.zoom) - 1) * Math.max(b[2] - b[0], b[3] - b[1]);
+        t.set(undefined, zoom);
+        put(at);
+        if (Math.hypot(mx - x, my - y) < 0.01 && grown < 0.01) break;
     }
-    // (MapLibre GL JS gives no camera when nothing fits. The fit in Mercator stays then.)
-    return Number.isFinite(scale) && scale ? {center: fit.center, zoom: Math.min(t.zoom + Math.log2(scale), maxZoom)} : fit;
+    return {center: {lng: t.lng, lat: t.lat}, zoom: t.zoom};
 }
 
 export function covering(tr: Transform, minzoom: number, maxzoom: number, tileSize: number, round: boolean, cap = Math.max(160, 3 * tr.width * tr.height / tileSize ** 2)): TileID[] {
