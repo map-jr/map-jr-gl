@@ -86,11 +86,11 @@ await map.setStyle('https://tiles.openfreemap.org/styles/dark');
 map.addSource('stops', {type: 'geojson', data: '/stops.geojson'});
 ```
 
-A `flyTo` or `easeTo` before the first style has loaded runs to its end when that style sets no camera. MapLibre GL JS
-stops it when the style loads.
+`addImage` replaces an image or a sprite icon that has the same name. MapLibre GL JS keeps the old one and fires an
+`error` event.
 
-`addImage` replaces an image of the same name. MapLibre GL JS fires an `error` event instead. `removeImage` and `updateImage`
-keep an icon of the sprite.
+Unlike in MapLibre GL JS, `removeImage` and `updateImage` do not change a sprite icon. To replace the icon, call
+`addImage` with its name. To hide it, pass a transparent image.
 
 ## Reset global state
 
