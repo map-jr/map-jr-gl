@@ -25,28 +25,28 @@ A popup, or a marker that is an HTML element, adds about 130 KB, because the map
 ## Speed in browsers
 
 <!-- speed:start -->
-The workflow [Browsers](https://github.com/map-jr/map-jr-gl/tree/bench-results) runs the same page with Map Jr. GL and MapLibre GL JS 6.23.1. The machines are virtual Macs that use the GPU of an Apple M1. These figures are from the run of 2026-12-25, for commit 8f1cdbf. Map Jr. GL uses the worker renderer where the browser has it. The ratio is the number of Map Jr. GL divided by the number of MapLibre GL JS.
+The workflow [Browsers](https://github.com/map-jr/map-jr-gl/tree/bench-results) runs the same page with Map Jr. GL and MapLibre GL JS 6.23.1. The machines are virtual Macs that use the GPU of an Apple M1. These figures are from the run of 2026-12-31, for commit 7c9f3f2. Map Jr. GL uses the worker renderer where the browser has it. The ratio is the number of Map Jr. GL divided by the number of MapLibre GL JS.
 
 Load to idle, in milliseconds. A ratio below 1 means that Map Jr. GL is faster.
 
 | System, browser | MapLibre GL JS | Map Jr. GL | Ratio |
 |---|---:|---:|---:|
-| macOS, Chromium | 2057 | 633 | 0.31 |
-| macOS, WebKit | 1403 | 670 | 0.48 |
+| macOS, Chromium | 2267 | 779 | 0.34 |
+| macOS, WebKit | 1561 | 620 | 0.40 |
 
 Frames per second while the map moves. A ratio above 1 means that Map Jr. GL is faster.
 
 | System, browser | MapLibre GL JS | Map Jr. GL | Ratio |
 |---|---:|---:|---:|
-| macOS, Chromium | 23 | 43 | 1.86 |
-| macOS, WebKit | 58 | 55 | 0.95 |
+| macOS, Chromium | 30 | 26 | 0.85 |
+| macOS, WebKit | 55 | 55 | 1.01 |
 
 Frames per second while a map with 10,000 markers moves. A ratio above 1 means that Map Jr. GL is faster.
 
 | System, browser | MapLibre GL JS | Map Jr. GL | Ratio |
 |---|---:|---:|---:|
-| macOS, Chromium | 2 | 16 | 6.88 |
-| macOS, WebKit | 5 | 55 | 12.10 |
+| macOS, Chromium | 2 | 17 | 7.99 |
+| macOS, WebKit | 6 | 54 | 8.46 |
 <!-- speed:end -->
 
 ## What the numbers mean
