@@ -29,8 +29,8 @@ function place({paint = {}, filter, ...layout}: any, projection: string, [pitch,
     return {tr, p, layer};
 }
 /** The boxes that a question about `q` tests for the label of `a` at the camera `tr`. */
-const asked = (a: ReturnType<typeof place>, tr: Transform, q = view) =>
-    labelBoxes.call({tr, labels: new Map([[a.p.key, {placed: a.p, target: 1}]]), layers: [a.layer], tiles: new Map(), icon}, a.layer, q);
+const asked = (a: ReturnType<typeof place>, tr: Transform, q = view, engine: object = {placeDirty: true}) =>
+    labelBoxes.call({tr, labels: new Map([[a.p.key, {placed: a.p, target: 1}]]), layers: [a.layer], tiles: new Map(), icon, ...engine}, a.layer, q);
 const off = (a: number[], b: number[]) => Math.max(...b.map((v, i) => Math.abs(v - a[i])));
 
 const ground = {'text-pitch-alignment': 'map', 'icon-pitch-alignment': 'map'}, map = {...ground, 'text-rotation-alignment': 'map', 'icon-rotation-alignment': 'map'}, image = {'icon-image': 'a'};
@@ -79,7 +79,22 @@ test('a query places only the labels near its rectangle again (#5858)', () => {
     assert.ok(off(asked(a, tr, [0, 0, 1, 1])[0].box, moved) < 0.01, 'a question far from it');
 });
 
-test('a query of a map at rest has the boxes of its placement, also for layers with one layout and for text in columns (#5858)', async () => {
+test('a query at the camera of the last placement does not place the labels again (#5858)', () => {
+    const a = place({...ground, 'text-offset': [0, 3]}, 'mercator', [30, 0]), next = place({}, 'mercator', [60, 0]).tr, lastCamera = a.tr.cameraKey(0);
+    const run = (tr: Transform, engine: object) => {
+        let placements = 0;
+        // (Each placement of a query reads the tile of its labels once.)
+        const [{box}] = asked(a, tr, view, {exaggeration: 0, lastCamera, placeDirty: false, placeJob: null, tiles: {get: () => void placements++}, ...engine});
+        return {placements, box};
+    };
+    assert.deepEqual(run(a.tr, {}), {placements: 0, box: a.p.boxes![0]});
+    assert.equal(run(next, {}).placements, 1, 'another camera');
+    assert.equal(run(a.tr, {placeDirty: true}).placements, 1, 'a placement is due');
+    assert.equal(run(a.tr, {placeJob: {}}).placements, 1, 'a placement runs in slices');
+    assert.equal(run(a.tr, {exaggeration: 1}).placements, 1, 'another exaggeration of the terrain');
+});
+
+test('a placement at the camera of the last one gives its boxes again, also for layers with one layout and for text in columns (#5858)', async () => {
     await loadColumns();
     for (const layout of [{'text-offset': [0, 3]}, {'text-writing-mode': ['vertical', 'horizontal'], 'text-offset': [1, 2]}, {'text-writing-mode': ['vertical'], 'text-variable-anchor': ['top', 'left']}]) for (const pitch of [0, 50]) {
         // (The upper layer has the boxes of the lower one, without its own translate: see `inUnits` of placement.ts.)
@@ -89,7 +104,7 @@ test('a query of a map at rest has the boxes of its placement, also for layers w
         assert.equal(placed.length, 2);
         if (layout['text-writing-mode']) assert.ok(placed[0].shaped!.columns, 'the text is in columns');
         for (const p of placed) {
-            const boxes = labelBoxes.call({tr, labels: new Map(placed.map(p => [p.key, {placed: p, target: 1}])), layers, tiles: new Map(), icon}, layers.find(l => l.id === p.layer)!, view);
+            const boxes = labelBoxes.call({placeDirty: true, tr, labels: new Map(placed.map(p => [p.key, {placed: p, target: 1}])), layers, tiles: new Map(), icon}, layers.find(l => l.id === p.layer)!, view);
             assert.equal(boxes.length, 1);
             assert.ok(off(boxes[0].box, p.boxes![0]) < 0.01, `${JSON.stringify(layout)}, pitch ${pitch}, ${p.layer}: ${boxes[0].box}, and ${p.boxes![0]} at the placement`);
         }

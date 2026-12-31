@@ -321,17 +321,20 @@ function circleTouchesRect(b: number[], box: number[]) {
  * The collision boxes of the shown labels of the symbol layer `L`, in pixels of the screen, for a question about the rectangle `q`: the
  * box of the text (or of each circle of text along a line) and the box of the icon (`icon`), with `text-padding`, `icon-padding`,
  * `icon-text-fit`, the translate properties and the perspective. They are the boxes that a placement at the camera of the question
- * makes (`boxesNow`), so they are where the labels are drawn while the map moves (#5858). MapLibre GL JS asks the boxes of its last
- * placement, at their places on the screen of that placement. A label far from `q`, or one that has no place at this camera, keeps the
- * boxes of its placement, moved with its point.
+ * makes (`boxesNow`), so they are where the labels are drawn while the map moves (#5858); at rest they are those of the last placement.
+ * MapLibre GL JS asks the boxes of its last placement, at their places on the screen of that placement. A label far from `q`, or one
+ * that has no place at this camera, keeps the boxes of its placement, moved with its point.
  * `x`, `y`: the point of the label on the screen now; `of`: its feature (see `labelOf`); `line`: a label along a line.
  */
 export function labelBoxes(this: any, L: CompiledLayer, q: number[]) {
     const out: Shown[] = [], all: [Placed, number, number][] = [], at: [number, number, number] = [0, 0, 0], tiles = new Map<TileID, Map<LabelSrc, Placed>>(), now = new Map<Placed, Placed>();
+    // (At the camera of the last placement, when no other is due, the boxes of that placement are those of the question.)
+    const still = !this.placeDirty && !this.placeJob && this.tr.cameraKey(this.exaggeration) === this.lastCamera;
     for (const [key, {placed: p, target}] of this.labels) {
         if (!target || !key.startsWith(L.id + '|')) continue;
         const [x, y] = this.tr.projectTile(p.tile, p.src.x, p.src.y, liftOf(this.tr, p.tile, p.src), at);
         all.push([p, x, y]);
+        if (still) continue;
         // (A label is near when `q` is within twice the farthest reach of its boxes from its point, and 32 pixels: a label does not
         // grow more between two placements. To place a label again takes about 10 µs, and a hover asks for each move of the pointer.)
         let far = 32;
@@ -343,7 +346,7 @@ export function labelBoxes(this: any, L: CompiledLayer, q: number[]) {
     for (const [id, list] of tiles) boxesNow.call(this, L, id, list, now);
     for (const [p, x, y] of all) {
         const of = labelOf(p), line = p.src.angle !== null, n = now.get(p), dx = x - p.ax, dy = y - p.ay;
-        const move = (b: number[]) => b.map((v, i) => i > 3 ? v : v + (i % 2 ? dy : dx));
+        const move = (b: number[]) => dx || dy ? b.map((v, i) => i > 3 ? v : v + (i % 2 ? dy : dx)) : b;
         if (p.shaped) for (const box of n?.boxes ?? p.boxes?.map(move) ?? []) out.push({x, y, line, text: p.src.text, of, box});
         if (p.iconBox) out.push({x, y, line, icon: true, of, box: n?.iconBox ?? move(p.iconBox), m: [(p.tile.x + p.src.x / EXTENT) / 2 ** p.tile.z, (p.tile.y + p.src.y / EXTENT) / 2 ** p.tile.z]});
     }
