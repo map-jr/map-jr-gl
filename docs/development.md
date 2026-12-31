@@ -510,6 +510,7 @@ of the library that they belong to (#104):
 | `src/server.ts` | The server functions (`@map-jr/map-jr-gl/server`) |
 | `src/worker.ts` | The worker file, and what the parts that load on demand take from it |
 | `src/page/host.ts` | The main API: a map from one description (`MapDescription`), changed by `update` |
+| `src/page/host-map.ts` | What only the main API asks of its map: animations, live markers, the features under a press |
 | `src/page/vue-host.ts` | What the adapter for Vue loads with `import()`, so that the main entry loads no helper of the bundler up front |
 | `src/page/store.ts` | The state store, a value that code can read and watch |
 | `src/page/map.ts` | The core map class, which the two entries use. It sends commands to the engine. |
@@ -574,7 +575,8 @@ of the library that they belong to (#104):
 | `src/style/expr-check.ts` | The type check of an expression, in the development build only |
 | `src/style/resolve.ts` | A style made ready for the engine on the page |
 | `src/style/within.ts` | The expressions `within` and `distance`, a part of the worker that loads on demand |
-| `src/style/markers.ts` | SVG templates, and the fields `data`, `sources` and `layers` of the description in a style |
+| `src/style/markers.ts` | SVG templates, and a pair of styles `{light, dark}` |
+| `src/style/described.ts` | The fields `data`, `sources` and `layers` of the description in a style (the main entry and the server renderer) |
 | `src/style/color-names.ts` | The CSS color names |
 | `src/style/style-images.ts` | The images in `metadata['map-jr:images']` of a style (#495) |
 | `src/style/style-spec-values.ts` | The values of the style specification for the development build, which `scripts/style-spec-values.mjs` writes |
@@ -800,9 +802,9 @@ Every change goes through a pull request. The workflow `CI` (`.github/workflows/
 |---|---|
 | `checks` | `pnpm build` (type check, build, type declarations), `pnpm test:package` (the tarball: `publint`, `arethetypeswrong`, each file that `package.json` names, the source maps, and an application that builds against it), and `pnpm test` (unit tests, expression and API floors, size budgets, examples, consistency of code and documentation) |
 | `browser` | Passes when the five browser jobs below passed, or when all were skipped (always, on a pull request). This is the name of the required check. |
-| `browser-interact-main` | In Chromium: `test/interact.mjs` with `RENDERER=main`, without the slow areas of the next row (timeout 34 minutes) |
-| `browser-interact-main-slow` | In Chromium: `test/interact.mjs` with `RENDERER=main` and `--area=compat-camera,camera-events,style-and-errors,label-queries,gestures` (timeout 28 minutes) |
-| `browser-interact-worker` | In Chromium: `test/interact.mjs` with `RENDERER=worker` (timeout 45 minutes) |
+| `browser-interact-main` | In Chromium: `test/interact.mjs` with `RENDERER=main`, without the slow areas of the next row (timeout 55 minutes) |
+| `browser-interact-main-slow` | In Chromium: `test/interact.mjs` with `RENDERER=main` and `--area=compat-camera,camera-events,style-and-errors,label-queries,gestures` (timeout 32 minutes) |
+| `browser-interact-worker` | In Chromium: `test/interact.mjs` with `RENDERER=worker` (timeout 60 minutes) |
 | `browser-host-main` | In Chromium: `test/host.mjs` with `RENDERER=main` (timeout 109 minutes) |
 | `browser-host-worker` | In Chromium: `test/host.mjs` with `RENDERER=worker`, `test/vue.mjs`, `test/react.mjs`, `test/loading.mjs` (timeout 53 minutes) |
 | `render` | `pnpm test:render`: MapLibre's render tests against `test/conformance/render-tests.json`; it fails when a test is worse than its line or fewer tests match than the file has lines `match` |
@@ -881,7 +883,7 @@ camera, a layer or a route sets it up. A new area is a new file and its name in 
 | `requests.mjs` | `transformRequest`, `addProtocol`, `loadImage`, glyphs and fonts, the development warnings for members of MapLibre GL JS, aborted requests, a detached container |
 | `lost-context.mjs` | A lost WebGL context: the restart, and an `easeTo` during it |
 | `queries.mjs` | `queryRenderedFeatures` and `querySourceFeatures` of circles, lines and fills, sparse vector tiles, GeoJSON clusters |
-| `terrain.mjs` | 3D terrain on the demo map: drags, and turning it on and off |
+| `terrain.mjs` | 3D terrain on the demo map: drags, and turning it on and off; labels and changed paint values on the ground |
 | `label-queries.mjs` | `idle` after a change of data, and `queryRenderedFeatures` of labels, icons and placement (main renderer) |
 | `compat-api.mjs` | The compat `Map`: options with no effect, `on` and `off`, `easeTo` and `flyTo`, `Marker`, `setStyle`, `addControl`, `toBlob`, the images of the style, the textures of color ramps |
 | `lines-patterns.mjs` | Lines, fills and patterns as MapLibre GL JS draws them, SDF images, `updateImage`, video and canvas sources, `coalesce` of images |

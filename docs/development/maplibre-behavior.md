@@ -325,6 +325,11 @@ While the elevation tile under the center loads, this library keeps the last pic
 
 This library keeps the heights of 3D terrain as 16-bit numbers, which take half the memory of floats. The mesh of the ground, the camera and `queryTerrainElevation` of `@map-jr/map-jr-gl/maplibre-compat` have heights that are rounded by at most 3.2 cm, before the `exaggeration`. An elevation tile whose heights span more than 4,096 m keeps its exact heights. `queryElevation` reads the elevation tile itself and does not round.
 
+### A changed paint value of the ground with 3D terrain
+
+- **MapLibre GL JS 6.23:** The ground (`background`, `fill`, `line`, `raster`, `hillshade` and `color-relief` layers) is drawn at the start of the transition and not again, so it keeps the old value until something else draws it again. With the duration 0 it takes the new value.
+- **This library:** The ground takes the new value at once, or after the `delay` of the transition, with no steps between. Each step would draw every tile of the ground in view again. The other layers move to their new values as without terrain.
+
 ### The tiles of the ground with 3D terrain
 
 The ground has at most the 96 tiles nearest to the camera, so a view with much relief or a high pitch can show a lower level of detail at some distance than MapLibre GL JS shows. This is a decision and will stay.
