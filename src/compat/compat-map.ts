@@ -1127,7 +1127,10 @@ export class Map extends CoreMap {
     removeImage(name: string) {
         if (this.imageNames.has(name) || this.imagesComing.has(name)) this.removedImages.add(name);
         this.dropAnimated(name);
-        return super.removeImage(name);
+        super.removeImage(name);
+        // (MapLibre GL JS removes an icon of the sprite too. Here it stays, also below an image of `addImage` that this call removed, #5994.)
+        if (this.spriteNames.includes(name)) this.mistake('removeImage', __DEV__ ? `[map-jr-gl] E5994 removeImage("${name}"): the icon of the sprite stays on the map. To hide it, call addImage("${name}", {width: 1, height: 1, data: new Uint8Array(4)}).` : '');
+        return this;
     }
     private animated = new globalThis.Map<string, StyleImageInterface>();
     private dropAnimated(name: string, notify = true) {

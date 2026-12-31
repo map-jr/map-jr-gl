@@ -89,8 +89,8 @@ map.addSource('stops', {type: 'geojson', data: '/stops.geojson'});
 A `flyTo` or `easeTo` before the first style has loaded runs to its end when that style sets no camera. MapLibre GL JS
 stops it when the style loads.
 
-If the map already has an image with the same name, `addImage` replaces it. MapLibre GL JS keeps the old image and fires
-an `error` event.
+`addImage` replaces an image of the same name. MapLibre GL JS fires an `error` event instead. `removeImage` keeps an icon
+of the sprite.
 
 ## Reset global state
 
