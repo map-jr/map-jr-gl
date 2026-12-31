@@ -1261,7 +1261,7 @@ export class GLRenderer {
             if (twin) { batches[id] = twin; continue; }
             const vao = gl.createVertexArray()!;
             gl.bindVertexArray(vao);
-            const attr = (loc: number, data: ArrayBufferView, size: number, type: number, norm = false, stride = 0, offset = 0, instanced = false, reuse = false) => {
+            const attr = (loc: number, data: ArrayBufferView, size: number, type: number, norm = false, stride = 0, offset = 0, reuse = false) => {
                 if (!reuse) {
                     const buffer = gl.createBuffer()!;
                     bufs.push(buffer);
@@ -1270,13 +1270,12 @@ export class GLRenderer {
                 }
                 gl.enableVertexAttribArray(loc);
                 gl.vertexAttribPointer(loc, size, type, norm, stride, offset);
-                if (instanced) gl.vertexAttribDivisor(loc, 1);
             };
             // The color of each feature (`Batch.color`) and at the next zoom (`Batch.color1`), which is the same buffer when it does not change.
+            // An attribute of each feature and its value at the next zoom, in the buffer of `data` when there is no `data1`.
+            const pair = (at: number, at1: number, data: ArrayBufferView, data1?: ArrayBufferView, size = 4, type: number = gl.UNSIGNED_BYTE) => { attr(at, data, size, type, size > 1); attr(at1, data1 ?? data, size, type, size > 1, 0, 0, !data1); };
             const colors = (c: {color?: Uint8Array; color1?: Uint8Array}) => {
-                if (!c.color) return;
-                attr(1, c.color, 4, gl.UNSIGNED_BYTE, true);
-                attr(12, c.color1 ?? c.color, 4, gl.UNSIGNED_BYTE, true, 0, 0, false, !c.color1);
+                if (c.color) pair(1, 12, c.color, c.color1);
             };
             // Indices are sent as 16-bit numbers whenever the batch has few enough vertices: half the bytes.
             let vertices = Infinity, indexType: number = gl.UNSIGNED_INT;
@@ -1292,7 +1291,7 @@ export class GLRenderer {
                 if (!data) return;
                 const k = locs.filter((_, i) => mask & 1 << i).length;
                 let j = 0;
-                locs.forEach((loc, i) => { if (mask & 1 << i) attr(loc, data, 1, gl.FLOAT, false, k * 4, j * 4, false, j++ > 0); });
+                locs.forEach((loc, i) => { if (mask & 1 << i) attr(loc, data, 1, gl.FLOAT, false, k * 4, j * 4, j++ > 0); });
             };
             let wall: WebGLTexture | undefined, count = 0, scalar = false, edgeVao: WebGLVertexArrayObject | undefined;
             if (b.type === 'fill') {
@@ -1309,14 +1308,14 @@ export class GLRenderer {
                     const [posBuf, colorBuf] = bufs, color1Buf = b.color1 ? bufs[2] : colorBuf, opacityBuf = b.opacity ? bufs[b.color ? b.color1 ? 3 : 2 : 1] : undefined;
                     edgeVao = gl.createVertexArray()!;
                     gl.bindVertexArray(edgeVao);
-                    gl.bindBuffer(gl.ARRAY_BUFFER, posBuf);
-                    gl.enableVertexAttribArray(0);
-                    gl.vertexAttribPointer(0, 2, b.pos instanceof Float32Array ? gl.FLOAT : gl.SHORT, false, 0, 0);
+                    // (`same` reads a buffer of the fill.)
+                    const same = (buf: WebGLBuffer, loc: number, size: number, type: number, norm = true) => { gl.bindBuffer(gl.ARRAY_BUFFER, buf); attr(loc, b.pos, size, type, norm, 0, 0, true); };
+                    same(posBuf, 0, 2, b.pos instanceof Float32Array ? gl.FLOAT : gl.SHORT, false);
                     // (An outline color that depends on the feature has a buffer of its own; see `Batch.edge`.)
-                    if (b.edge) { attr(1, b.edge, 4, gl.UNSIGNED_BYTE, true); attr(12, b.edge1 ?? b.edge, 4, gl.UNSIGNED_BYTE, true, 0, 0, false, !b.edge1); }
-                    else if (b.color) for (const [loc, buf] of [[1, colorBuf], [12, color1Buf]] as const) { gl.bindBuffer(gl.ARRAY_BUFFER, buf); gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, 4, gl.UNSIGNED_BYTE, true, 0, 0); }
-                    if (opacityBuf) { gl.bindBuffer(gl.ARRAY_BUFFER, opacityBuf); gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 1, gl.UNSIGNED_BYTE, true, 0, 0); }
-                    if (piBuf) { gl.bindBuffer(gl.ARRAY_BUFFER, piBuf); gl.enableVertexAttribArray(14); gl.vertexAttribPointer(14, 1, gl.UNSIGNED_BYTE, false, 0, 0); }
+                    if (b.edge) pair(1, 12, b.edge, b.edge1);
+                    else if (b.color) { same(colorBuf, 1, 4, gl.UNSIGNED_BYTE); same(color1Buf, 12, 4, gl.UNSIGNED_BYTE); }
+                    if (opacityBuf) same(opacityBuf, 2, 1, gl.UNSIGNED_BYTE);
+                    if (piBuf) same(piBuf, 14, 1, gl.UNSIGNED_BYTE, false);
                     index(b.edges);
                     gl.bindVertexArray(vao);
                 }
@@ -1348,15 +1347,15 @@ export class GLRenderer {
             } else if (b.type === 'line') {
                 const size = b.thin ? LINE_THIN : LINE_VERTEX;
                 attr(0, b.v, 4, gl.SHORT, false, size, 0);
-                attr(2, b.v, 1, gl.SHORT, false, size, 8, false, true);
-                if (!b.thin) attr(4, b.v, 1, gl.FLOAT, false, size, 12, false, true);
-                attr(6, b.v, 1, gl.SHORT, false, size, 10, false, true);
+                attr(2, b.v, 1, gl.SHORT, false, size, 8, true);
+                if (!b.thin) attr(4, b.v, 1, gl.FLOAT, false, size, 12, true);
+                attr(6, b.v, 1, gl.SHORT, false, size, 10, true);
                 if (b.h) attr(13, b.h, 1, gl.FLOAT);
                 if (b.gain) attr(15, b.gain, 1, gl.FLOAT);
                 if (b.pi) attr(14, b.pi, b.pats ? 1 : 4, gl.UNSIGNED_BYTE);
                 vertices = b.v.length / size;
                 colors(b);
-                if (b.width) { attr(3, b.width, 1, gl.FLOAT); scalar = true; if (b.width1) attr(5, b.width1, 1, gl.FLOAT); else attr(5, b.width, 1, gl.FLOAT, false, 0, 0, false, true); }
+                if (b.width) { pair(3, 5, b.width, b.width1, 1, gl.FLOAT); scalar = true; }
                 // line-blur and line-gap-width for each feature (without them the attribute is off and reads 0, and the
                 // uniforms u_blur and u_gap have the values), and the changes to the next zoom.
                 feat(b.feat, b.featMask, [7, 8, 9, 10, 11]);
@@ -1366,11 +1365,11 @@ export class GLRenderer {
                 const f32 = b.pos instanceof Float32Array, at = f32 ? gl.FLOAT : gl.SHORT, st = f32 ? 16 : 8;
                 vertices = b.pos.length / 4;
                 attr(2, b.pos, 2, at, false, st, 0);
-                attr(0, b.pos, 2, at, false, st, st / 2, false, true);
+                attr(0, b.pos, 2, at, false, st, st / 2, true);
                 colors(b);
-                if (b.radius) { attr(3, b.radius, 1, gl.FLOAT); scalar = true; if (b.radius1) attr(5, b.radius1, 1, gl.FLOAT); else attr(5, b.radius, 1, gl.FLOAT, false, 0, 0, false, true); }
+                if (b.radius) { pair(3, 5, b.radius, b.radius1, 1, gl.FLOAT); scalar = true; }
                 // The stroke at the next zoom is the same buffer when it does not change.
-                if (b.stroke) { attr(4, b.stroke, 4, gl.UNSIGNED_BYTE, true); attr(10, b.stroke1 ?? b.stroke, 4, gl.UNSIGNED_BYTE, true, 0, 0, false, !b.stroke1); }
+                if (b.stroke) pair(4, 10, b.stroke, b.stroke1);
                 if (b.sb) attr(6, b.sb, 2, gl.FLOAT);
                 if (b.h) attr(13, b.h, 1, gl.FLOAT);
                 feat(b.feat, b.featMask, [9, 11]);
