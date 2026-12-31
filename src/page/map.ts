@@ -3640,6 +3640,8 @@ export class Map {
         /** An angle in radians between -π and π. */
         const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
         const zoomStep = (by: number, x: number, y: number) => this.easeTo({zoom: this.stepZoom(by), aroundPoint: this.aroundTap(x, y), duration: 300});
+        /** A finger after the first two: it does not end the gesture of the first two, and it moves nothing, as the zoom, the turn and the tilt of MapLibre GL JS (#5961). */
+        const extra = (e: PointerEvent) => [...pointers.keys()].indexOf(e.pointerId) > 1;
         const twoFingers = () => { const [a, b] = [...pointers.values()]; return {a, b, dist: Math.hypot(a.x - b.x, a.y - b.y), angle: Math.atan2(b.y - a.y, b.x - a.x), mid: {x: (a.x + b.x) / 2, y: (a.y + b.y) / 2}}; };
 
         // A rotate drag (the right mouse button, or Ctrl with the left one) turns the map as the default of MapLibre GL JS
@@ -3751,7 +3753,7 @@ export class Map {
             }
             // (With `touchZoomRotate` off, a second tap that moves farther than a tap can is a pan alone.)
             if (moved > 30 && !this.touchZoomRotate.isEnabled()) tapDrag = null;
-            if (gesture && (pointers.size === 2 || (pointers.size === 3 && gesture.three && this.gated))) {
+            if (gesture && !extra(e)) {
                 const g = gesture, f = twoFingers();
                 g.travel += Math.abs(dx) + Math.abs(dy);
                 // (A touch move arrives as one event for each finger here: `was` is where the fingers were before the first of them.)
@@ -3953,6 +3955,7 @@ export class Map {
         const up = (e: PointerEvent): void => {
             if (holding) return later(e, () => up(e));
             if (!pointers.has(e.pointerId)) return;
+            const goesOn = gesture && extra(e);
             // (The pan of the moves of this frame comes before the end of the drag, as in MapLibre GL JS.)
             endPan();
             flushPan();
@@ -3964,6 +3967,7 @@ export class Map {
             rest();
             if (e.type !== 'blur') pointerEvent(e.type === 'pointerup' ? 'end' : 'cancel', e);
             pointers.delete(e.pointerId); fingers.delete(e.pointerId);
+            if (goesOn) return;
             if (inert) {
                 if (pointers.size) return;
                 inert = false;
