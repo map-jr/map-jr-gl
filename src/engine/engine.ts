@@ -54,7 +54,8 @@ export type Command =
     | ({type: 'ease'; duration: number; /** The time of the call on the page (`Date.now()`): the ease starts then and not when the engine handles the command, which a busy worker does late (#4765). Not `performance.timeOrigin` plus a time: each thread fixes its `timeOrigin` at its start (#4524). */ at?: number; around?: [number, number]; easing?: number[] | EasingName; fly?: number[]; /** `preload` of the move, in milliseconds: the camera waits at the start for the tiles of the end view and the coarse tiles of the path of a flight, at most this long (#4114). */ wait?: number; /** The zoom to add to the zoom that the engine has when it starts the ease (the inertia of a pinch, #2812). It replaces `zoom`. */ zoomBy?: number; /** The live point (source and id) that the ease aims at in each frame, for `follow` with the options of `moveTo` (#4586). It does not end the follow. */ chase?: [string, string | number]; /** The ease sets no center and does not end the follow of a live point, which places the center in each frame: a zoom, a turn or a tilt while the camera follows (#4697, #4698). */ keep?: boolean} & CameraOptions)
     /** Moves the map by a screen distance. With `x`, `y` (where the pointer now is) the ground first grabbed stays under the pointer, tilt, terrain and all. */
     | {type: 'pan'; dx: number; dy: number; x?: number; y?: number}
-    | {type: 'zoom'; delta: number; x: number; y: number}
+    /** `turn`: the globe turns by these degrees about its center, and then zooms about the place that was under the point. */
+    | {type: 'zoom'; delta: number; x: number; y: number; turn?: number}
     | {type: 'wheel'; delta: number; x: number; y: number; kind: 'wheel' | 'trackpad'; /** The zoom where a turn that the engine before had begun ends (see `wheel` of the event `camera`). */ target?: number; snap?: number; from?: number; /** The rates that the application set: of a trackpad and of a mouse wheel. */ rates?: [number?, number?]}
     | {type: 'rotate'; delta: number; pitch?: number; roll?: number; x?: number; y?: number}
     | {type: 'fling'; dx: number; dy: number; ms: number; bearing?: number}
@@ -251,7 +252,7 @@ function sourceSignature(style: ResolvedStyle, name: string, /** Gets the rules 
     return [source, json + state];
 }
 
-export interface TileState { state: 'loading' | 'ok' | 'error'; gl?: GLTile; /** Feature state changed, and the layers that read it are built again (see `rebuildState`). */ stateStale?: boolean; /** How many changes of feature state of the source the tile has (see `stateLog`): none when that is not known. */ stateSeen?: number; /** An image tile that the server does not have (404). */ missing?: boolean; /** A vector tile of a `sparse` source that the server does not have, cut from this ancestor (zoom, x and y) that it has, as in MapLibre GL JS (see `standIn`). */ from?: [number, number, number]; /** The zoom that the tile was built for (see `buildZoom`). */ band?: number; /** A tile past the deepest level of its source: its build for the zoom before, which comes back when the zoom does, as MapLibre GL JS keeps a tile for each overscaled zoom (#4025). */ kept?: {band: number; gl: GLTile; id: TileID; rules?: string; seen?: number}; /** A build for another level, made while the zoom changes: it is shown once the zoom has been still (`CONTOUR_WAIT`), and until then the old build is shown (#4292). `keep` is what the old build was built for, `go` shows this one. */ held?: {gl: GLTile; band: number; rules?: string; keep: Omit<NonNullable<TileState['kept']>, 'gl' | 'id'>; go(): void}; /** A number that changes each time the state or the content of the tile changes. */ rev?: number; /** Elevation tiles shaping 3D terrain: the lowest and highest ground on the tile, in meters. */ range?: [number, number]; /** An elevation tile: its heights, for when it shapes 3D terrain (see `ground`). */ dem?: {grid: HeightGrid; lo: number; hi: number}; used: number; cancel(): void; /** A failed load: how many loads of this tile have failed, and when it is requested again. */ tries?: number; retryAt?: number; /** The server gave the time of the next try (`Retry-After`). */ after?: boolean; /** Built, and waiting for its turn to be uploaded: it is not canceled when it leaves the view. */ built?: boolean; /** Shown, but built from data that has since changed. */ stale?: boolean; rebuilding?: boolean | 'other'; /** The tile worker that loaded the tile. */ backend?: number; /** When the tile was requested (`performance.now()`). */ sent?: number; /** When the tile arrived (`performance.now()`; none while `setNow` freezes the time, #3513): a raster tile fades in from then (see `fadeIn`) on the time of the map. */ at?: number; /** The rules of the style that the tile was built for (see `sourceSignature`). */ rules?: string; /** When the tile is out of date (`Date.now()`, see `expire`), and how many loads in a row came back out of date. */ expires?: number; late?: number; /** The last reload of the expired tile failed: the next failures in a row fire no `error` (#2072). */ reloadFailed?: boolean; /** The data of its source changed (`newData`): its next rebuild reports a `tileLoaded`, as a reload in MapLibre GL JS fires `sourcedata` (#2051). */ reload?: boolean; /** The `ETag` of the response of a vector tile: a reload of the expired tile with the same `ETag` (a 304) reports no `tileLoaded`, as in MapLibre GL JS (#2136). */ etag?: string; /** A tile that the engine requested for its overview and that no view has needed: its loads report no `tileLoaded`, as MapLibre GL JS does not load it (#2135). */ quiet?: boolean; /** A tile of a source with `preload` that no layer has drawn: the cache drops it before the others (#4862). */ pre?: boolean; /** The key of the bytes of a tile of geometry in the tile workers (see `forget`), */ bytes?: string; /** and the tile has been out of view, so they can be gone. */ away?: boolean }
+export interface TileState { state: 'loading' | 'ok' | 'error'; gl?: GLTile; /** Feature state changed, and the layers that read it are built again (see `rebuildState`). */ stateStale?: boolean; /** How many changes of feature state of the source the tile has (see `stateLog`): none when that is not known. */ stateSeen?: number; /** An image tile that the server does not have (404). */ missing?: boolean; /** A vector tile of a `sparse` source that the server does not have, cut from this ancestor (zoom, x and y) that it has, as in MapLibre GL JS (see `standIn`). */ from?: [number, number, number]; /** The zoom that the tile was built for (see `buildZoom`). */ band?: number; /** A tile past the deepest level of its source: its build for the zoom before, which comes back when the zoom does, as MapLibre GL JS keeps a tile for each overscaled zoom (#4025). */ kept?: {band: number; gl: GLTile; id: TileID; rules?: string; seen?: number}; /** A build for another level, made while the zoom changes: it is shown once the zoom has been still (`CONTOUR_WAIT`), and until then the old build is shown (#4292). `keep` is what the old build was built for, `go` shows this one. */ held?: {gl: GLTile; band: number; rules?: string; keep: Omit<NonNullable<TileState['kept']>, 'gl' | 'id'>; go(): void}; /** A number that changes each time the state or the content of the tile changes. */ rev?: number; /** Elevation tiles shaping 3D terrain: the lowest and highest ground on the tile, in meters. */ range?: [number, number]; /** An elevation tile: its heights, for when it shapes 3D terrain (see `ground`). */ dem?: {grid: HeightGrid; lo: number; hi: number}; used: number; cancel(): void; /** A failed load: how many loads of this tile have failed, and when it is requested again. */ tries?: number; retryAt?: number; /** The server gave the time of the next try (`Retry-After`). */ after?: boolean; /** Built, and waiting for its turn to be uploaded: it is not canceled when it leaves the view. */ built?: boolean; /** Shown, but built from data that has since changed. */ stale?: boolean; rebuilding?: boolean | 'other'; /** The tile worker that loaded the tile. */ backend?: number; /** When the tile was requested (`performance.now()`). */ sent?: number; /** When the tile arrived (`performance.now()`; none while `setNow` freezes the time, #3513): a raster tile fades in from then (see `fadeIn`) on the time of the map. */ at?: number; /** The rules of the style that the tile was built for (see `sourceSignature`). */ rules?: string; /** When the tile is out of date (`Date.now()`, see `expire`), and how many loads in a row came back out of date. */ expires?: number; late?: number; /** How many builds of the tile in a row have failed: only the first one fires an `error` (#2072). */ fails?: number; /** When the tile is built again after that (`Date.now()`). */ again?: number; /** The data of its source changed (`newData`): its next rebuild reports a `tileLoaded`, as a reload in MapLibre GL JS fires `sourcedata` (#2051). */ reload?: boolean; /** The `ETag` of the response of a vector tile: a reload of the expired tile with the same `ETag` (a 304) reports no `tileLoaded`, as in MapLibre GL JS (#2136). */ etag?: string; /** A tile that the engine requested for its overview and that no view has needed: its loads report no `tileLoaded`, as MapLibre GL JS does not load it (#2135). */ quiet?: boolean; /** A tile of a source with `preload` that no layer has drawn: the cache drops it before the others (#4862). */ pre?: boolean; /** The key of the bytes of a tile of geometry in the tile workers (see `forget`), */ bytes?: string; /** and the tile has been out of view, so they can be gone. */ away?: boolean }
 /**
  * A label that is shown or fading. `drawn` is the copy of `placed` that the frames move with the map; it is made once
  * for each placement and changed in place in each frame, so that a frame makes no new object for a label (#692).
@@ -1598,7 +1599,7 @@ export class Engine {
                 this.unadjust();
                 this.centreGiven = false;
                 this.stop();
-                this.zoomAround(tr.zoom + c.delta, c.x, c.y);
+                this.zoomAround(tr.zoom + c.delta, c.x, c.y, c.turn);
                 break;
             case 'wheel': {
                 this.centreGiven = false;
@@ -1951,18 +1952,18 @@ export class Engine {
     /** Sets the view whose tiles are requested early. A newer movement replaces the view of an older one. */
     private aim(to: Transform) { this.target = to; }
 
-    private zoomAround(zoom: number, x: number, y: number) {
+    private zoomAround(zoom: number, x: number, y: number, turn = 0) {
         const tr = this.tr;
         let [lng, lat] = tr.unproject(x, y);
         // A point outside the world of a flat projection has no place: `unproject` gives a point of the edge, which would move the center by up
         // to half a turn at each step of a pinch. As in a drag (reproject.ts), the view zooms about its center then (#2813, #2924).
         // (The globe zooms as MapLibre GL JS does: see `zoomAround` of globe.ts.)
         if (tr.globeness) {
-            if (!tr.flat) return tr.globe!.zoomAround(tr, zoom, x, y);
+            if (!tr.flat) return tr.globe!.zoomAround(tr, zoom, x, y, turn);
             const [sx, sy] = tr.project(lng, lat);
             if (!(Math.hypot(sx - x, sy - y) < 1)) { x = tr.cx; y = tr.cy; [lng, lat] = tr.unproject(x, y); }
         }
-        tr.set(undefined, zoom);
+        tr.set(undefined, zoom, tr.bearing + turn);
         tr.setLocationAt(lng, lat, x, y);
     }
 
@@ -2434,7 +2435,9 @@ export class Engine {
         // `contourWait`, which is set under the same condition in each place of a frame).
         // A tile whose response said when it is out of date (`Cache-Control`, `Expires`) is requested again then, while the
         // view needs it, as in MapLibre GL JS (#687). The old tile stays on screen until the new one is there.
-        if (t.expires && t.state === 'ok' && !t.rebuilding) { if (Date.now() >= t.expires) return this.rebuild(source, id, key, t, true); this.wake(t.expires); }
+        // After a failed reload it waits (`again`), and the next one builds it also when its `ETag` is the same.
+        if (t.again && !t.rebuilding) { if (Date.now() < t.again) this.wake(t.again); else { t.again = 0; t.stale = true; } }
+        if (t.expires && !t.again && t.state === 'ok' && !t.rebuilding) { if (Date.now() >= t.expires) return this.rebuild(source, id, key, t, true); this.wake(t.expires); }
         if (t.band === undefined || t.state !== 'ok' || t.rebuilding) return;
         const moving = () => this.contourWait ||= this.zoomMoves();
         const band = this.buildZoom(source, id), h = t.held;
@@ -2468,7 +2471,7 @@ export class Engine {
         // so do contour lines.
         const level = Math.floor(t.band) === Math.floor(band), contour = this.style.sources[source].contour;
         if (!t.stale && (t.band === band || (level || contour) && moving())) return void (t.stateStale && this.rebuildState(source, id, key, t));
-        const keep = t.stale || t.stateStale ? undefined : {band: t.band, rules: t.rules, seen: t.stateSeen};
+        const keep = t.stale || t.stateStale || t.fails ? undefined : {band: t.band, rules: t.rules, seen: t.stateSeen};
         t.stale = t.stateStale = false;
         t.part = undefined;
         t.stateSeen = this.stateLog.get(source)?.count ?? 0;
@@ -2634,8 +2637,15 @@ export class Engine {
             t.rebuilding = false;
             t.stateSeen = undefined; // (the tile that stays was built before: which states it has is not known)
             // A failed reload of an expired tile fires one `error`, with its source, as in MapLibre GL JS 6.17. The
-            // reloads after it (1 s, 2 s, 4 s and so on, see `expire`) fire none until one succeeds (#2072).
-            if (fresh) { this.expire(t, 0); if (t.reloadFailed) return; t.reloadFailed = true; }
+            // reloads after it (1 s, 2 s, 4 s and so on, or the time of a `Retry-After`) fire none until one succeeds (#2072).
+            // (The frame sets the timer for the next one, also on a map that is still, and sends `idle`: #5856.)
+            // Any other failed build that can succeed later is made again at the same times (#5918).
+            this.repaint();
+            if (fresh || t.band !== undefined && !finalFailure(err)) {
+                const now = Date.now(), n = t.fails ?? 0;
+                if (!(t.again! > now)) { t.again = now + Math.max(1000 * 2 ** Math.min(n, 20), err.retryAfter ?? 0); t.fails = n + 1; }
+                if (n) return;
+            }
             this.emit({type: 'error', message: tileMessage(source, err), source, ...failed(err)});
         });
         if (t.band !== band) t.rebuilding = 'other'; // (`build` has set it)
@@ -2643,7 +2653,8 @@ export class Engine {
             t.rebuilding = false;
             // A reload of an expired tile that the server answers with 304 (the same `ETag`) fires no event (#2136).
             const same = fresh && !!st.etag && st.etag === t.etag;
-            if (fresh) this.expire(t, st.expires), t.reloadFailed = false, t.etag = st.etag;
+            t.again = t.fails = 0;
+            if (fresh) this.expire(t, st.expires), t.etag = st.etag;
             // A rebuild that fetched the tile again keeps the ETag of that response; one that used the cached bytes has none (#3898).
             else if (st.etag !== undefined) t.etag = st.etag;
             // (An unchanged tile draws no frame, which would set the timer for the next reload.)
@@ -2677,7 +2688,7 @@ export class Engine {
     }
 
     /**
-     * Sets when a tile is out of date. A response that is out of date when it arrives (or a failed request) is requested
+     * Sets when a tile is out of date. A response that is out of date when it arrives is requested
      * again after 1 s, 2 s, 4 s and so on, as in MapLibre GL JS.
      */
     private expire(t: TileState, at?: number) {

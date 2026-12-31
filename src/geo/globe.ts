@@ -284,9 +284,9 @@ export function turnTo(tr: Transform, lng: number, lat: number, px: number, py: 
  * swings the globe by tens of degrees from one step to the next, and the zoom, which keeps the size of the planet,
  * jumped with the latitude (#4121).
  */
-export function zoomAround(tr: Transform, zoom: number, px: number, py: number) {
+export function zoomAround(tr: Transform, zoom: number, px: number, py: number, turn = 0) {
     const [lng, lat] = tr.unproject(px, py), before = tr.zoom;
-    tr.set(undefined, zoom);
+    tr.set(undefined, zoom, tr.bearing + turn);
     const dz = tr.zoom - before, lng0 = tr.lng, lat0 = tr.lat, zoom0 = tr.zoom;
     if (!dz) return;
     const diff = (a: number, b: number) => ((b - a) % 360 + 540) % 360 - 180, remap = (v: number, a: number, b: number, c: number, d: number) => c + (d - c) * clamp((v - a) / (b - a), 0, 1);
