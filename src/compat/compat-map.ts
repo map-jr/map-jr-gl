@@ -707,6 +707,7 @@ export class Map extends CoreMap {
     }
     protected override halt() {
         clearTimeout(this.wheelRest); this.wheelRest = this.idleHeld = this.unsent = undefined;
+        if (this.report) this.report.left ??= [];
         if (this.run) this.endRun(() => super.halt()); else super.halt();
     }
     protected override endEase() { if (this.easedDuringDrag) this.endRun(() => super.endEase()); }
@@ -857,7 +858,7 @@ export class Map extends CoreMap {
         if (typeof type == 'object') { data = type as Record<string, unknown>; type = type.type; }
         if (!/^(move|zoom|rotate|pitch|roll)(start|end)?$/.test(type)) return this.fireNow(type, data);
         // (A listener ended the ease of this report: the rest of its events are dropped, and the axes stay as the listener left them.)
-        const {report} = this, left = !this.waiting && type in MOVES && report?.left;
+        const {report} = this, left = !this.waiting && /^(?!movestart).*[^d]$/.test(type) && report?.left;
         if (left) { [this.zooming, this.rotating, this.pitching, this.rolling] = left as [boolean, boolean, boolean, boolean]; return; }
         // The `eventData` of the camera call that made this move (see `jumpTo`). The move's own fields win.
         if (this.moveData) data = {...this.moveData, ...data};
@@ -1102,7 +1103,8 @@ export class Map extends CoreMap {
     /** Replaces the pixels of an image added earlier and keeps its options. An image of another size, or a name that has no image, fires an `error` event and changes nothing, as in MapLibre GL JS. Returns a promise of the map; MapLibre GL JS returns the map. */
     updateImage(name: string, image: Parameters<CoreMap['addImage']>[1] | StyleImageInterface) {
         // (An unknown name fires an `error` with the text of MapLibre GL JS and changes nothing; the main API throws; #2417.)
-        if (!this.imageInputs.has(name)) { this.fire('error', {error: new Error('The map has no image with that id. If you are adding a new image use `map.addImage(...)` instead.')}); return Promise.resolve(this); }
+        // (An icon of the sprite is an image that the map has, but its pixels cannot be changed here, #5995.)
+        if (!this.imageInputs.has(name)) { this.fire('error', {error: this.spriteNames.includes(name) ? new Error(`[map-jr-gl] E5995 updateImage("${name}"): an icon of the sprite cannot be updated. To replace it, call addImage("${name}", image) with the options that you need, such as pixelRatio.`) : new Error('The map has no image with that id. If you are adding a new image use `map.addImage(...)` instead.')}); return Promise.resolve(this); }
         // (An image that draws with WebGL, before or after, takes a new place: addImage gives it, with the options of the old image.)
         if (webgl(image) || webgl(this.animated.get(name))) return this.addImage(name, image, this.imageInputs.get(name)?.[1]);
         const size = (i?: unknown) => { const {width, height, naturalWidth, naturalHeight} = (i ?? {}) as Record<string, number>; return [naturalWidth ?? width, naturalHeight ?? height]; };
@@ -1127,7 +1129,10 @@ export class Map extends CoreMap {
     removeImage(name: string) {
         if (this.imageNames.has(name) || this.imagesComing.has(name)) this.removedImages.add(name);
         this.dropAnimated(name);
-        return super.removeImage(name);
+        super.removeImage(name);
+        // (MapLibre GL JS removes an icon of the sprite too. Here it stays, also below an image of `addImage` that this call removed, #5994.)
+        if (this.spriteNames.includes(name)) this.mistake('removeImage', __DEV__ ? `[map-jr-gl] E5994 removeImage("${name}"): the icon of the sprite stays on the map. To hide it, call addImage("${name}", {width: 1, height: 1, data: new Uint8Array(4)}).` : '');
+        return this;
     }
     private animated = new globalThis.Map<string, StyleImageInterface>();
     private dropAnimated(name: string, notify = true) {
@@ -1440,18 +1445,19 @@ export class Map extends CoreMap {
     /**
      * Ends the gesture that runs, as `stop()` of MapLibre GL JS does (#2529): an ease during it ends with its end
      * events, then `dragend` and the end events of the zoom, rotate and pitch of the gesture fire, and the pointers that stay
-     * down move nothing. The gesture has no `moveend`, as there.
+     * down move nothing. Outside a listener of the gesture it has no `moveend`, as there.
      */
     private endGesture() {
         // (Before the drag is the map's, in its `movestart` and `dragstart`, nothing ends.)
         if (this.startsDrag) return;
+        const own = !this.easedDuringDrag;
         this.endEase();
         const axes = [this.zooming, this.rotating, this.pitching, this.rolling];
         this.dragging = this.moving = this.zooming = this.rotating = this.pitching = this.rolling = false;
         this.awaitingInertia = false;
         this.dropGesture?.();
         // (A listener of a report of the turn: the rest of its events do not start the turn again.)
-        if (this.report) this.report.left = [false, false, false, false];
+        if (this.report) { this.report.left = []; this.report.ended = own; }
         if (this.dragged) { this.dragged = false; this.fire('dragend'); }
         this.endsOf(axes);
     }
@@ -1501,10 +1507,10 @@ export class Map extends CoreMap {
     /** The ease that runs, also one with no duration while its events fire. A gesture has none. */
     declare private run?: Ease;
     /** The report of the engine that fires its events now, and its ease. `left` is there once a listener has ended that ease: which axes moved after the listeners. */
-    declare private report?: {of?: Ease; left?: boolean[]};
+    declare private report?: {of?: Ease; left?: boolean[]; /** `stop()` ended the gesture in a listener of its own events, and not of an ease: its `moveend` comes after the listeners, as in MapLibre GL JS (#5922). */ ended?: boolean};
     /** An ease that a listener of the queue started. The engine gets it after the queue, unless another call has replaced it: the camera does not move before (#5747). */
     declare private unsent?: Extract<Command, {type: 'ease'}>;
-    protected override onEngineEvent(e: EngineEvent) { const {report} = this; try { super.onEngineEvent(e); } finally { this.report = report; } }
+    protected override onEngineEvent(e: EngineEvent) { const {report} = this; try { super.onEngineEvent(e); } finally { const ended = this.report?.ended; this.report = report; if (ended && !this.removed) this.fire('moveend'); } }
     /** As in MapLibre GL JS, a side that `padding` leaves out keeps its value (#5483). In the main API, the padding of the description is the whole padding. */
     private padded<T extends {padding?: PaddingInput}>(o: T): T {
         const p = o.padding as PaddingInput | null | undefined, all = this.getPadding();
