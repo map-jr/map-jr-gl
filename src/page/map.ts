@@ -1851,9 +1851,9 @@ export class Map {
         // (As in MapLibre GL JS, `easeTo` does not read `elevation`, also when it jumps.)
         if (duration <= 0 && around) {
             // The jump keeps the point under `around` where it is, as the engine does at the end of an animation.
-            const to = Object.assign(new Transform(), this.tr, padding && {padding}), anchor = this.tr.unproject(around[0], around[1]);
+            const to = Object.assign(new Transform(), this.tr, padding && {padding});
             to.set(center, zoom, bearing, pitch, roll);
-            to.setLocationAt(anchor[0], anchor[1], around[0], around[1]);
+            to.setLocationAt(...this.tr.hold(...around, to));
             return this.jumpTo({...o, center: [to.lng, to.lat], elevation: undefined});
         }
         // (A jump of `follow` has no center, which would end the follow: the follow puts the center on the point; #4586.)
