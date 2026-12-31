@@ -157,8 +157,8 @@ export interface Placed {
     opacity: number;
     /**
      * The collision boxes of the text in pixels of the screen at the placement (one box, or the box of each circle of text
-     * along a line), and the collision box of the icon, also when the layer ignores placement. A query tests these boxes,
-     * moved with the anchor, as MapLibre GL JS tests its collision boxes (see `textBoxes` in engine-query.ts, #2586).
+     * along a line), and the collision box of the icon, also when the layer ignores placement. A query tests the boxes that a
+     * placement at its own camera makes, as MapLibre GL JS tests its collision boxes (see `labelBoxes` in engine-query.ts, #2586, #5858).
      */
     boxes?: number[][];
     iconBox?: number[];

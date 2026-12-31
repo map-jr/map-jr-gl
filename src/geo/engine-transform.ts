@@ -99,6 +99,9 @@ export class EngineTransform extends Transform {
         return this.groundRange && !this.globeness ? n : clamp(this.nearest, n, Math.max(n, this.cameraDistance / 10));
     }
 
+    /** The camera as a text: the engine places the labels again when it changes, and a query places them again when its camera has another one (`labelBoxes`). */
+    cameraKey(exaggeration: number) { return `${this.padding},${this.lng},${this.lat},${this.zoom},${this.bearing},${this.pitch},${this.roll},${Math.round(this.elevation)},${exaggeration}`; }
+
     /** The distance from the camera of the nearest building in the view (see `nearestWall`), which the engine sets for each frame. 0: anything can be close. */
     nearest = 0;
 
