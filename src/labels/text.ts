@@ -503,7 +503,9 @@ abstract class BaseShaper implements Shaper {
                     // gets a copy, so that its `dy` does not add up over the labels that use the glyph, #4143.)
                     if (l.glyphs) l.glyphs = l.glyphs.map(g => ({...g}));
                     for (const g of l.glyphs ?? []) {
-                        if (g.align != null || g.image) g.dy = (h - (g.image ? g.imageHeight! : EM * (g.scale ?? 1))) * ((g.align ?? 1) - (g.image ? 0.5 : 1)) - (g.image ? (h - EM * l.scale) / 2 : 0);
+                        // (MapLibre GL JS puts the bottom of an image at that of the content of its line, and `lineMiddle` moves down
+                        // with the scale of the line by half the line height, not half an em, #5945.)
+                        if (g.align != null || g.image) g.dy = (h - (g.image ? g.imageHeight! : EM * (g.scale ?? 1))) * ((g.align ?? 1) - (g.image ? 0.5 : 1)) - (g.image ? (h - EM * l.scale + (LINE_HEIGHT - EM) * (l.scale - 1)) / 2 : 0);
                         // MapLibre GL JS scales a glyph about the top of its glyph box, which is 27.5 units above the baseline of a
                         // local glyph and 26.12 above that of a glyph file, and places that box as if it were 24 units tall: a
                         // section of font-scale s sits lower by (top - 24) * (s - 1) units. It also puts the baseline of a line of

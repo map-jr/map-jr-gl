@@ -342,6 +342,36 @@ export default async function labelQueries({page, mode, workerCan}) {
         const off = [0, 60].flatMap(p => ['main', 'worker'].flatMap(r => imagePlaces[`${p} ${r}`].map((a, i) => { const b = imagePlaces[`${p} ml`][i]; return a.n > 50 && b.n > 50 ? Math.round(Math.hypot(a.x - b.x, a.y - b.y) * 10) / 10 : 99; })));
         check('[main] compat: an image inside text along a line is at the place of MapLibre GL JS, at two sizes of the text, flat and tilted, in both renderers (#5936)',
             off.every(d => d < 1), JSON.stringify(off));
+        // An image beside text with a font-scale of 0.5, 1 and 2 (the rows) is at the height of MapLibre GL JS, at a point (the left column) and
+        // along a line (the right one). `y` is the middle of each red image, in pixels (#5945).
+        const scaledImages = {};
+        for (const [lib, renderer] of [['ml'], ['ours', 'main'], ['ours', 'worker']]) {
+            await page.evaluate(async ([lib, renderer]) => {
+                const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
+                if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:300px;z-index:10'}));
+                const features = [0.5, 1, 2].flatMap((s, i) => { const lat = [33.7, 30, 26.1][i]; return [{type: 'Point', coordinates: [26.7, lat]}, {type: 'LineString', coordinates: [[30.3, lat], [36.3, lat]]}].map(geometry => ({type: 'Feature', properties: {s}, geometry})); });
+                const layer = (id, placement, type) => ({id, type: 'symbol', source: 'l', filter: ['==', ['geometry-type'], type], layout: {'symbol-placement': placement, 'text-size': 24, 'text-allow-overlap': true, 'text-font': ['Open Sans Semibold,Arial Unicode MS Bold'], 'text-field': ['format', 'A', {'font-scale': ['get', 's']}, ['image', 'red'], {}]}});
+                const m = new mod.Map({container: el, ...renderer && {renderer}, center: [30, 30], zoom: 4, attributionControl: false, fadeDuration: 0, pixelRatio: 1, style: {version: 8, glyphs: location.origin + '/test-glyphs-2942/{fontstack}/{range}.pbf',
+                    sources: {l: {type: 'geojson', data: {type: 'FeatureCollection', features}}}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, layer('p', 'point', 'Point'), layer('l', 'line-center', 'LineString')]}});
+                m.once('style.load', () => m.addImage('red', {width: 30, height: 20, data: new Uint8Array(2400).map((_, i) => i % 4 === 0 || i % 4 === 3 ? 255 : 0)}));
+                await new Promise((r, no) => { m.once('idle', r); setTimeout(() => no(new Error(`no idle of ${lib} in 30 s`)), 30000); });
+                window.imageMap = m;
+            }, [lib, renderer]);
+            const png = (await page.screenshot({clip: {x: 0, y: 0, width: 300, height: 300}})).toString('base64');
+            scaledImages[renderer ?? lib] = await page.evaluate(async png => {
+                window.imageMap.getContainer().remove(); window.imageMap.remove(); delete window.imageMap;
+                const c = Object.assign(document.createElement('canvas'), {width: 300, height: 300}).getContext('2d', {willReadFrequently: true});
+                c.drawImage(await createImageBitmap(await (await fetch('data:image/png;base64,' + png)).blob()), 0, 0);
+                return [0, 1, 2, 3, 4, 5].map(k => {
+                    let y = 0, n = 0;
+                    c.getImageData(k % 2 * 150, (k >> 1) * 100, 150, 100).data.forEach((v, i, d) => { if (i % 4 === 0 && v > 150 && d[i + 1] < 100 && d[i + 2] < 100) { y += Math.floor(i / 600); n++; } });
+                    return {y: Math.round(y / n * 10) / 10, n};
+                });
+            }, png);
+        }
+        check('[main] compat: an image inside text beside a font-scale of 0.5, 1 and 2 is at the height of MapLibre GL JS, at a point and along a line, in both renderers (#5945)',
+            ['main', 'worker'].every(r => scaledImages[r].every((a, i) => { const b = scaledImages.ml[i]; return a.n > 400 && b.n > 400 && Math.abs(a.y - b.y) < 1; })), JSON.stringify(scaledImages));
         // The collision box of a size that depends on the zoom has the size at the zoom of the tile plus 1, as in MapLibre GL JS
         // (#5464). Each row has two symbols, half a pixel farther apart than in the row before: `at` is the number of the first
         // row that shows both. The labels are queried with their icons, on the ground and with a property in the size too.
