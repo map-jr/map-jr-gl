@@ -1281,6 +1281,57 @@ export default async function labelQueries({page, mode, workerCan}) {
         });
         check('[compat] while the map tilts, a query finds text on the ground and an icon with a translate where they are drawn, with both renderers (#5858)',
             Object.values(tiltQuery).length === 4 && Object.values(tiltQuery).every(r => r.rest === 1 && r.there === 1 && r.before === 0 && r.moved > 25), JSON.stringify(tiltQuery));
+        // After a transition of `text-translate` or `icon-translate` on a map at rest, a query finds the symbol where it is drawn, and not where the
+        // placement before the end of the transition had it (#5980): a label of text, a label of an icon, and an icon that may overlap, which the query
+        // asked during the transition. The map is idle once after each change.
+        const moved = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), out = {};
+            for (const renderer of ['main', 'worker']) {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:600px;height:500px'}));
+                const ids = {text: 'text-translate', icon: 'icon-translate', over: 'icon-translate'}, xs = {text: 150, icon: 300, over: 450};
+                const m = new mod.Map({container: el, renderer, center: [0, 0], zoom: 4, attributionControl: false, fadeDuration: 0, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color-transition': {duration: 400}}}]}});
+                const idle = () => new Promise((ok, no) => { m.once('idle', ok); setTimeout(() => no(Error('no idle')), 30000); });
+                try {
+                    await idle();
+                    m.addImage('w', {width: 20, height: 20, data: new Uint8Array(1600).fill(255)});
+                    for (const id in ids) {
+                        const c = m.unproject([xs[id], 250]);
+                        m.addSource(id, {type: 'geojson', data: {type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: [c.lng, c.lat]}}});
+                        m.addLayer({id, type: 'symbol', source: id, paint: {[ids[id] + '-transition']: {duration: 600}},
+                            layout: id === 'text' ? {'text-field': 'MM', 'text-size': 20} : {'icon-image': 'w', ...id === 'over' && {'icon-allow-overlap': true, 'icon-ignore-placement': true}}});
+                    }
+                    await idle();
+                    const ask = async move => {
+                        const found = [];
+                        for (const id in ids) found.push((await m.queryRenderedFeatures([xs[id] + move[0], 250 + move[1]], {layers: [id]})).length);
+                        return found.join('');
+                    };
+                    let idles = 0;
+                    m.on('idle', () => idles++);
+                    const set = move => { for (const id in ids) m.setPaintProperty(id, ids[id], move); };
+                    // (`at`: where the symbols are after the change, `was`: where they were before it.)
+                    const change = async (name, change, at, was) => {
+                        // (The queries before can end with an `idle` of their own.)
+                        await new Promise(r => setTimeout(r, 1000));
+                        idles = 0;
+                        const next = idle();
+                        await change();
+                        await next;
+                        await new Promise(r => setTimeout(r, 1500));
+                        const n = idles;
+                        out[`${renderer} ${name}`] = `${await ask(at)} ${was ? await ask(was) : '000'} ${n}`;
+                    };
+                    await change('moved', async () => { set([0, 100]); await ask([0, 0]); }, [0, 100], [0, 0]);
+                    await change('same', () => set([0, 100]), [0, 100]);
+                    await change('replaced', async () => { set([0, -100]); await new Promise(r => setTimeout(r, 150)); await ask([0, 0]); set([60, 0]); }, [60, 0], [0, -100]);
+                    await change('other', () => m.setPaintProperty('bg', 'background-color', '#123456'), [60, 0]);
+                } catch (e) { out[`${renderer} error`] = e.message; }
+                m.remove(); el.remove();
+            }
+            return out;
+        });
+        check('[compat] after a transition of text-translate or icon-translate, a query finds the symbol at its new place, and the map is idle once, with both renderers (#5980)',
+            Object.keys(moved).length === 8 && Object.values(moved).every(v => v === '111 000 1'), JSON.stringify(moved));
         // The array that the compat queryRenderedFeatures returns at once has the features of a symbol layer of a GeoJSON
         // source from the answer of the engine, which knows placement: of 384 labels with text-padding 20 it has the 75 or
         // so that are shown and not the others, and a map-aligned icon of 60 pixels on the globe at pitch 30 is found at
