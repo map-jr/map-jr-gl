@@ -6,7 +6,7 @@ import {TileBuilder, type ElevationTile} from './tiles/tiles.ts';
 import {encodePNG, reliefTile, shadeTile, tileImage} from './server/hillshade.ts';
 import {type Shaded, warpParts, warpView} from './server/warp.ts';
 import {filterForm} from './server/filter-form.ts';
-import {covering, fit as globeFit, frame, globePath, glyphSecond, hidden, side, sphere, toLngLat as globeLngLat, toMerc, toScreen} from './geo/globe.ts';
+import {covering, fit as globeFit, frame, globePath, glyphSecond, hidden, points, side, sphere, toLngLat as globeLngLat, toMerc, toScreen} from './geo/globe.ts';
 import type {TileImage, TileIR} from './tiles/tile.ts';
 import {CollisionGrid, LineLists, moveLabel, placeLabels, renderItems, seenOf, type RenderItem} from './labels/placement.ts';
 import {CANVAS_SCALE, codeRanges, DEFAULT_FONT, EM, EstimateShaper, loadColumns, readGlyphs, UPRIGHT} from './labels/text.ts';
@@ -678,7 +678,7 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
     tr.proj = projectionOf(full.projection?.type === 'identity' ? 'identity' : undefined);
     const type = full.projection?.type, text = JSON.stringify(type) ?? '';
     // (Only the parts of globe.ts that the view, the tiles and the placement call: the rest draws with WebGL.)
-    if (!flatName(type) && (tr.globeStops = globeStops(type))) tr.globe = {covering, fit: globeFit, frame, globePath, glyphSecond, hidden, side, sphere, toLngLat: globeLngLat, toMerc, toScreen} as unknown as Transform['globe'];
+    if (!flatName(type) && (tr.globeStops = globeStops(type))) tr.globe = {covering, fit: globeFit, frame, globePath, glyphSecond, hidden, points, side, sphere, toLngLat: globeLngLat, toMerc, toScreen} as unknown as Transform['globe'];
     // A pitch that is not a number would leave the view with a pitch of NaN and draw nothing.
     let pitch = o.pitch;
     if (pitch != null && Number.isNaN(+pitch)) { pitch = 0; if (!warnedPitch) { warnedPitch = true; warn(`[map-jr-gl] E395 server render: "pitch" is ${String(o.pitch)}, which is not a number. The view is drawn with a pitch of 0. Pass a number in degrees, for example pitch: 45.`); } }
@@ -691,7 +691,11 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
         const max = o.fitMaxZoom ?? (o as FirstViewOptionsBase).maxZoom ?? 22, fit = fitBounds(o.bounds, o.padding, o.width, o.height, max, f.padding, o.bearing ?? 0);
         tr.set(fit.center, fit.zoom, o.bearing ?? 0, pitch, o.roll ?? 0);
         // On the globe the fit goes on there, as `cameraForBounds` of the map does (`fit` of globe.ts).
-        if (tr.globe) { const g = tr.globe.fit(tr, box(o.bounds), fit, [], sides(o.padding).map((v, i) => v + sides(f.padding ?? 0)[i]), max, o.bearing ?? 0); tr.set(g.center, g.zoom, o.bearing ?? 0, pitch, o.roll ?? 0); }
+        if (tr.globe) {
+            const pad = sides(o.padding), own = sides(f.padding ?? 0);
+            const g = tr.globe.fit(Object.assign(new Transform(), tr, {padding: own}), box(o.bounds), fit, pad.map((v, i) => v + own[i]), pad, max, o.bearing ?? 0);
+            tr.set(g.center, g.zoom, o.bearing ?? 0, pitch, o.roll ?? 0);
+        }
     }
     else tr.set(o.center!, o.zoom!, o.bearing ?? 0, pitch, o.roll ?? 0);
     // The map keeps its first camera inside `maxBounds` as if it had no padding, and then again with the padding, which

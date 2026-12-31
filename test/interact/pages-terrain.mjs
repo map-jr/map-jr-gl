@@ -413,4 +413,60 @@ export default async function pagesTerrain() {
         } catch (e) { check(`[${mode}] 3D terrain: the check of render during the hold ran (#3946)`, false, String(e.message).split('\n')[0]); }
         await page.close();
     }
+    // #5963: zooms and tilts about a place in the sky, on a peak and on a slope about as high as the camera move the center about as far as in
+    // MapLibre GL JS 6.23.1 (`px`: to the north, in pixels at zoom 13; before, they moved it by 1,000 to 5,000 px). An animation about such a place
+    // keeps the center: MapLibre GL JS moves it by 0 to 330 px. When the terrain goes away during an animation, it ends as over the flat map.
+    for (const mode of renderers) {
+        const page = await browser.newPage({viewport: {width: 400, height: 300}}), name = `[${mode}] 3D terrain: a zoom or a tilt about a place in the sky or on a mountain as high as the camera moves the map as in MapLibre GL JS (#5963)`;
+        try {
+            await page.goto(origin + `/?renderer=${mode}&nomarkers`);
+            await page.waitForFunction(() => window.mapLoaded, null, {timeout: 30000});
+            await page.evaluate(async mode => {
+                const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), hill = (lng, lat, m, at) => m * Math.exp(-((lng / 0.015) ** 2) - ((lat - at) / 0.015) ** 2);
+                mod.addProtocol('dem5963', async request => {
+                    const [z, x, y] = request.url.split('://')[1].split('/').map(Number), n = 2 ** z, c = new OffscreenCanvas(64, 64), g = c.getContext('2d'), img = g.createImageData(64, 64);
+                    for (let j = 0; j < 64; j++) for (let i = 0; i < 64; i++) {
+                        // (The center of the map is on a hill of 800 m, with a peak of 4,000 m north of it.)
+                        const lng = ((x + (i + 0.5) / 64) / n - 0.5) * 360, lat = (0.5 - (y + (j + 0.5) / 64) / n) * 360, v = Math.round(hill(lng, lat, 4000, 0.09) + hill(lng, lat, 800, 0.05)) + 32768, k = (j * 64 + i) * 4;
+                        img.data[k] = v >> 8; img.data[k + 1] = v & 255; img.data[k + 3] = 255;
+                    }
+                    g.putImageData(img, 0, 0);
+                    return {data: await (await c.convertToBlob()).arrayBuffer()};
+                });
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px;z-index:99'}));
+                const style = {version: 8, sources: {dem: {type: 'raster-dem', tiles: ['dem5963://{z}/{x}/{y}'], tileSize: 64, encoding: 'terrarium', maxzoom: 11}}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#9c9'}}], terrain: {source: 'dem'}};
+                const m = window.m63 = new mod.Map({container: el, renderer: mode, style, center: [0, 0.05], zoom: 13, pitch: 75, maxPitch: 85, attributionControl: false});
+                await new Promise(r => m.once('load', r));
+            }, mode);
+            const run = async (zoom, pitch, act) => {
+                await page.evaluate(async v => { const m = window.m63; m.jumpTo({center: [0, 0.05], ...v}); await new Promise(r => { m.once('idle', r); m.triggerRepaint(); setTimeout(r, 5000); }); }, {zoom, pitch});
+                await act();
+                return page.evaluate(async () => {
+                    const m = window.m63, wait = n => new Promise(r => setTimeout(r, n));
+                    await wait(250);
+                    for (let i = 0; i < 100 && m.isMoving(); i++) await wait(50);
+                    await wait(250);
+                    const c = m.getCenter();
+                    return Math.round((c.lat - 0.05) * 512 * 2 ** 13 / 360);
+                });
+            };
+            const wheel = (x, y) => async () => { await page.mouse.move(x, y); await page.mouse.wheel(0, -300); await page.waitForTimeout(100); };
+            const ease = (y, o) => () => page.evaluate(([y, o]) => { const m = window.m63; m.easeTo({zoom: m.getZoom() + (o.zoom ?? 0), pitch: m.getPitch() + (o.pitch ?? 0), around: m.unproject([200, y]), duration: 100}); }, [y, o]);
+            const cut = y => () => page.evaluate(async y => {
+                const m = window.m63, end = new Promise(r => m.once('moveend', r));
+                m.easeTo({zoom: 14, around: m.unproject([200, y]), duration: 600});
+                await new Promise(r => setTimeout(r, 200)); m.setTerrain(null); await end;
+            }, y);
+            const cases = [
+                // [name, pitch, px, tolerance, act]
+                ['wheel on the peak', 75, 0, 3, wheel(200, 8)], ['wheel on the slope', 75, 260, 60, wheel(200, 56)], ['wheel in the sky', 80, 0, 3, wheel(60, 8)],
+                ['zoom in on the slope', 75, 0, 3, ease(56, {zoom: 1})], ['zoom out from the peak', 75, 0, 3, ease(8, {zoom: -1})], ['zoom out from the slope', 75, 0, 3, ease(36, {zoom: -1})],
+                ['tilt about the slope', 80, 0, 3, ease(50, {pitch: -20}), 12], ['zoom in on the lower slope', 75, 231, 60, ease(90, {zoom: 1})],
+                ['the terrain goes away during a zoom', 75, 128, 110, cut(90)], // (the last one: the map has no terrain after it)
+            ], got = {}, wrong = [];
+            for (const [name, pitch, px, tolerance, act, zoom = 13] of cases) { got[name] = await run(zoom, pitch, act); if (!(Math.abs(got[name] - px) <= tolerance)) wrong.push(`${name}: ${got[name]}, not ${px}`); }
+            check(name, !wrong.length, JSON.stringify({wrong, got}));
+        } catch (e) { check(name, false, String(e.message).split('\n')[0]); }
+        await page.close();
+    }
 }

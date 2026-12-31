@@ -1,6 +1,6 @@
 // A fit of a box in the flat projections of reproject.ts is that of the box as the map draws it, and not that of the
 // box in Mercator (#2776): the edges of the box reach the padded edges of the view and stay inside. On the globe the fit
-// is that of MapLibre GL JS 6.17.
+// is that of MapLibre GL JS 6.23.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {fitBox, flatY, globeStops} from '../../src/geo/geo.ts';
@@ -57,23 +57,29 @@ for (const name of ['equal-earth', 'equirectangular']) {
     });
 }
 
-test('fit globe: the zoom is that of MapLibre GL JS 6.17 (GlobeCameraHelper), with the center of the fit in Mercator', () => {
-    // (The zooms of MapLibre GL JS on a map of 1000 x 640 pixels, measured in Chromium for #2776. The globe of main was off
-    // by up to 0.18 zoom levels: [-10, 50, 30, 70] with a padding of 50 reached 33.8 px past it.)
-    for (const [box, pad, bearing, zoom] of [
-        [[100, -50, 150, -10], [20, 20, 20, 20], 0, 3.1387],
-        [[100, -50, 150, -10], [60, 10, 30, 200], 0, 3.0363],
-        [[-20, 30, 40, 70], [20, 20, 20, 20], 30, 2.2578],
-        [[-120, -60, 120, 60], [20, 20, 20, 20], 0, 2.9531],
-        [[100, -50, 150, -10], [20, 20, 20, 20], 45, 2.7031],
-        [[-10, 50, 30, 70], [50, 50, 50, 50], 0, 3.0174],
-        [[60, -10, 90, 30], [0, 300, 0, 0], 0, 3.5518],
-        [[-170, -80, 170, 80], [20, 20, 20, 20], 0, 2.5726],
-    ] as [number[], number[], number, number][]) {
-        const tr = transform('globe'), merc = fitBox(box, W, H, pad, pad, 22, bearing, [0, 0], tr.proj);
+test('fit globe: the center and the zoom are those of MapLibre GL JS 6.23 (#5895)', () => {
+    // (The numbers of `cameraForBoxAndBearing` of MapLibre GL JS 6.23.1 on a map of 1000 x 640 pixels. `own` is the padding of the map.
+    // The fit was that of 6.17, which kept the center of the fit in Mercator: the box of 340 degrees ended at 32.1, 1.76 in a map of 400 x 400.)
+    const none = [0, 0, 0, 0];
+    for (const [box, pad, bearing, [lng, lat, zoom], own = none, offset = [0, 0]] of [
+        [[100, -50, 150, -10], [20, 20, 20, 20], 0, [125, -30.4934, 3.2636]],
+        [[100, -50, 150, -10], [60, 10, 30, 200], 0, [115.3461, -29.5779, 3.1189]],
+        [[-20, 30, 40, 70], [20, 20, 20, 20], 30, [18.1641, 48.2554, 2.7164]],
+        [[-120, -60, 120, 60], [20, 20, 20, 20], 0, [0, 0, 2.3749]],
+        [[-10, 50, 30, 70], [50, 50, 50, 50], 0, [10, 60.4618, 3.2069]],
+        [[60, -10, 90, 30], [0, 300, 0, 0], 0, [85.1698, 10.0012, 3.5867]],
+        [[170, -40, -160, 10], [20, 20, 20, 20], -135, [-175, -13.4249, 3.0923]],
+        [[-170, 10, 170, 50], none, 0, [0, 68.9469, 0.9879]],
+        [[-100, 20, -33, 60], none, 60, [-73.4735, 39.6593, 2.7312]],
+        [[-10, 50, 30, 70], [10, 10, 10, 10], 45, [4.6147, 56.9035, 2.9477], [0, 200, 0, 50], [40, -30]],
+        [[5, 45, 5.5, 45.4], [20, 20, 20, 20], 0, [5.25, 45.2001, 9.5377]],
+    ] as [number[], number[], number, number[], number[]?, [number, number]?][]) {
+        const tr = transform('globe'), all = pad.map((v, i) => v + own[i]);
+        tr.padding = own as Transform['padding'];
         tr.set([0, 0], 1, 0, 0, 0);
-        const fit = tr.globe!.fit(tr, box, merc, pad, pad, 22, bearing);
-        assert.deepEqual(fit.center, merc.center);
-        assert.ok(Math.abs(fit.zoom - zoom) < 1e-3, `${box} with padding ${pad} at bearing ${bearing}: zoom ${fit.zoom.toFixed(4)}, MapLibre GL JS ${zoom}`);
+        const fit = tr.globe!.fit(tr, box, fitBox(box, W, H, all, pad, 22, bearing, offset, tr.proj), all, pad, 22, bearing, offset), {center} = fit;
+        assert.ok(Math.abs(center.lng - lng) < 1e-3 && Math.abs(center.lat - lat) < 1e-3 && Math.abs(fit.zoom - zoom) < 1e-3,
+            `${box} with padding ${pad} at bearing ${bearing}: ${center.lng.toFixed(4)}, ${center.lat.toFixed(4)}, ${fit.zoom.toFixed(4)}, MapLibre GL JS ${lng}, ${lat}, ${zoom}`);
+        assert.deepEqual([tr.lng, tr.lat, tr.zoom], [0, 0, 1], 'the view of the map does not change');
     }
 });

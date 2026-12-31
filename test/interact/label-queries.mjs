@@ -192,6 +192,7 @@ export default async function labelQueries({page, mode, workerCan}) {
     await circlesOfNoSize(mode);
     await symbolOffsets(mode);
     await iconsInOrder(mode);
+    await farIcons(mode);
     await groundOffsets(mode);
     await symbolUnits(mode);
     await emptyText(mode);
@@ -1830,6 +1831,53 @@ async function iconsInOrder(mode) {
     } catch (e) { errors.push(String(e.message).split('\n')[0]); } finally { await own.close(); }
     check(`[${mode}] compat: an icon without text that may overlap takes its space in the order of the features, and hides the names that it hides in MapLibre GL JS (#5719)`,
         !errors.length && Object.keys(out).length === 8 && out['one point'][0] === 'One' && out['one point, the icon first'][0] === '' && Object.values(out).every(([ml, ours]) => ml === ours), JSON.stringify({errors, out}));
+}
+
+/**
+ * On a tilted map, the icons far away are drawn as in MapLibre GL JS where they may overlap and have a color from the data (#5753), and a
+ * query at each drawn icon finds it. Each icon has a color of its own, so that the picture says which are drawn. The first row is behind the
+ * camera. (On a page of its own.)
+ */
+async function farIcons(mode) {
+    const own = await browser.newPage({viewport: {width: 600, height: 400}}), out = {}, errors = [];
+    own.on('pageerror', e => errors.push(String(e)));
+    try {
+        await own.route(/\/test-glyphs-5753\//, route => route.fulfill({status: 200, contentType: 'application/x-protobuf', body: readFileSync(new URL('../fixtures/glyphs/open-sans-semibold-0-255.pbf', import.meta.url))}));
+        await own.route(/\/blank-5753$/, route => route.fulfill({status: 200, contentType: 'text/html', body: '<!doctype html><body style="margin:0"></body>'}));
+        await own.goto(`${origin}/blank-5753`);
+        const over = {'icon-allow-overlap': true}, text = {'text-field': 'W', 'text-size': 10, 'text-anchor': 'bottom', 'text-offset': [0, -1.2], 'text-font': ['Open Sans Semibold']};
+        // (The count of icons that MapLibre GL JS draws: 4 rows are near, and 2 are far.)
+        const cases = {overlap: [over, 24], 'globe, a size from the data': [{...over, 'icon-size': ['get', 'size']}, 24, 'globe'], 'no overlap': [{'icon-ignore-placement': true}, 16],
+            'required text': [{...text, ...over}, 16], 'optional text': [{...text, ...over, 'text-optional': true}, 24]};
+        for (const [name, [layout, count, projection = 'mercator']] of Object.entries(cases)) {
+            const drawn = {};
+            for (const lib of ['ml', mode]) drawn[lib] = await own.evaluate(async ([lib, layout, projection]) => {
+                const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
+                if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+                // (600 pixels: the distance of the camera. A point is `y` times as far north of the center, and `x` pixels from the middle of the screen.)
+                const px = 360 / (512 * 2 ** 14), features = [-2, 0, 0.5, 1.2, 3, 5, 6].flatMap(y => [-150, -50, 50, 150].map(x => [x * Math.abs(1 + y * Math.sin(75 * Math.PI / 180)) * px, y * 600 * px]))
+                    .map((coordinates, i) => ({type: 'Feature', properties: {i, size: i % 2 ? 1 : 1.2, color: `rgb(${[0, 1, 2].map(k => 60 + (i >> k * 2 & 3) * 60)})`}, geometry: {type: 'Point', coordinates}}));
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:0;top:0;width:600px;height:400px'}));
+                const m = new mod.Map({container: el, ...lib === 'ml' ? {canvasContextAttributes: {preserveDrawingBuffer: true}} : {renderer: lib}, center: [0, 0], zoom: 14, pitch: 75, maxPitch: 85, attributionControl: false, fadeDuration: 0, pixelRatio: 1,
+                    style: {version: 8, projection: {type: projection}, glyphs: location.origin + '/test-glyphs-5753/{fontstack}/{range}.pbf', sources: {s: {type: 'geojson', data: {type: 'FeatureCollection', features}}},
+                        layers: [{id: 'b', type: 'background', paint: {'background-color': '#000'}}, {id: 's', type: 'symbol', source: 's', layout: {'icon-image': 'sq', ...layout}, paint: {'icon-color': ['get', 'color'], 'text-color': '#f00'}}]}});
+                try {
+                    m.once('style.load', () => m.addImage('sq', {width: 24, height: 24, data: new Uint8Array(24 * 24 * 4).fill(255)}, {sdf: true}));
+                    await new Promise((r, no) => { m.once('idle', r); setTimeout(() => no(new Error(`no idle of ${lib} in 30 s`)), 30000); });
+                    const ctx = Object.assign(document.createElement('canvas'), {width: 600, height: 400}).getContext('2d'), seen = new Map();
+                    ctx.drawImage(await createImageBitmap(lib === 'ml' ? m.getCanvas() : await m.toBlob()), 0, 0);
+                    const {data} = ctx.getImageData(0, 0, 600, 400);
+                    for (let i = 0; i < data.length; i += 4) { const color = `rgb(${data[i]},${data[i + 1]},${data[i + 2]})`; seen.set(color, (seen.get(color) ?? 0) + 1); }
+                    const icons = features.filter(f => seen.get(f.properties.color) > 3), missed = [];
+                    if (lib !== 'ml') for (const f of icons) if (!(await m.queryRenderedFeatures(m.project(f.geometry.coordinates), {layers: ['s']})).some(q => q.properties.i === f.properties.i)) missed.push(f.properties.i);
+                    return {icons: icons.map(f => f.properties.i).join(), missed};
+                } finally { m.remove(); el.remove(); }
+            }, [lib, layout, projection]);
+            out[name] = {ml: drawn.ml.icons, ours: drawn[mode].icons, missed: drawn[mode].missed, count};
+        }
+    } catch (e) { errors.push(String(e.message).split('\n')[0]); } finally { await own.close(); }
+    check(`[${mode}] compat: on a tilted map, the far icons that may overlap and have a color from the data are drawn as in MapLibre GL JS, and a query finds each drawn icon (#5753)`,
+        !errors.length && Object.keys(out).length === 5 && Object.values(out).every(({ml, ours, missed, count}) => ml.split(',').length === count && ml === ours && !missed.length), JSON.stringify({errors, out}));
 }
 
 /**
