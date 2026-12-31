@@ -327,7 +327,7 @@ export class Map {
      * @internal
      */
     inView(x: number, y: number, margin: number) { const {width, height} = this.tr; return x >= -margin && y >= -margin && x <= width + margin && y <= height + margin; }
-    /** A drag with the mouse or one finger moves the map. */
+    /** A drag with the mouse, one finger or two fingers moves the map. */
     readonly dragPan = new InteractionHandler();
     /** The scroll wheel and the trackpad zoom the map. */
     readonly scrollZoom = new InteractionHandler();
@@ -3526,6 +3526,9 @@ export class Map {
             if (this.removed) return;
             if (pan) this.post(pan);
             if (!p) return;
+            // (The fingers of one touch move arrive one at a time: when they keep their distance, the sum of the two changes is a rounding error.)
+            if (Math.abs(p.zoom) < 1e-9) p.zoom = 0;
+            if (Math.abs(p.turn) < 1e-9) p.turn = 0;
             // (The drag events of a pinch fire while the center of the fingers moves, and is 3 px or more from where it began, #2530.)
             const g = gesture, drags = p.e && Math.hypot(p.dx, p.dy) > 1e-6 && g && (this.dragged || Math.hypot(g.last.mid.x - g.first.mid.x, g.last.mid.y - g.first.mid.y) >= 3);
             if (drags && !this.dragged) { startDrag(p.e!); this.dragged = true; if (this.removed || gesture !== g) return; }
@@ -3803,7 +3806,8 @@ export class Map {
                     // each goes on without the other, also when the page turns one off during the gesture (#5920, #5921).
                     const z = this.touchZoomRotate, zooms = z.isEnabled();
                     if (this.dragged && !pans()) lastDrag(e);
-                    if (!zooms && (this.zooming || this.rotating) && this.reported >= (g.turned ?? 0)) this.endAxes(); // (after the report of the last zoom or turn)
+                    // (After the report of the last zoom or turn, and once: a pan on the globe also changes the zoom.)
+                    if (!zooms && this.reported >= g.turned!) { g.turned = undefined; if (this.zooming || this.rotating) this.endAxes(); }
                     // (As in MapLibre GL JS, whose touch pan runs together with the pinch, and moves the map and fires the drag
                     // events while the center of the fingers is 3 px or more from where it began, its `clickTolerance`.) Once the
                     // pan has begun, every move of the center pans: the fingers of one touch move arrive one at a time, and the
@@ -4064,10 +4068,11 @@ export class Map {
         // (A finger on a control counts too, #3849: the listener is on the container, where the moves of both arrive.)
         // A finger whose press a listener took does not scroll the page either (the drag of a feature, #5321). The browser reads `touch-action` when the finger goes
         // down, before the map knows the features there, so the moves cancel the scroll: also those that come before the answer.
-        const pans = () => this.canvas.style.touchAction === 'pan-x pan-y';
+        // With no zoom, turn or tilt of two fingers, the canvas has `pinch-zoom`, and two fingers still pan the map.
+        const shared = () => /^p/.test(this.canvas.style.touchAction);
         // (The slide of a tap and slide is the map's too, also while the features of its press are asked for.)
         const slides = (e: TouchEvent) => !!tapDrag && e.target === el && pointers.size === 1 && !taken && !this.gated && this.touchZoomRotate.isEnabled();
-        const hold = (e: TouchEvent) => { if ((taken || slides(e) || holding && this.takes || pans() && [...e.touches].filter(t => t.target === el || onControl(t.target)).length > 1) && e.cancelable) e.preventDefault(); };
+        const hold = (e: TouchEvent) => { if ((taken || slides(e) || holding && this.takes || shared() && [...e.touches].filter(t => t.target === el || onControl(t.target)).length > 1) && e.cancelable) e.preventDefault(); };
         // The second touch of a tap and slide cancels its default: else the browser scrolls the page with it where `dragPan` is off (#5505), and Safari on iOS
         // can select text of the page (#5503). (`pointerdown` came before and has made `tapDrag`. The event of the map is that of the pointer: a listener of the
         // application does not see this as its own `preventDefault()`.)
@@ -4079,7 +4084,7 @@ export class Map {
             heard = !this.gated && this.touchZoomRotate.isEnabled() ? el : undefined;
             heard?.addEventListener('touchstart', second, {passive: false});
             c.removeEventListener('touchmove', hold);
-            if (pans() || this.takes) c.addEventListener('touchmove', hold, {passive: false});
+            if (shared() || this.takes) c.addEventListener('touchmove', hold, {passive: false});
         })();
         moves.push(() => this.holdTouch?.());
         this.inputCleanup.push(() => { c.removeEventListener('touchmove', hold); heard?.removeEventListener('touchstart', second); this.holdTouch = undefined; });

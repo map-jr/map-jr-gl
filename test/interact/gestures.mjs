@@ -226,6 +226,12 @@ export default async function gestures({page, mode}) {
         'a tilt fires no drag event': {at: 'up', cam: [2.5, 10, 30, 0, 36], events: 'movestart pitchstart pitchend moveend', drags: false},
         'with dragPan off, a pinch zooms and turns, and does not pan (#5920)': {at: 'all', off: 'dragPan', cam: [3.638, 7.873, 29.989, -27.502, 0], events: 'movestart zoomstart rotatestart zoomend rotateend moveend', drags: false},
         'with touchZoomRotate off, two fingers pan': {at: 'all', off: 'touchZoomRotate', cam: [2.5, 2.542, 35.028, 0, 0], events: 'movestart dragstart dragend moveend', drags: true},
+        // (`held`: each touch move is `defaultPrevented`. The canvas has `touch-action: pinch-zoom` then, and the browser would take the two fingers.)
+        'with touchZoomRotate and touchPitch off, two fingers pan': {at: 'all', off: 'touchZoomRotate touchPitch', cam: [2.5, 2.542, 35.028, 0, 0], events: 'movestart dragstart dragend moveend', drags: true, held: true},
+        // (A pan on the globe changes the zoom with the latitude. It fired a pair of `zoomstart` and `zoomend` for each touch move. MapLibre GL JS
+        // has the same camera and fires no zoom event.)
+        'on the globe with touchZoomRotate off, the zoom ends once': {at: 'pan', off: 'touchZoomRotate', from: 5, globe: true, cam: [2.393, -4.073, 36.456, 0, 0], events: 'movestart dragstart zoomstart dragend zoomend moveend', drags: true},
+        'with dragPan off, two fingers that keep their distance fire nothing': {at: 'pan', off: 'dragPan', cam: [2.5, 10, 30, 0, 0], events: '', drags: false},
         'touchZoomRotate.disable() during a pinch ends the zoom, and the pan goes on (#5921)': {at: 'all', off: 'touchZoomRotate', from: 7, cam: [3.178, 3.008, 33.952, 0, 0], events: 'movestart dragstart zoomstart zoomend dragend moveend', drags: true},
         'the zoom also ends once when the last step of the zoom and the next move come in one frame (#5921)': {at: 'all', off: 'touchZoomRotate', from: 7, quick: true, cam: [3.178, 3.008, 33.952, 0, 0], events: 'movestart dragstart zoomstart zoomend dragend moveend', drags: true},
         'with touchPitch off, two fingers that move up pan': {at: 'up', off: 'touchPitch', cam: [2.5, 10, 21.965, 0, 0], events: 'movestart dragstart dragend moveend', drags: true},
@@ -239,20 +245,24 @@ export default async function gestures({page, mode}) {
         const ways = {
             all: i => { const x = 150 + 5 * i, y = 180 + 4 * i, d = 50 + 5 * i, a = .08 * i; return [[x - d * Math.cos(a), y - d * Math.sin(a)], [x + d * Math.cos(a), y + d * Math.sin(a)]]; },
             up: i => [[150, 260 - 6 * i], [250, 260 - 6 * i]],
+            pan: i => [[100 + 9 * i, 180 + 5 * i], [200 + 9 * i, 180 + 5 * i]],
         };
         let log = [];
         for (const type of ['movestart', 'move', 'moveend', 'dragstart', 'drag', 'dragend', 'zoomstart', 'zoomend', 'rotatestart', 'rotateend', 'pitchstart', 'pitchend']) m.on(type, () => log.push(type));
-        for (const [name, {at, off, from = 0, quick}] of Object.entries(handlers)) {
+        for (const [name, {at, off, from = 0, quick, globe}] of Object.entries(handlers)) {
+            const disable = () => { for (const h of off.split(' ')) m[h].disable(); };
+            m.setProjection({type: globe ? 'globe' : 'mercator'});
+            let held = true;
             for (const h of ['dragPan', 'touchZoomRotate', 'touchPitch']) m[h].enable();
             m.jumpTo({center: [10, 30], zoom: 2.5, bearing: 0, pitch: 0}); await wait(80);
             log = [];
-            if (off && !from) m[off].disable();
+            if (off && !from) disable();
             ways[at](0).forEach((p, k) => send('pointerdown', 51 + k, p));
             for (let i = 1; i <= 12; i++) {
-                if (off && i === from) m[off].disable();
+                if (off && i === from) disable();
                 ways[at](i).forEach((p, k) => send('pointermove', 51 + k, p));
                 const touches = ways[at](i).map(([clientX, clientY], k) => ({identifier: 51 + k, clientX, clientY, target: c}));
-                c.dispatchEvent(Object.assign(new Event('touchmove', {bubbles: true, cancelable: true}), {touches}));
+                if (c.dispatchEvent(Object.assign(new Event('touchmove', {bubbles: true, cancelable: true}), {touches}))) held = false;
                 if (quick && i === from - 1) continue; // (the next move comes in the same frame)
                 await new Promise(requestAnimationFrame); await wait(10);
             }
@@ -261,14 +271,14 @@ export default async function gestures({page, mode}) {
             ways[at](12).forEach((p, k) => send('pointerup', 51 + k, p));
             for (let i = 0; i < 100 && log.at(-1) !== 'moveend'; i++) await wait(20);
             const first = log.indexOf('drag');
-            out[name] = {cam, events: log.filter(t => t !== 'move' && t !== 'drag').join(' '), drags: first >= 0, late: first < 0 || log.lastIndexOf('move', first) >= 0};
+            out[name] = {cam, held, events: log.filter(t => t !== 'move' && t !== 'drag').join(' '), drags: first >= 0, late: first < 0 || log.lastIndexOf('move', first) >= 0};
         }
         m.remove(); el.remove();
         return out;
     }, [mode, handlers]);
     for (const [name, want] of Object.entries(handlers)) {
         const got = handled[name];
-        check(`[${mode}] touch: ${name}${/#/.test(name) ? '' : ' (#5930)'}`, got.cam.every((v, i) => Math.abs(v - want.cam[i]) < 0.01) && got.events === want.events && got.drags === want.drags && got.late, JSON.stringify(got));
+        check(`[${mode}] touch: ${name}${/#/.test(name) ? '' : ' (#5930)'}`, got.cam.every((v, i) => Math.abs(v - want.cam[i]) < 0.01) && got.events === want.events && got.drags === want.drags && got.late && (!want.held || got.held), JSON.stringify(got));
     }
     // #4697: a pinch near a point that the camera follows (`follow` of the description) zooms around the point and keeps the
     // follow: the center is the point in each frame of the pinch and of its zoom inertia, and the map calls no `onFollowEnd`.
