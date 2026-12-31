@@ -3954,8 +3954,8 @@ export class Map {
             // in MapLibre GL JS, they end in the next frame, after `dragend` when both fingers lift in this one.)
             if (gesture && gesture.mode !== 'undecided' && pointers.size === 1 && this.dragged) axesFrame = requestAnimationFrame(() => { axesFrame = 0; if (pointers.size === 1 && this.dragging && !this.removed) this.endAxes(); });
             if (gesture) {
-                // Two fingers down and up again quickly, without moving: zoom out.
-                if (gesture.mode === 'undecided' && !gesture.three && came(e) - gesture.t0 < 300 && gesture.travel < 12 && this.touchZoomRotate.isEnabled()) this.actOn(e, () => zoomStep(-1, gesture!.mid.x, gesture!.mid.y));
+                // Two fingers down and up again quickly, without moving: zoom out. (A touch that the browser cancels is no tap; #5960.)
+                if (e.type === 'pointerup' && gesture.mode === 'undecided' && !gesture.three && came(e) - gesture.t0 < 300 && gesture.travel < 12 && this.touchZoomRotate.isEnabled()) this.actOn(e, () => zoomStep(-1, gesture!.mid.x, gesture!.mid.y));
                 lastMid = gesture.mid; lastFollow = !!gesture.follow;
                 gesture = null;
                 pinched = true;
@@ -3982,8 +3982,8 @@ export class Map {
             this.dragging = false;
             // (A move that the engine has not reported yet gets its `move` here, so that `drag` follows a `move`, #2157.)
             lastDrag(e);
-            // (A second touch that the browser took for a scroll of the page is no double tap.)
-            if (e.type === 'pointercancel' && moved > 3) tapDrag = null;
+            // (A second touch that the browser cancels, also for a scroll of the page, is no double tap; #5960.)
+            if (e.type !== 'pointerup') tapDrag = null;
             if (tapDrag) {
                 // (In MapLibre GL JS a double tap that zooms cancels its second `click` and the `dblclick`. The browser sends both when the
                 // tap does not zoom, or when a listener took the first touch, #5504.)
@@ -4061,16 +4061,17 @@ export class Map {
         // A touch can end with no `pointerup` or `pointercancel` (Safari on iOS, #3837). Its pointer would then stay down, and
         // every later gesture would count one finger more. The touch events say which fingers are down on the canvas, as
         // MapLibre GL JS reads them: after the pointer events of the same input (the next task), a touch pointer that is
-        // more than they count ends with `pointercancel`. When each touch that they list has a pointer of that id (WebKit uses
+        // more than they count ends as they say: with `pointerup` after a `touchend`, else with `pointercancel` (#5960). When each touch that they list has a pointer of that id (WebKit uses
         // the touch identifier as pointer id), the pointers that they do not list end; otherwise the oldest ones do.
-        let onCanvas: number[] = [], recount: ReturnType<typeof setTimeout> | undefined;
-        const count = (e: TouchEvent) => { onCanvas = [...e.touches].filter(t => t.target === el || t.target === replaced).map(t => t.identifier); recount ??= setTimeout(drop); };
+        // (With `cooperativeGestures`, a finger on a control counts too, as in `join`, #3849.)
+        let onCanvas: number[] = [], lifted = false, recount: ReturnType<typeof setTimeout> | undefined;
+        const count = (e: TouchEvent) => { lifted = e.type === 'touchend'; onCanvas = [...e.touches].filter(t => t.target === el || t.target === replaced || this.gated && onControl(t.target)).map(t => t.identifier); recount ??= setTimeout(drop); };
         const drop = () => {
             recount = undefined;
             const ids = [...fingers], listed = onCanvas.length > 0 && onCanvas.every(id => fingers.has(id));
             for (const id of listed ? ids.filter(id => !onCanvas.includes(id)) : ids.slice(0, Math.max(0, ids.length - onCanvas.length))) {
                 const p = pointers.get(id), {c, r, sx, sy} = place();
-                if (p) up(new PointerEvent('pointercancel', {pointerId: id, pointerType: 'touch', clientX: (p.x + c.clientLeft) * sx + r.left, clientY: (p.y + c.clientTop) * sy + r.top}));
+                if (p) up(new PointerEvent(lifted ? 'pointerup' : 'pointercancel', {pointerId: id, pointerType: 'touch', clientX: (p.x + c.clientLeft) * sx + r.left, clientY: (p.y + c.clientTop) * sy + r.top}));
             }
         };
         for (const type of ['touchstart', 'touchend', 'touchcancel'] as const) listen(type, count, {passive: true});
