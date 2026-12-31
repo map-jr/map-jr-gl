@@ -327,26 +327,23 @@ function circleTouchesRect(b: number[], box: number[]) {
  * `x`, `y`: the point of the label on the screen now; `of`: its feature (see `labelOf`); `line`: a label along a line.
  */
 export function labelBoxes(this: any, L: CompiledLayer, q: number[]) {
-    const out: Shown[] = [], all: [Placed, number, number][] = [], at: [number, number, number] = [0, 0, 0], tiles = new Map<string, Map<LabelSrc, Placed>>(), now = new Map<Placed, Placed>();
+    const out: Shown[] = [], all: [Placed, number, number][] = [], at: [number, number, number] = [0, 0, 0], tiles = new Map<TileID, Map<LabelSrc, Placed>>(), now = new Map<Placed, Placed>();
     for (const [key, {placed: p, target}] of this.labels) {
         if (!target || !key.startsWith(L.id + '|')) continue;
         const [x, y] = this.tr.projectTile(p.tile, p.src.x, p.src.y, liftOf(this.tr, p.tile, p.src), at);
         all.push([p, x, y]);
         // (A label is near when `q` is within twice the farthest reach of its boxes from its point, and 32 pixels: a label does not
         // grow more between two placements. To place a label again takes about 10 µs, and a hover asks for each move of the pointer.)
-        let far = 0;
-        const reach = (b: number[]) => { far = Math.max(far, p.ax - b[0], b[2] - p.ax, p.ay - b[1], b[3] - p.ay); };
-        p.boxes?.forEach(reach);
-        if (p.iconBox) reach(p.iconBox);
-        far = far * 2 + 32;
+        let far = 32;
+        for (const b of [...p.boxes ?? [], p.iconBox ?? []]) for (let i = 0; i < b.length; i++) if (i < 4) far = Math.max(far, 32 + 2 * Math.abs(b[i] - (i % 2 ? p.ay : p.ax)));
         if (x < q[0] - far || x > q[2] + far || y < q[1] - far || y > q[3] + far) continue;
-        const k = p.tile.key + '|' + p.tile.w, list = tiles.get(k);
-        if (list) list.set(p.src, p); else tiles.set(k, new Map([[p.src, p]]));
+        if (!tiles.has(p.tile)) tiles.set(p.tile, new Map());
+        tiles.get(p.tile)!.set(p.src, p);
     }
-    for (const list of tiles.values()) boxesNow.call(this, L, list, now);
+    for (const [id, list] of tiles) boxesNow.call(this, L, id, list, now);
     for (const [p, x, y] of all) {
         const of = labelOf(p), line = p.src.angle !== null, n = now.get(p), dx = x - p.ax, dy = y - p.ay;
-        const move = (b: number[]) => b.length > 4 ? [b[0] + dx, b[1] + dy, b[2] + dx, b[3] + dy, b[4]] : [b[0] + dx, b[1] + dy, b[2] + dx, b[3] + dy];
+        const move = (b: number[]) => b.map((v, i) => i > 3 ? v : v + (i % 2 ? dy : dx));
         if (p.shaped) for (const box of n?.boxes ?? p.boxes?.map(move) ?? []) out.push({x, y, line, text: p.src.text, of, box});
         if (p.iconBox) out.push({x, y, line, icon: true, of, box: n?.iconBox ?? move(p.iconBox), m: [(p.tile.x + p.src.x / EXTENT) / 2 ** p.tile.z, (p.tile.y + p.src.y / EXTENT) / 2 ** p.tile.z]});
     }
@@ -357,11 +354,11 @@ export function labelBoxes(this: any, L: CompiledLayer, q: number[]) {
 class NoGrid extends CollisionGrid { hitsBox() { return false; } insertBox() {} }
 
 /**
- * Places the shown labels `list` of one tile of the layer `L` again, at the camera of the question: each alone, with the text and the
+ * Places the shown labels `list` of the tile `id` of the layer `L` again, at the camera of the question: each alone, with the text and the
  * anchor that it shows. The result goes into `out`, by the label of the last placement. Nothing is drawn, and the glyph atlas does not change.
  */
-function boxesNow(this: any, L: CompiledLayer, list: Map<LabelSrc, Placed>, out: Map<Placed, Placed>) {
-    const tr = this.tr, id = list.values().next().value!.tile, gl = this.tiles.get(L.source + '|' + id.key)?.gl;
+function boxesNow(this: any, L: CompiledLayer, id: TileID, list: Map<LabelSrc, Placed>, out: Map<Placed, Placed>) {
+    const tr = this.tr, gl = this.tiles.get(L.source + '|' + id.key)?.gl;
     // (The layers of a unit have the boxes of its lowest layer: see `inUnits` of placement.ts. A filter that reads the camera has chosen already.)
     const lead: CompiledLayer = Object.create(this.layers.find((l: CompiledLayer) => l.type === 'symbol' && l.group === L.group) ?? L, {camera: {value: false}});
     const of = new Map<LabelSrc, Placed>();
