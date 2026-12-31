@@ -722,14 +722,17 @@ export class Transform {
      * What a gesture, or an animation to the camera `to`, holds at a point of the screen, for `setLocationAt`: the place there, its point and
      * the height of its plane in meters. With 3D terrain, a point above the horizon holds the center of the view, and so does ground that is
      * about as high as the camera, because its plane is seen from its edge or from below. (MapLibre GL JS has the same limit for a
-     * gesture, 90% of the height of the camera: `_terrainGestureElevation`. Here an animation has it too, for both of its cameras; #5963.)
+     * gesture, 90% of the height of the camera: `_terrainGestureElevation`. Here an animation has it too, #5963. When the camera at its end is
+     * lower, the animation holds the point of the same line of sight at 90% of that height. That point is farther away, so the ground can be
+     * higher only by a fifth of the way to the camera: from higher ground, the camera ended beside the mountain and went far away.)
      */
     hold(px: number, py: number, to?: Transform): Hold {
         if (!this.heightAt || this.globeness) return [...this.unproject(px, py), px, py];
         // (The walk to the ground begins at the limit of a gesture: ground that is there already is too high.)
         const {cp} = this.terms, high = this.cameraDistance / this.pixelsPerMetre, top = this.elevation + 0.9 * high * cp;
         const h = this.rolled(px - this.cx, py - this.cy, true)[1] < -this.horizon() ? Infinity : this.groundHeight(px, py, top);
-        return h < (to ? Math.min(top, this.elevation + 0.9 * high * to.terms.cp * 2 ** (this.zoom - to.zoom)) : top) ? this.holdAt(px, py, h) : this.holdAt();
+        const end = to ? this.elevation + 0.9 * high * to.terms.cp * 2 ** (this.zoom - to.zoom) : top;
+        return h < Math.min(top, end + (this.elevation + high * cp - end) / 5) ? this.holdAt(px, py, Math.min(h, end)) : this.holdAt();
     }
     /** The point of the plane at a height, and not of the ground, so that `setLocationAt` puts it back at the same pixels also near the horizon (see `hold`). */
     holdAt(px = this.cx, py = this.cy, h = this.elevation): Hold {

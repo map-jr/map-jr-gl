@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {Transform} from '../../src/geo/geo.ts';
 
 test('3D terrain: a gesture at any point of the screen moves the map a little, and one that changes nothing leaves it (#5963)', () => {
-    let steep = 0, skies = 0;
+    let steep = 0, skies = 0, lowered = 0;
     for (const zoom of [12, 13, 14.5]) for (const pitch of [40, 60, 80, 85]) {
         const tr = new Transform();
         tr.width = 800; tr.height = 600; tr.maxPitch = 85;
@@ -32,23 +32,25 @@ test('3D terrain: a gesture at any point of the screen moves the map a little, a
                 still.setLocationAt(...hold);
                 assert.ok(moved(still) < 1e-3, `${view}: a ${name} that changes nothing moves the map by ${moved(still)}`);
             }
-            for (const to of [copy(zoom + 1), copy(zoom - 1)]) {
+            for (const to of [copy(zoom + 1), copy(zoom + 2), copy(zoom - 1)]) {
                 to.setLocationAt(...tr.hold(px, py, copy(to.zoom)));
                 assert.ok(moved(to) <= 2 * far, `${view}: an animation to zoom ${to.zoom} moves the map by ${moved(to)}, and the horizon is ${far} away`);
             }
-            // A point above the horizon holds the center, and so does ground higher than 90% of the height of the camera, now and at the end of an
-            // animation: a zoom in by one level ends at half of the height. Lower ground is held.
+            // A point above the horizon holds the center, and so does ground higher than 90% of the height of the camera. Lower ground is held. At the end
+            // of a zoom in by one level the camera is at half of the height, so the point that is held is not higher than 45% of it, and ground higher
+            // than 56% holds the center.
             const center = [tr.cx, tr.cy, tr.elevation], high = (ground - tr.elevation) / (camera - tr.elevation), zoomIn = tr.hold(px, py, copy(zoom + 1));
             const isGround = (held: number[]) => held[2] === px && held[3] === py && Math.abs(held[4] - ground) < 30;
             if (sky) skies++;
-            else if (high > 0.5) steep++;
+            else if (high > 0.6) steep++;
             if (sky) assert.deepEqual(gesture.slice(2), center, view);
-            if (sky || high > 0.5) assert.deepEqual(zoomIn.slice(2), center, view);
+            if (sky || high > 0.6) assert.deepEqual(zoomIn.slice(2), center, view);
             if (!sky && high < 0.85) assert.ok(isGround(gesture as number[]), `${view}: ${gesture}, and the ground is ${ground}`);
             if (!sky && high < 0.4) assert.ok(isGround(zoomIn as number[]), `${view}: ${zoomIn}, and the ground is ${ground}`);
+            if (!sky && high > 0.48 && high < 0.53) lowered++, assert.ok(zoomIn[2] === px && zoomIn[3] === py && Math.abs(zoomIn[4]! - tr.elevation - 0.45 * (camera - tr.elevation)) < 1, `${view}: ${zoomIn}`);
         }
     }
-    assert.ok(steep > 10 && skies > 20, `${steep} points higher than half of the camera, ${skies} above the horizon`);
+    assert.ok(steep > 0 && lowered > 0 && skies > 20, `${steep} points about as high as the camera, ${lowered} lowered, ${skies} above the horizon`);
 });
 
 test('3D terrain: a camera less than one meter above level ground holds the ground, and not the center (#5963)', () => {
