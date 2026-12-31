@@ -508,3 +508,20 @@ test('globe: a center in the air goes down to the ground and the camera stays, a
     assert.equal(tr.pitch, 60);
     assert.ok(Math.hypot(cx - tr.cx, cy - tr.cy) < 0.01 && Math.hypot(x1 - x, y1 - y) < 1, `${cx},${cy} ${Math.hypot(x1 - x, y1 - y)} px`);
 });
+
+test('globe: it keeps the tiles of a camera until the camera or the height of the ground in view changes (#6014)', () => {
+    const tr = new Transform(); tr.width = 800; tr.height = 600; tr.globe = globe; tr.globeStops = [0, 1]; tr.set([10, 40], 4.5, 20, 60);
+    const a = tr.tileCover(0, 14), kept = globe.frame(tr).covers!, expected = structuredClone(a);
+    assert.equal(kept.size, 1);
+    // (A caller can write to the tiles that it gets.)
+    a[0].x = -1; a.length = 1;
+    assert.deepEqual(tr.tileCover(0, 14), expected);
+    assert.equal(kept.size, 1, 'the second call takes the kept answer');
+    tr.tileCover(0, 6, 256, true);
+    assert.equal(kept.size, 2, 'another source has its own answer');
+    tr.groundRange = [0, 8000];
+    tr.tileCover(0, 14);
+    assert.equal(globe.frame(tr).covers!.size, 3, 'so has other ground in view');
+    tr.set([10, 40], 5.5, 20, 60); tr.groundRange = undefined;
+    assert.notDeepEqual(tr.tileCover(0, 14), expected, 'another camera has other tiles');
+});
