@@ -223,12 +223,16 @@ export function toLngLat(tr: Transform, px: number, py: number, metres = tr.grou
 /**
  * The position under a screen point while the map mixes the globe with Mercator. `toScreen` mixes the two places of a position, and a style
  * can hold the mix over many zooms, where the place on the sphere (`start`) is far from the one that is drawn. Newton's method finds it,
- * with a step halved until it brings the point nearer, as `place` of reproject.ts does. A point off the map gives a place at its edge.
+ * with a step halved until it brings the point nearer, as `place` of reproject.ts does. A point of the sky gives `start`, the place at the
+ * horizon of the sphere, as in MapLibre GL JS (#5804).
  */
 function unmix(tr: Transform, px: number, py: number, metres: number, start: [number, number]): [number, number] {
-    const t: Transform = Object.create(tr), cx = tr.mx, h = 1e-7;
-    t.heightAt = () => metres;
-    const off = (x: number, y: number) => { const s = t.mercToScreen(x, y); return [px - s[0], py - s[1]]; };
+    const cx = tr.mx, h = 1e-7, ws = tr.worldSize;
+    // (NaN behind the camera: no step goes there.)
+    const off = (x: number, y: number) => {
+        const s = toScreen(tr, x, y, metres, tr.view((x - cx) * ws, (y - tr.my) * ws, (metres - tr.elevation) * tr.pixelsPerMetre));
+        return s[2] > 0 ? [px - s[0], py - s[1]] : [NaN, NaN];
+    };
     let x = mercX(start[0]), y = mercY(clamp(start[1], -85.051129, 85.051129));
     x += Math.round(cx - x);
     for (let i = 0; i < 30; i++) {
@@ -242,7 +246,7 @@ function unmix(tr: Transform, px: number, py: number, metres: number, start: [nu
         }
         if (k > 11) break;
     }
-    return [(lngFromMerc(x) % 360 + 540) % 360 - 180, latFromMerc(y)];
+    return Math.hypot(...off(x, y)) < 1 ? [(lngFromMerc(x) % 360 + 540) % 360 - 180, latFromMerc(y)] : start;
 }
 
 /** Screen pixels to the point of the sphere of radius `r` there, scaled to the unit sphere, also past 85.05° (off the globe, the nearest point of the horizon). */
@@ -252,8 +256,7 @@ function surface(tr: Transform, px: number, py: number, r = 1): V3 {
     if (disc >= 0 && -b - Math.sqrt(disc) > 0) { const t = -b - Math.sqrt(disc); p = cam.map((v, i) => (v + dir[i] * t) / r); }
     else {
         // The point of the horizon in the plane of the camera, the center of the globe and the ray.
-        const cl = Math.hypot(...cam), u = cam.map(v => v / cl), q = cam.map((v, i) => v + dir[i] * Math.max(0, -b)), along = dot(q, u);
-        const side = q.map((v, i) => v - u[i] * along), sl = Math.hypot(...side) || 1, hd = 1 / cl, r = Math.sqrt(Math.max(0, 1 - hd * hd));
+        const cl = Math.hypot(...cam), u = cam.map(v => v / cl), side = dir.map((v, i) => v - u[i] * b / cl), sl = Math.hypot(...side) || 1, hd = 1 / cl, r = Math.sqrt(Math.max(0, 1 - hd * hd));
         p = u.map((v, i) => v * hd + side[i] / sl * r);
     }
     return p as V3;

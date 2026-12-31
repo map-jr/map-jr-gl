@@ -545,7 +545,7 @@ export class Transform {
      * `cameraDistance` away, then turned by the roll about the map center on the screen. With no pitch this reduces to the plain 2D rotation.
      * `tileProjector` repeats these steps for many points: change both together.
      */
-    protected view(dx: number, dy: number, z = 0, out?: [number, number, number], terms = this.terms): [number, number, number] {
+    view(dx: number, dy: number, z = 0, out?: [number, number, number], terms = this.terms): [number, number, number] {
         const {cos, sin, cp, sp, d} = terms, rx = cos * dx - sin * dy, ry = sin * dx + cos * dy;
         const depth = d - ry * sp - z * cp, k = d / depth;
         const o = out ?? [0, 0, 0];
