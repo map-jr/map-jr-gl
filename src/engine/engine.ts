@@ -2790,6 +2790,8 @@ export class Engine {
         // (After the last paint transition the layers get their new values back, and a frame does no work for them, #960. A translate of
         // a symbol layer that ends has moved its symbols: the labels are placed again, and a query takes the reach of the icons again, #5980.)
         this.drawnAt = clockAt;
+        // (Before the line that ends the transitions: the pictures of the ground take the new values too, #5996.)
+        if (this.transitionEnd) this.terrainCode?.landPaint.call(this, clockAt);
         if (this.transitionEnd && clockAt >= this.transitionEnd) { this.transitionEnd = 0; for (const l of [...this.layers, this.light]) for (const k in l.p) { const to = (l.p[k] as any).to; if (!to) continue; l.p[k] = to; if (l.type === 'symbol' && (k === 'translate' || k === 'iconTranslate')) this.placeDirty = true, this.reaches.clear(); } }
         compileFor(this.states); // (the sky of the style is compiled when it is drawn)
         if (this.lost || (tr.globeStops && !tr.globe)) return;

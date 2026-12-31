@@ -881,7 +881,7 @@ camera, a layer or a route sets it up. A new area is a new file and its name in 
 | `requests.mjs` | `transformRequest`, `addProtocol`, `loadImage`, glyphs and fonts, the development warnings for members of MapLibre GL JS, aborted requests, a detached container |
 | `lost-context.mjs` | A lost WebGL context: the restart, and an `easeTo` during it |
 | `queries.mjs` | `queryRenderedFeatures` and `querySourceFeatures` of circles, lines and fills, sparse vector tiles, GeoJSON clusters |
-| `terrain.mjs` | 3D terrain on the demo map: drags, and turning it on and off |
+| `terrain.mjs` | 3D terrain on the demo map: drags, and turning it on and off; labels and changed paint values on the ground |
 | `label-queries.mjs` | `idle` after a change of data, and `queryRenderedFeatures` of labels, icons and placement (main renderer) |
 | `compat-api.mjs` | The compat `Map`: options with no effect, `on` and `off`, `easeTo` and `flyTo`, `Marker`, `setStyle`, `addControl`, `toBlob`, the images of the style, the textures of color ramps |
 | `lines-patterns.mjs` | Lines, fills and patterns as MapLibre GL JS draws them, SDF images, `updateImage`, video and canvas sources, `coalesce` of images |
