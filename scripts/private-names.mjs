@@ -328,10 +328,11 @@ const shaderPaths = () => SHADER_FILES.map(f => {
 /**
  * The Vite plugins: the first renames the members in each file of src/ before the file is compiled, and the second
  * renames in the shaders. Each returns a source map of its change, so that the source maps of the built files point at
- * the right lines of src/.
+ * the right lines of src/. The names in `long` stay as they are in src/.
  */
-export function shortenPrivateNames(dir = src, internal = INTERNAL) {
+export function shortenPrivateNames(dir = src, internal = INTERNAL, long = []) {
     const short = privateNames(dir, internal), shaders = shaderPaths(), map = (edited, id) => ({code: edited.toString(), map: edited.generateMap({source: id, hires: true})});
+    for (const n of long) short.delete(n);
     return [{
         name: 'shorten-private-names',
         enforce: 'pre',
