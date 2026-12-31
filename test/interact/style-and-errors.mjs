@@ -533,8 +533,12 @@ export default async function styleAndErrors({page, mode, errors}) {
         }, [lib, mode]);
         // (The two runs have a map of their own each, and they run at the same time.)
         const [ours, ml] = await Promise.all([run('ours', mode), run('ml', mode)]);
+        // (MapLibre GL JS asks for the JSON file and the image of a sprite at the same time, and the URL of its error is
+        // that of the one that fails first, #5975. This library reports the JSON file.)
+        const sprite = origin + '/no-such-1921/sprite';
+        const url = k => k === 'tile' ? ours[k].url.startsWith(origin) : k === 'sprite' ? ours[k].url === sprite + '.json' && [sprite + '.json', sprite + '.png'].includes(ml[k]?.url) : ours[k].url === ml[k]?.url;
         check(`[${mode}] compat: a request that fails with an HTTP status gives an AJAXError with status and url, for a style, TileJSON, sprite, tile and loadImage, as in MapLibre GL JS (#1921)`,
-            ['style', 'tilejson', 'tile', 'sprite', 'loadImage'].every(k => ours[k]?.ajax && ours[k].status === ml[k]?.status && (k === 'tile' ? ours[k].url.startsWith(origin) : ours[k].url === ml[k].url) && ours[k].text === 'string'), JSON.stringify({ours, maplibre: ml}));
+            ['style', 'tilejson', 'tile', 'sprite', 'loadImage'].every(k => ours[k]?.ajax && ours[k].status === ml[k]?.status && url(k) && ours[k].text === 'string'), JSON.stringify({ours, maplibre: ml}));
     }
     // A tile server that answers 500 for every tile: the map fires one `error` for each tile, as MapLibre GL JS 6.17
     // does, and the retries of this library add none (#2007). A vector and a raster source.
