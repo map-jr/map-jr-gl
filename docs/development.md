@@ -800,7 +800,7 @@ Every change goes through a pull request. The workflow `CI` (`.github/workflows/
 |---|---|
 | `checks` | `pnpm build` (type check, build, type declarations), `pnpm test:package` (the tarball: `publint`, `arethetypeswrong`, each file that `package.json` names, the source maps, and an application that builds against it), and `pnpm test` (unit tests, expression and API floors, size budgets, examples, consistency of code and documentation) |
 | `browser` | Passes when the five browser jobs below passed, or when all were skipped (always, on a pull request). This is the name of the required check. |
-| `browser-interact-main` | In Chromium: `test/interact.mjs` with `RENDERER=main`, without the slow areas of the next row (timeout 38 minutes) |
+| `browser-interact-main` | In Chromium: `test/interact.mjs` with `RENDERER=main`, without the slow areas of the next row (timeout 55 minutes) |
 | `browser-interact-main-slow` | In Chromium: `test/interact.mjs` with `RENDERER=main` and `--area=compat-camera,camera-events,style-and-errors,label-queries,gestures` (timeout 32 minutes) |
 | `browser-interact-worker` | In Chromium: `test/interact.mjs` with `RENDERER=worker` (timeout 60 minutes) |
 | `browser-host-main` | In Chromium: `test/host.mjs` with `RENDERER=main` (timeout 109 minutes) |

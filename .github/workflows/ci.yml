@@ -56,7 +56,7 @@ jobs:
           # run: interact and run: host) run the parts whose name starts with it.
           cat > parts.json <<'EOF'
           [
-            {"part": "interact-main", "renderer": "main", "suites": "\"test/interact.mjs .cache/shots --except=compat-camera,camera-events,style-and-errors,label-queries,gestures --floor=61\"", "timeout": 38},
+            {"part": "interact-main", "renderer": "main", "suites": "\"test/interact.mjs .cache/shots --except=compat-camera,camera-events,style-and-errors,label-queries,gestures --floor=61\"", "timeout": 55},
             {"part": "interact-main-slow", "renderer": "main", "suites": "\"test/interact.mjs .cache/shots --area=compat-camera,camera-events,style-and-errors,label-queries,gestures --floor=138\"", "timeout": 32},
             {"part": "interact-worker", "renderer": "worker", "suites": "\"test/interact.mjs .cache/shots\"", "timeout": 60},
             {"part": "host-main", "renderer": "main", "suites": "test/host.mjs", "timeout": 109},
@@ -156,6 +156,8 @@ jobs:
   # On 2026-12-31 a run of interact-worker without a failure was cancelled at its limit of 45 minutes. In the last 28 runs of the merge
   # queue that passed, interact-worker took 35.7 to 44.7 minutes, interact-main at most 29.0 and interact-main-slow at most 23.2.
   # With one repeat of the slowest area (5.3, 2.5 and 3.1 minutes) plus 20 percent, the limits are 60, 38 and 32 minutes.
+  # Those runs of interact-main were on a Namespace runner. The job moved to ubuntu-latest later that day, where it was not
+  # measured yet, so its limit is 55 minutes. Set it by the rule above when the merge queue has ten runs there.
   browser-part:
     needs: changes
     if: needs.changes.outputs.browser == 'true'
