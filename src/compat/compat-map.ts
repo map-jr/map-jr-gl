@@ -1506,7 +1506,7 @@ export class Map extends CoreMap {
     declare private report?: {of?: Ease; left?: boolean[]; /** `stop()` ended the gesture in a listener of its own events, and not of an ease: its `moveend` comes after the listeners, as in MapLibre GL JS (#5922). */ ended?: boolean};
     /** An ease that a listener of the queue started. The engine gets it after the queue, unless another call has replaced it: the camera does not move before (#5747). */
     declare private unsent?: Extract<Command, {type: 'ease'}>;
-    protected override onEngineEvent(e: EngineEvent) { const {report} = this; try { super.onEngineEvent(e); } finally { const ended = this.report?.ended; this.report = report; if (ended && !this.removed && !this.moving) this.fire('moveend'); } }
+    protected override onEngineEvent(e: EngineEvent) { const {report} = this; try { super.onEngineEvent(e); } finally { const ended = this.report?.ended; this.report = report; if (ended && !this.removed) this.fire('moveend'); } }
     /** As in MapLibre GL JS, a side that `padding` leaves out keeps its value (#5483). In the main API, the padding of the description is the whole padding. */
     private padded<T extends {padding?: PaddingInput}>(o: T): T {
         const p = o.padding as PaddingInput | null | undefined, all = this.getPadding();
