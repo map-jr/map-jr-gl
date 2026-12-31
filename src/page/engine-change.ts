@@ -191,7 +191,7 @@ export function resend(this: any) {
     if (this.animations) this.sendAnimations();
     for (const source in this.livePoints) this.post({type: 'live', source, ...this.livePoints[source]});
     if (this.followed) this.post({type: 'follow', ...this.followed});
-    if (this.pins.size) this.sendPins();
+    if (this.pins?.size) this.sendPins();
     // (The padding and the height of the camera, the fonts of `addFonts` and the report of the benchmark page are set by calls; #1050.)
     // (`on`: a wheel zoom that the engine got before goes on, #5609.)
     if (this.centreHeld != null || this.tr.padding.some(Boolean)) { this.post({type: 'jump', padding: this.tr.padding, elevation: this.centreHeld ?? undefined, on: true}); this.jumped = this.seq; }

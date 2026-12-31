@@ -10,7 +10,8 @@ import {covering, fit as globeFit, frame, globePath, glyphSecond, hidden, points
 import type {TileImage, TileIR} from './tiles/tile.ts';
 import {CollisionGrid, LineLists, moveLabel, placeLabels, renderItems, seenOf, type RenderItem} from './labels/placement.ts';
 import {CANVAS_SCALE, codeRanges, DEFAULT_FONT, EM, EstimateShaper, loadColumns, readGlyphs, UPRIGHT} from './labels/text.ts';
-import {badSelector, dataTypeError, escapeXML, extended, isStylePair, styleFor, fillTemplate, svgSize, templateSlots, withData, VARIANT} from './style/markers.ts';
+import {dataTypeError, extended, withData} from './style/described.ts';
+import {badSelector, escapeXML, isStylePair, styleFor, fillTemplate, svgSize, templateSlots, VARIANT} from './style/markers.ts';
 import {styleClasses} from './server/clean-svg.ts';
 import {type SVGParts, type SVGScene, HILLSHADE, svgParts, joinSVG, cleanCredits, scopeIds} from './server/svg.ts';
 import type {DemEncoding} from './tiles/elevation.ts';

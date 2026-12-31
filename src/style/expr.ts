@@ -229,13 +229,13 @@ export const geo: {wanted?: boolean; code?: typeof import('./within.ts'); tile?:
 
 /** An image inside label text (`format` with `image`) travels through the text as its name between these two characters. */
 /** Rich text (`format` with options): the size, font and color of the text that follows, between these two characters. */
-export const STYLE_OPEN = '\uE002', STYLE_CLOSE = '\uE003';
-export const IMAGE_OPEN = '\uE000', IMAGE_CLOSE = '\uE001', IMAGE_IN_TEXT = /\uE000([^\uE001]*)\uE001/g;
+export const STYLE_OPEN = '\ue002', STYLE_CLOSE = '\ue003';
+export const IMAGE_OPEN = '\ue000', IMAGE_CLOSE = '\ue001', IMAGE_IN_TEXT = /\ue000([^\ue001]*)\ue001/g;
 /**
  * `coalesce` with `image`: an expression does not know which images the map has, so it gives the names of all its
  * images in their order with this character between them. `pickImage` takes one of them where the images are known.
  */
-export const IMAGE_OR = '\uE004';
+export const IMAGE_OR = '\ue004';
 /** The first name of a value with IMAGE_OR that `has` accepts, or else the first name, as in MapLibre GL JS. */
 export const pickImage = (name: string, has: (name: string) => unknown) => {
     if (!name.includes(IMAGE_OR)) return name;
@@ -880,6 +880,9 @@ function zoomEase(e: any): ((zoom: number) => number) | undefined {
         return i + t;
     };
 }
+
+/** The value of a paint or layout property for a whole layer: `other` when the value depends on the feature, which has it in its vertices. */
+export const plain = (p: Prop, zoom: number, other?: unknown) => p.dd ? other as any : p.eval(zoom);
 
 /**
  * How far a size for each feature is at `zoom` from its value at the zoom `z` of the tile (0) to its value at `z` + 1
