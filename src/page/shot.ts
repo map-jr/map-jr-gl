@@ -36,7 +36,8 @@ function classOf(this: any): new (o: object) => any {
 async function ask(this: any, name: string, later?: boolean) {
     if (this.imageInputs.has(name)) return;
     // (`map-jr:asked-again`: the map has asked for the same image since, and that question fires the event, #5868.)
-    const answer = await this.imageResolver?.(name, later);
+    // (At most 10 s, as `load` and `idle` wait, #5928. A resolver that has not answered gives no event, as on the map on the page.)
+    const answer = await Promise.race([this.imageResolver?.(name, later), sleep(10000).then(() => 'map-jr:asked-again')]);
     if (answer !== 'map-jr:asked-again' && !this.imageInputs.has(name) && !later && !this.removed) this.fire('styleimagemissing', {id: name});
     for (const end = performance.now() + (this.imageTurns.has(name) ? 5000 : this.listens?.('styleimagemissing') ? 2000 : 0); !this.removed && !this.imageInputs.has(name) && performance.now() < end;) await sleep(50);
 }
