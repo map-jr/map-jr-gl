@@ -881,6 +881,9 @@ function zoomEase(e: any): ((zoom: number) => number) | undefined {
     };
 }
 
+/** The value of a paint or layout property for a whole layer: `other` when the value depends on the feature, which has it in its vertices. */
+export const plain = (p: Prop, zoom: number, other?: unknown) => p.dd ? other as any : p.eval(zoom);
+
 /**
  * How far a size for each feature is at `zoom` from its value at the zoom `z` of the tile (0) to its value at `z` + 1
  * (1), along the zoom curve of `p`, as `evaluateCompositeInterpolationFactor` of MapLibre GL JS (#2697). It is linear

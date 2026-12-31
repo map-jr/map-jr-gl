@@ -1,7 +1,7 @@
 import {EXTENT, MERCATOR, clamp, tileOrder, type Proj, type TileID} from '../geo/geo.ts';
 import {type EngineTransform as Transform} from '../geo/engine-transform.ts';
 import {ambientOf, withFilter, mapTranslate, type CompiledLayer} from '../style/style.ts';
-import {compileProp, colorT as colorFactors, IMAGE_OR, paintT, sizeT, type Feature, type Prop} from '../style/expr.ts';
+import {compileProp, colorT as colorFactors, IMAGE_OR, paintT, plain, sizeT, type Feature, type Prop} from '../style/expr.ts';
 import type {Sky} from '../style/resolve.ts';
 import {LOSE_CONTEXT} from './gl-names.ts';
 import {CELL, CELL_HEAD, LINE_THIN, LINE_VERTEX, WALL, WALL_ROW, MAX_IMAGES, WALL_OTHER, WALL_TOP, patternKey, type GLBatch, type IconBatch, type LabelSrc, type TileGL} from '../tiles/tile.ts';
@@ -1539,8 +1539,8 @@ export class GLRenderer {
                 if (!u) {
                     u = this.use('icon', tr);
                     const anchor = p.iconAnchor.eval(zoom) as string, offset = p.iconOffset.eval(zoom) as number[], translate = [0, 0], color = p.iconColor.eval(zoom) as number[];
-                    this.set(u.u_size, (p.iconSize.dd ? 1 : p.iconSize.eval(zoom)) * tr.symbolScale);
-                    this.set(u.u_opacity, p.iconOpacity.dd ? 1 : p.iconOpacity.eval(zoom));
+                    this.set(u.u_size, plain(p.iconSize, zoom, 1) * tr.symbolScale);
+                    this.set(u.u_opacity, plain(p.iconOpacity, zoom, 1));
                     // (`icon-rotation-alignment`: an icon that is aligned with the map turns with the map.)
                     const map = p.iconAlign.eval(zoom) === 'map', tilted = tr.pitch || tr.globeness;
                     this.set(u.u_north, map && !tilted ? -tr.turn * Math.PI / 180 : 0); this.set(u.u_turn, map && tilted ? 1 : 0);
@@ -1741,7 +1741,7 @@ export class GLRenderer {
         this.current = null; this.fixed = [];
         const use = (name: ProgramName) => this.use(name, tr);
         const color = (L: CompiledLayer) => {
-            const c = L.p.color.dd ? [1, 1, 1, 1] : L.p.color.eval(zoom), op = L.p.opacity.dd ? 1 : L.p.opacity.eval(zoom);
+            const c = plain(L.p.color, zoom, ONES), op = plain(L.p.opacity, zoom, 1);
             return [c[0], c[1], c[2], c[3] * op];
         };
         // (`q` is fill-outline-color for `Batch.edge1`.)
@@ -1849,7 +1849,7 @@ export class GLRenderer {
             for (let i = 0; i < r.length; i += 2) gl.drawElements(gl.TRIANGLES, r[i + 1] - r[i], b.indexType, r[i] * size);
         };
         // (The width, the gap and the offset of the layer, as the uniforms of the line program get them below.)
-        const reachOf = (L: CompiledLayer, b: GLBuffers) => b.cells ? lineReach(b.cells, Math.max(0, L.p.width.dd ? b.cells[1] : L.p.width.eval(zoom)), L.p.gap.dd ? 0 : Math.max(0, L.p.gap.eval(zoom)), L.p.offset.dd ? 0 : L.p.offset.eval(zoom)) : 0;
+        const reachOf = (L: CompiledLayer, b: GLBuffers) => b.cells ? lineReach(b.cells, Math.max(0, plain(L.p.width, zoom, b.cells[1])), Math.max(0, plain(L.p.gap, zoom, 0)), plain(L.p.offset, zoom, 0)) : 0;
 
         // (`late` holds the heatmaps that are drawn after a layer above them, by the index of that layer: see heatLate.)
         const late = only || pass !== 'all' ? undefined : this.heatLate;
@@ -2081,8 +2081,8 @@ export class GLRenderer {
                 // (drawn by the edge pass below). As in MapLibre GL JS, a later batch does not cover the edges of an earlier one.
                 // (One draw call draws each batch, with the images of its features: see `patTable`. fill-opacity is in
                 // u_fade.y; fill-color colors a distance-field image.)
-                const own = !L.outlined, one = [L.p.pattern.dd ? '' : L.p.pattern.eval(zoom)];
-                const place = pattern(L.p.opacity.dd ? 1 : L.p.opacity.eval(zoom), L.p.color.dd ? [1, 1, 1, 1] : L.p.color.eval(zoom));
+                const own = !L.outlined, one = [plain(L.p.pattern, zoom, '')];
+                const place = pattern(plain(L.p.opacity, zoom, 1), plain(L.p.color, zoom, ONES));
                 for (const edges of own ? [false, true] : [false]) for (const it of items) for (const b of parts(it, L.id)) if (b.type === 'fill') {
                     if (edges && !b.edgeVao) continue;
                     const m = moveTile(it, tx, ty), ranges = edges ? null : inView(b, m);
@@ -2101,7 +2101,7 @@ export class GLRenderer {
             // (The walls of a layer have a program of their own, which gets the uniforms of the layer too.)
             let first = true, second = true;
             // Buildings are the one layer that needs depth sorting; everything else is painted back to front.
-            const extrude = L.type === 'fill-extrusion', pending: (() => void)[] = [], coarse: (() => void)[] = [], ao = wallOcclusion(L, zoom), hb = extrude ? [L.p.height, L.p.base].map(q => q.dd ? 0 : Math.max(0, q.eval(zoom))) : [];
+            const extrude = L.type === 'fill-extrusion', pending: (() => void)[] = [], coarse: (() => void)[] = [], ao = wallOcclusion(L, zoom), hb = extrude ? [L.p.height, L.p.base].map(q => Math.max(0, plain(q, zoom, 0))) : [];
             // (The images of a line or an extrusion layer whose pattern does not depend on the feature, as a table of one; see `patTable`.)
             let patOne: string[] | undefined;
             let dashes: number[] | null | undefined;
@@ -2165,33 +2165,33 @@ export class GLRenderer {
                         this.set(u.u_lightIntensity, strength);
                         if (ao) this.set(u.u_ao, ao[0], ao[1]);
                         this.set(u.u_gradient, L.p.gradient.eval(zoom) === false ? 0 : 1);
-                        const base = L.p.color.dd ? [1, 1, 1, 1] : L.p.color.eval(zoom);
-                        this.set(u.u_color, base[0] * base[3], base[1] * base[3], base[2] * base[3], L.p.opacity.dd ? 1 : L.p.opacity.eval(zoom));
+                        const base = plain(L.p.color, zoom, ONES);
+                        this.set(u.u_color, base[0] * base[3], base[1] * base[3], base[2] * base[3], plain(L.p.opacity, zoom, 1));
                         // fill-extrusion-roof-color, also while it transitions from or to fill-extrusion-color (see compileLayer).
-                        const roof = !L.roofed && !('end' in L.p.roof) ? [0, 0, 0, 0] : L.p.roof.dd ? [1, 1, 1, 1] : L.p.roof.eval(zoom);
+                        const roof = !L.roofed && !('end' in L.p.roof) ? [0, 0, 0, 0] : plain(L.p.roof, zoom, ONES);
                         // fill-extrusion-roof-height that does not depend on the feature, with its transition (see `buildTile`).
-                        this.set(u.u_rh, L.p.roofHeight.dd ? 0 : L.p.roofHeight.eval(zoom));
+                        this.set(u.u_rh, plain(L.p.roofHeight, zoom, 0));
                         this.set(u.u_roof, roof[0] * roof[3], roof[1] * roof[3], roof[2] * roof[3], L.roofed || 'end' in L.p.roof ? 1 : 0);
                         // fill-extrusion-pattern: nothing is drawn while the image is not available. With a pattern for
                         // each feature, a feature whose image is missing is not drawn (see `PAT_VS`).
-                        const name = L.p.pattern.dd ? '' : L.p.pattern.eval(zoom), img = name ? s.icon?.(name) : undefined;
+                        const name = plain(L.p.pattern, zoom, ''), img = name ? s.icon?.(name) : undefined;
                         if (name && !img) { first = true; break draw; }
                         if (img) patOne = [name];
                         this.fix(14, 0);
                     }
                     this.set(u.u_dpr, this.dpr);
                     if (b.type === 'line') {
-                        dashes = L.p.dash.dd ? null : L.p.dash.eval(zoom) as number[] | null;
-                        this.set(u.u_width, L.p.width.dd ? 1 : L.p.width.eval(zoom));
+                        dashes = plain(L.p.dash, zoom, null) as number[] | null;
+                        this.set(u.u_width, plain(L.p.width, zoom, 1));
                         this.set(u.u_center, tr.elevation);
-                        this.set(u.u_floorWidth, L.p.width.dd ? 1 : L.p.width.eval(Math.floor(zoom)));
-                        this.set(u.u_gap, L.p.gap.dd ? 0 : L.p.gap.eval(zoom));
-                        this.set(u.u_offset, L.p.offset.dd ? 0 : L.p.offset.eval(zoom));
+                        this.set(u.u_floorWidth, plain(L.p.width, Math.floor(zoom), 1));
+                        this.set(u.u_gap, plain(L.p.gap, zoom, 0));
+                        this.set(u.u_offset, plain(L.p.offset, zoom, 0));
                         this.set(u.u_raise, raised === 'ground' ? 2 : raised ? 1 : 0);
-                        this.set(u.u_blur, L.p.blur.dd ? 0 : L.p.blur.eval(zoom));
+                        this.set(u.u_blur, plain(L.p.blur, zoom, 0));
                         setDash(u, dashes);
-                        this.set(u.u_dashOffset, L.p.dashOffset.dd ? 0 : L.p.dashOffset.eval(zoom));
-                        const cap = L.p.cap.dd ? 'butt' : L.p.cap.eval(zoom);
+                        this.set(u.u_dashOffset, plain(L.p.dashOffset, zoom, 0));
+                        const cap = plain(L.p.cap, zoom, 'butt');
                         this.setInt(u.u_cap, cap === 'round' ? 1 : 0);
                         // (u_patSize.x is 1 for a pattern, whose images are in the table of each batch, and -1 for a gradient.
                         // As in MapLibre GL JS, line-pattern wins over line-gradient, #4918.)
@@ -2202,23 +2202,23 @@ export class GLRenderer {
                             gl.activeTexture(gl.TEXTURE0);
                             gl.bindTexture(gl.TEXTURE_2D, this.rampTexture(L.ramp));
                             this.setInt(u.u_img, 0);
-                            this.set(u.u_color, 1, 1, 1, L.p.opacity.dd ? 1 : L.p.opacity.eval(zoom));
+                            this.set(u.u_color, 1, 1, 1, plain(L.p.opacity, zoom, 1));
                         }
                         // Draw nothing while the image is not available. With a pattern for each feature, a feature whose image
                         // is missing is not drawn (see `PAT_VS`).
                         if (name && !img) { first = true; break draw; }
                         if (img) patOne = [name];
                         this.fix(14, 0);
-                        if (pat) this.set(u.u_color, 1, 1, 1, L.p.opacity.dd ? 1 : L.p.opacity.eval(zoom));
+                        if (pat) this.set(u.u_color, 1, 1, 1, plain(L.p.opacity, zoom, 1));
                     }
                     if (b.type === 'circle') {
                         // (A property with a value for each feature is in the vertices: its uniform is 1 for a color and 0 for the rest.)
-                        const sc = L.p.strokeColor.dd ? [1, 1, 1, 1] : L.p.strokeColor.eval(zoom), a = sc[3] * (L.p.strokeOpacity.dd ? 1 : L.p.strokeOpacity.eval(zoom));
+                        const sc = plain(L.p.strokeColor, zoom, ONES), a = sc[3] * plain(L.p.strokeOpacity, zoom, 1);
                         const tl = mapTranslate(L.p.translate.eval(zoom), L.p.translateAnchor.eval(zoom), tr.bearing);
-                        this.set(u.u_blur, L.p.blur.dd ? 0 : L.p.blur.eval(zoom));
+                        this.set(u.u_blur, plain(L.p.blur, zoom, 0));
                         this.set(u.u_translate, tl[0], tl[1]);
-                        this.set(u.u_radius, L.p.radius.dd ? 1 : L.p.radius.eval(zoom));
-                        this.set(u.u_strokeWidth, L.p.strokeWidth.dd ? 0 : L.p.strokeWidth.eval(zoom));
+                        this.set(u.u_radius, plain(L.p.radius, zoom, 1));
+                        this.set(u.u_strokeWidth, plain(L.p.strokeWidth, zoom, 0));
                         this.set(u.u_stroke, sc[0], sc[1], sc[2], a);
                         this.set(u.u_pitch, +(L.p.pitchAlign.eval(zoom) === 'map'), +(L.p.pitchScale.eval(zoom) !== 'viewport'));
                         this.set(u.u_raise, raised === 'ground' ? 2 : raised ? 1 : 0);
@@ -2283,7 +2283,7 @@ export class GLRenderer {
                 // Edge pass: the style's outline color if it has one, otherwise the fill's own color as antialiasing. As in
                 // MapLibre GL JS, fill-antialias false draws no edges, also with a fill-outline-color.
                 // An outline color or an opacity that depends on the feature is in the edge colors of the batch (`Batch.edge`).
-                const oc = L.p.outline.eval(zoom), explicit = L.outlined, op = L.p.opacity.dd ? 1 : L.p.opacity.eval(zoom);
+                const oc = L.p.outline.eval(zoom), explicit = L.outlined, op = plain(L.p.opacity, zoom, 1);
                 const col = explicit ? [oc[0], oc[1], oc[2], oc[3] * op] : color(L), each = [1, 1, 1, op];
                 for (let n = 0; n < items.length; n++) for (let k = 0, it = items[n], b; (b = nthBatch(it, L.id, key1, k)); k++) {
                     if (!b.edgeVao || outside?.get(it)?.has(b) || explicit && !b.edge && col[3] <= 0) continue;
@@ -2624,7 +2624,7 @@ export class GLRenderer {
         this.heatLate = s.terrain ? undefined : s.layerCode?.heatLate(s, shown);
         // The paint values of each symbol layer that are the same for the whole layer, at the zoom of the map in this frame,
         // so that they transition as in MapLibre GL JS and a change needs no new tiles (#972). A value for each feature is in the tile.
-        const at = (q: Prop) => q.dd ? undefined : q.eval(tr.zoom);
+        const at = (q: Prop) => plain(q, tr.zoom);
         if (s.labels.length) this.paint = new Map(s.layers.filter(L => L.type === 'symbol').map(({id, p}) => [id, [at(p.color), at(p.haloColor), at(p.haloWidth), at(p.haloBlur), at(p.opacity),
             at(p.iconColor), at(p.iconHalo), at(p.iconHaloWidth), at(p.iconHaloBlur), at(p.iconOpacity)]]));
         // The halo of the globe (its atmosphere) is drawn over the layers below the first symbol layer and under the
