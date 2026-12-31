@@ -6,6 +6,7 @@
  */
 import {toLngLat, type LngLatLike} from '../geo/geo.ts';
 import type {LayerAnimation} from '../style/style.ts';
+import type {RenderedFeature} from './map.ts';
 
 /** The paint loops of `animations` (#1870), instead of the ones before. */
 export function animate(this: any, list: LayerAnimation[]) {
@@ -40,10 +41,23 @@ export function livePlace(this: any, source: string, id: string | number): [numb
 
 /** Calls `fn` with the place of a live point in each frame that moves it, and with `null` while the data does not have it (#5352). The result stops that. */
 export function pin(this: any, source: string, id: string | number, fn: (at: [number, number] | null) => void) {
-    const pin = {source, id, fn};
-    this.pins.add(pin); this.sendPins();
-    return () => { if (this.pins.delete(pin) && !this.removed) this.sendPins(); };
+    const pin = {source, id, fn}, pins: Set<typeof pin> = this.pins ??= new Set();
+    this.sendPins ??= () => this.post({type: 'pins', pins: [...pins].map(p => [p.source, p.id])});
+    this.onPlaces ??= (places: [string, string | number, [number, number] | null][]) => { for (const [source, id, at] of places) for (const p of pins) if (p.source === source && p.id === id) p.fn(at); };
+    pins.add(pin); this.sendPins();
+    return () => { if (pins.delete(pin) && !this.removed) this.sendPins(); };
 }
+
+/**
+ * For `whenPressed` of the map: a press has the features under it (#4874). The query is asynchronous, so the listeners wait for it, up to
+ * 300 ms (as the compat entry does for a layer listener, #4879), and the press holds the drag until they are done. For a late answer,
+ * the features are those of `state.hover` there (`hovered`, #5419), or none.
+ */
+export const pressed = (hovered: (point: {x: number; y: number}) => RenderedFeature[] | undefined) => function (this: any, data: Record<string, any>, call: (extra?: object) => void): void | Promise<void> {
+    const found = this.early(data.originalEvent)?.found ?? this.pressFeatures(data.point);
+    if (!found) return call({features: []});
+    return Promise.race([found, new Promise<RenderedFeature[]>(r => setTimeout(() => r(hovered(data.point) ?? []), this.left(data.originalEvent, 300)))]).then(features => { if (!this.removed) call({features}); });
+};
 
 /** Runs `f`, whose `jumpTo` or `setCenterElevation` keeps a movement that runs (#5339). */
 export function during(this: any, f: () => void) {

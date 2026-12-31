@@ -1385,7 +1385,7 @@ export class Map {
         } else if (e.type === 'icons') {
             this.spriteNames = e.names;
         } else if (e.type === 'places') {
-            for (const [source, id, at] of e.pins) for (const p of this.pins) if (p.source === source && p.id === id) p.fn(at);
+            this.onPlaces?.(e.pins);
         } else if (e.type === 'followEnd') {
             // (The event names the point whose follow ended. A follow that a newer one replaced was told by `_follow` already, #4364.)
             const f = this.followed;
@@ -1629,8 +1629,8 @@ export class Map {
     setCursor(cursor: string) { this.canvas.style.cursor = cursor; return this; }
     /** @internal Set by the main API: the features of `interactiveLayers` under a point, or nothing when there are none to ask for. */
     pressFeatures?: (point: {x: number; y: number}) => Promise<RenderedFeature[]> | undefined;
-    /** @internal Set by the main API: the features that the last query of `state.hover` found under a point, or nothing when it was for another point or view. */
-    hoverFeatures?: (point: {x: number; y: number}) => RenderedFeature[] | undefined;
+    /** @internal Set by the main API: calls the listeners of a press (`call`) when the features under it are known (`pressed` of host-map.ts). */
+    whenPressed?: (data: Record<string, unknown>, call: (extra?: object) => void) => void | PromiseLike<unknown>;
     /**
      * Calls the listeners of the event `type` with `data` as the event, as in MapLibre GL JS. Controls and plugins use it for their own events.
      * (A subclass that sends an event later returns a promise for that moment: the default action of the map waits for it.)
@@ -1642,14 +1642,9 @@ export class Map {
         // The listeners of `once` come after the others, also those that one of the others has just added, as in MapLibre GL JS (#5484).
         // A listener that throws does not stop the listeners after it: its error is an `error` event.
         const call = (extra?: object) => { for (const once of [false, true]) for (const fn of [...(once ? this.listeners[type] : list) ?? []]) if (!!fn.of === once) try { fn(Object.defineProperties({type, target: this}, {...Object.getOwnPropertyDescriptors(data), ...extra && Object.getOwnPropertyDescriptors(extra)})); } catch (error) { if (type === 'error') logError(error); else this.fire('error', {error}); } };
-        // The main API gives a press the features under it (#4874). The query is asynchronous, so the listeners wait for it, up to 300 ms
-        // (as the compat entry does for a layer listener, #4879), and the press holds the drag until they are done. For a late answer, the features are those of `state.hover` there (#5419), or none.
-        const press = this.pressFeatures;
-        if (press && list?.length && data.point && (type === 'mousedown' || type === 'touchstart')) {
-            const found = this.early(data.originalEvent)?.found ?? press(data.point as {x: number; y: number});
-            if (!found) call({features: []});
-            else return Promise.race([found, new Promise<RenderedFeature[]>(r => setTimeout(() => r(this.hoverFeatures?.(data.point as {x: number; y: number}) ?? []), this.left(data.originalEvent, 300)))]).then(features => { if (!this.removed) call({features}); });
-        } else call();
+        const press = list?.length && data.point && (type === 'mousedown' || type === 'touchstart') ? this.whenPressed : undefined;
+        if (press) return press.call(this, data, call);
+        call();
         // (A query that the removal of the map or the loss of the context rejects is not an error of the map.)
         if ((type === 'click' || type === 'mousemove') && data.point) this.dispatchLayerEvents(type, data).catch(error => this.removed || this.restarting || this.fire('error', {error}));
         // As in MapLibre GL JS, the pointer that leaves the canvas leaves the layers that it was over.
@@ -2464,8 +2459,10 @@ export class Map {
     _chase?: [string, string | number];
     /** The place `[x, y]` that a zoom by a double click or a tap keeps under the pointer, or none while the camera follows a live point: the zoom is then around the point, and keeps the follow (#4698). */
     private aroundTap(x: number, y: number): [number, number] | undefined { return this.followed ? undefined : [x, y]; }
-    private pins = new Set<{source: string; id: string | number; fn: (at: [number, number] | null) => void}>();
-    private sendPins() { this.post({type: 'pins', pins: [...this.pins].map(p => [p.source, p.id])}); }
+    /** The live points of markers and popups: `pin` of host-map.ts sets these with the first one. */
+    declare private pins?: Set<unknown>;
+    declare private sendPins?: () => void;
+    declare private onPlaces?: (places: Extract<EngineEvent, {type: 'places'}>['pins']) => void;
     /** The live point that the camera follows (`follow`, #1870), or `null`. */
     _follow(f: {source: string; id: string | number} | null, only?: {source: string; id: string | number}) {
         const was = this.followed;

@@ -9,7 +9,7 @@
 import {Map, logError, plain, type FeatureOptions, type FeaturePlace, type SourceOptions, isOptions, type ImageOptions, type MapImageOptions, type MapOptions, type FlyOptions, type RenderedFeature, type RequestTransform} from './map.ts';
 export type {PaddingInput};
 export type {FeatureOptions, FeaturePlace, SourceOptions};
-import {animate, cutTrails, during, livePlace, pin as pinTo} from './host-map.ts';
+import {animate, cutTrails, during, livePlace, pin as pinTo, pressed as withHovered} from './host-map.ts';
 import {createStore, type Readable} from './store.ts';
 import {Marker, Popup, part, type PopupOffset} from './overlays.ts';
 export {defaultPin} from './overlays.ts';
@@ -1570,7 +1570,7 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
     hoverQueries.set(state, heard);
     let answer: {at: {x: number; y: number}; view: string; found: RenderedFeature[]} | undefined;
     const viewText = () => JSON.stringify(viewOf());
-    map.hoverFeatures = point => answer && Math.abs(answer.at.x - point.x) + Math.abs(answer.at.y - point.y) < 1 && answer.view === viewText() ? answer.found : undefined;
+    const hovered = (point: {x: number; y: number}) => answer && Math.abs(answer.at.x - point.x) + Math.abs(answer.at.y - point.y) < 1 && answer.view === viewText() ? answer.found : undefined;
     const hover = async () => {
         if (asking || !alive) return;
         asking = true;
@@ -1603,6 +1603,7 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
     map.on('mousemove', e => { pointer = e.point ?? null; state.set({pointer: e.point && e.lngLat ? {point: {x: e.point.x, y: e.point.y}, lngLat: [e.lngLat.lng, e.lngLat.lat]} : null}); if (now.interactiveLayers?.length || state.get().hover.length) hover(); });
     // A press carries the features under it (#4874): the map waits for this query before it starts a drag.
     map.pressFeatures = point => now.interactiveLayers?.length ? map.queryFeatures(point, {layers: layerIds()}).catch(() => []) : undefined;
+    map.whenPressed = withHovered(hovered);
     // The drag of a feature of a draggable entry of `interactiveLayers` (#4875). The press on such a feature takes the gesture, so
     // that the map does not pan, and the drag starts once the pointer has moved 3 pixels. A release before that is a click.
     // (The listeners are on the map only while a draggable entry and `onFeatureDrag` are set: a press of another map does
