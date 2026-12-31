@@ -260,20 +260,26 @@ function surface(tr: Transform, px: number, py: number, r = 1): V3 {
 }
 
 /**
- * Turns the globe so that the place lng, lat comes under the screen point (a drag, or a zoom around the pointer).
- * A few steps of a fixed-point iteration: each step moves the center by the angle between where the place is and
- * where it should be. A change of latitude changes the zoom so that the planet keeps its size (MapLibre's
- * `getZoomAdjustment`), when `keepSize` is set.
+ * Turns the globe so that the place lng, lat comes under the screen point (a zoom around the pointer), as `getCameraForLocationAtPoint`
+ * of MapLibre GL JS does: of the two centers that bring it there, the one nearer to the present center. With no such center, the
+ * globe stays (#5915). A change of latitude changes the zoom so that the planet keeps its size. The first round is exact on
+ * the globe. The mix with Mercator takes a few, because `toLngLat` gives another place there after each one.
  */
-export function turnTo(tr: Transform, lng: number, lat: number, px: number, py: number, keepSize = true) {
-    const lat0 = tr.lat, zoom0 = tr.zoom;
+export function turnTo(tr: Transform, lng: number, lat: number, px: number, py: number) {
+    const lat0 = tr.lat, zoom0 = tr.zoom, to = toVector(lng, lat), arc = (a: number, b: number) => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b)));
     for (let i = 0; i < 12; i++) {
         // (Not through Mercator, which ends at 85.05°: a place past it could never come under the point; #4132.)
-        const [at, ap] = toLngLat(tr, px, py), dl = ((lng - at) % 360 + 540) % 360 - 180, dp = lat - ap;
-        if (Math.abs(dl) < 1e-9 && Math.abs(dp) < 1e-9) break;
-        tr.lng = ((tr.lng + dl + 540) % 360 + 360) % 360 - 180;
-        tr.lat = clamp(tr.lat + dp, -85.051129, 85.051129);
-        if (keepSize) tr.zoom = clamp(zoom0 + sizeZoom(lat0, tr.lat), tr.low(), tr.maxZoom);
+        const [at, ap] = toLngLat(tr, px, py);
+        if (Math.abs(((lng - at) % 360 + 540) % 360 - 180) < 1e-9 && Math.abs(lat - ap) < 1e-9) break;
+        // The place under the point as the camera sees it: x to the right on the globe with north up, and its angle around that axis.
+        const [x, y, z] = toVector(at - tr.lng, ap), a = tr.lat * RAD, o = tr.lng * RAD, side = Math.sqrt(to[0] ** 2 + to[2] ** 2 - x * x);
+        let best = Infinity;
+        for (const s of [side, -side]) {
+            const l = lng * RAD - Math.atan2(x, s), p = Math.atan2(to[1], s) - Math.atan2(y, z) + a, far = arc(l, o) + arc(p, a);
+            if (Math.cos(p) >= 0 && far < best) { best = far; tr.lng = ((l / RAD + 540) % 360 + 360) % 360 - 180; tr.lat = Math.asin(Math.sin(p)) / RAD; }
+        }
+        if (best === Infinity) break;
+        tr.zoom = clamp(zoom0 + sizeZoom(lat0, tr.lat), tr.low(), tr.maxZoom);
     }
 }
 
