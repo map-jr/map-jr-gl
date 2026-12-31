@@ -1202,6 +1202,34 @@ export default async function globe({page, mode, workerCan}) {
                 Object.entries(landed).every(([k, at]) => k === String(at)) &&
                 Object.entries(long).every(([k, [x, y]]) => { const [z, x1, y1] = k.match(/[\d.]+/g).map(Number); return z === 4 ? Math.hypot(x - x1, y - y1) < 3 : Math.abs(x - x1) < 30; }), JSON.stringify({...long, landed}));
         }
+        // An animation about a place keeps the size of the globe, as in MapLibre GL JS 6.23.1 (`end`: its zoom and center). Before, each frame
+        // gave the globe the size of the zoom at another latitude: the center went to and fro, and the end depended on the times of the frames.
+        {
+            const cases = [
+                // [center, zoom, to, around, end]
+                [[10, 20], 2.5, 1.5, [70, 10], [0.761, -12.676, 55.739]], [[0, 65], 0.8, 1.8, [70, 10], [2.978, 46.667, 16.963]], [[10, -40], 1.5, 0.5, [30, 0], [-1.723, 0.814, -80.557]],
+            ];
+            const got = await page.evaluate(async ([mode, cases]) => {
+                const {Map} = await import('/dist/map-jr-gl-maplibre-compat.js'), el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:800px;height:600px'}));
+                const m = new Map({container: el, renderer: mode, center: [10, 20], zoom: 1.5, minZoom: -2, attributionControl: false, style: {version: 8, projection: {type: 'globe'}, sources: {}, layers: [{id: 'bg', type: 'background'}]}});
+                await new Promise(r => m.once('idle', r));
+                const out = [], cam = () => [m.getZoom(), m.getCenter().lng, m.getCenter().lat].map(v => +v.toFixed(3)), way = (a, b) => Math.hypot(((b[1] - a[1] + 540) % 360 + 360) % 360 - 180, b[2] - a[2]);
+                for (const [center, zoom, to, around] of cases) for (const duration of [150, 330]) {
+                    m.jumpTo({center, zoom});
+                    await new Promise(r => { m.once('render', r); m.triggerRepaint(); });
+                    const at = [cam()], move = () => at.push(cam());
+                    m.on('move', move);
+                    await new Promise(r => { m.once('moveend', r); m.zoomTo(to, {around, duration}); });
+                    m.off('move', move);
+                    // (`extra`: the way of the center, longer than the straight line, in degrees.)
+                    out.push({end: at.at(-1), extra: Math.round(at.reduce((s, v, i) => s + (i ? way(at[i - 1], v) : 0), 0) - way(at[0], at.at(-1)))});
+                }
+                m.remove(); el.remove();
+                return out;
+            }, [mode, cases]).catch(e => String(e));
+            check(`[${mode}] the globe: zoomTo with around moves the center in one direction, and ends at the camera of MapLibre GL JS at any speed (#5979)`,
+                Array.isArray(got) && got.every((g, i) => g.extra < 10 && g.end.every((v, j) => Math.abs(v - cases[i >> 1][4][j]) < 0.05)), JSON.stringify(got));
+        }
         // importScriptInWorkers on a page whose tile workers have started and have no map yet (#5156): the style of the map
         // is held until the script has run, so the code of the projections loads after the workers and before their first map.
         {

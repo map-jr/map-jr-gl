@@ -379,7 +379,10 @@ function pose(tr: Transform, e: Ease, k: number) {
     const b = e.bend && bent(e.bend, k);
     if (b) for (const i in b) if (!e.way || +i > 1) v[i] += b[i];
     // (New limits hold before the place of `around` is set, so that it stays under its pixel.)
-    tr.zoom = e.limited && !e.globe ? clamp(v[2], tr.zoomFloor, tr.maxZoom) : v[2];
+    // (On the globe the turn to the place of `around` keeps the size of the globe, so the zoom is that of this size at the center of the last frame:
+    // with the zoom of the end, each frame gave the globe another size, and the center went to and fro, #5979.)
+    const size = e.globe && e.around ? v[2] + keepSize(0, tr.scaleLat()) : v[2];
+    tr.zoom = e.limited && (!e.globe || e.around) ? clamp(size, tr.low(), tr.maxZoom) : size;
     tr.padding = [v[5], v[6], v[7], v[8]];
     tr.set(undefined, undefined, v[3], v[4], v[9]);
     if (e.anchor) tr.setLocationAt(...e.anchor);
@@ -1560,13 +1563,13 @@ export class Engine {
                 const short = (d: number) => ((d + 180) % 360 + 360) % 360 - 180, db = short(to.bearing - tr.bearing);
                 // On the globe the zoom is animated as the zoom that the same size of the globe has at the equator, so
                 // that the globe keeps its size while the center moves north or south (as in MapLibre GL JS).
-                const globe = !!tr.globeness && !c.around, z = (t: Transform) => globe ? t.zoom + keepSize(t.scaleLat(), 0) : t.zoom;
+                const globe = !!tr.globeness, z = (t: Transform) => globe ? t.zoom + keepSize(t.scaleLat(), 0) : t.zoom;
                 const fly = c.fly && flight(tr, to, c.fly, c.duration, globe);
                 this.ease = {
                     from: [tr.mx, tr.my, z(tr), tr.bearing, tr.pitch, ...tr.padding, tr.roll], to: [to.mx, to.my, z(to), tr.bearing + db, to.pitch, ...padding, tr.roll + short(to.roll - tr.roll)],
                     start: this.frozen ?? (c.at === undefined ? performance.now() : Math.min(performance.now(), c.at - Date.now() + performance.now())), duration: Math.max(1, fly ? fly[5] : c.duration), around: c.around, easing: c.easing, fly: fly && fly[2] ? fly : undefined,
                     anchor: c.around ? tr.hold(...c.around, to) : undefined, globe,
-                    way: globe ? [tr.lng, tr.lat, ((to.lng - tr.lng) % 360 + 540) % 360 - 180, to.lat - tr.lat] : undefined, chase: c.chase, bare: c.chase && !c.center, keep,
+                    way: globe && !c.around ? [tr.lng, tr.lat, ((to.lng - tr.lng) % 360 + 540) % 360 - 180, to.lat - tr.lat] : undefined, chase: c.chase, bare: c.chase && !c.center, keep,
                     end: Object.assign(new Transform(), to), k: 0, inset, rise,
                 };
                 // (With `around`, the end differs from `to` in its center: the point under `around` stays there.)
