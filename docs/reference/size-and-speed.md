@@ -11,9 +11,9 @@ Sizes in KB, compressed with gzip, next to MapLibre GL JS 6.23.1. The page scrip
 
 | File | Map Jr. GL | MapLibre GL JS | Share |
 |---|---:|---:|---:|
-| Page script and worker file of `@map-jr/map-jr-gl` | 196.0 | 417.6 | 46.9% |
-| Page script and worker file of `@map-jr/map-jr-gl/maplibre-compat` | 210.2 | 417.6 | 50.3% |
-| Server renderer | 168.7 |  |  |
+| Page script and worker file of `@map-jr/map-jr-gl` | 198.4 | 417.6 | 47.5% |
+| Page script and worker file of `@map-jr/map-jr-gl/maplibre-compat` | 212.0 | 417.6 | 50.8% |
+| Server renderer | 172.3 |  |  |
 <!-- sizes:end -->
 
 The components for Vue, React and Svelte add less than 6 KB. A few features load one more small file, such as 3D
