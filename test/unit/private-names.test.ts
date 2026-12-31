@@ -79,6 +79,40 @@ export class Door { open = true; all() { for (const k of ['looped']) this[k as '
     assert.deepEqual([...short.keys()], ['free']);
 });
 
+// (The five forms of #5966: the syntax does not show that the value is an object of the class, so the type checker does.)
+const forms: [string, string, string][] = [
+    ['a property of a value of the type any', 'export function f(h: {map: any}) { return h.map.kept; }', 'h.map.kept'],
+    ['a property of what a function that returns any gives', 'declare function f(m: M): any;\nexport function g(m: M) { return f(m).kept; }', 'f(m).kept'],
+    ['a property of an item of an any[]', 'export function f(list: any[]) { return list.map(m => m.kept); }', 'm.kept'],
+    ['a property of a cast to a named type', 'interface Named {kept: number}\nexport function f(m: M) { return (m as unknown as Named).kept; }', '.kept'],
+    ['a property of a cast of `this` to a named type', 'interface Named {kept: number}\nexport class N extends M { read() { return (this as unknown as Named).kept; } }', '.kept'],
+    ['a property of a cast of any to a named type', 'interface Named {kept: number}\nexport function f(h: {map: any}) { return (h.map as Named).kept; }', '.kept'],
+    ['a property that Object.assign() writes', 'export class N extends M { reset() { Object.assign(this, {kept: 1}); } }', '{kept: 1}'],
+    ['a name that a destructuring takes from any', 'declare function f(): any;\nexport function g() { const {kept} = f(); let other; ({kept: other} = f()); return [kept, other]; }', '{kept}'],
+    ['a parameter that a destructuring takes from any', 'export function f(list: any[]) { return list.map(({kept}) => kept); }', '({kept})'],
+];
+for (const [what, code, read] of forms) test(`private-names: a private member keeps its name for ${what} (#5966)`, async () => {
+    const {short, out} = await renamed({
+        'm.ts': 'export class M { private kept = 1; private gone = 2; sum() { return this.kept + this.gone; } }',
+        'read.ts': `import {M} from './m.ts';\n${code}`,
+    });
+    assert.deepEqual([...short.keys()], ['gone']);
+    assert.ok(out['read.ts'].includes(read) && out['m.ts'].includes('private kept = 1'), out['read.ts']);
+});
+
+test('private-names: a private member gets a short name beside typed reads, casts and Object.assign() of another object (#5966)', async () => {
+    const {short} = await renamed({
+        'm.ts': 'export class M { private gone = 1; sum() { return this.gone; } copy() { return Object.assign(new M(), this as M); } }',
+        'read.ts': `import {M} from './m.ts';
+interface Message {gone: number}
+export function f(m: Message, list: Message[], data: {gone: number}, el: {style: object}, x: any) {
+    const {gone} = m;
+    return [gone, m.gone, list.map(v => v.gone), (data as Message).gone, x.other, Object.assign(el.style, {gone: 1}), Object.assign(new M(), x as M), m as Message, [m] as const];
+}`,
+    });
+    assert.deepEqual([...short.keys()], ['gone']);
+});
+
 test('private-names: two names get the same short name only when no class has both (#2861)', async () => {
     const {short} = await renamed({
         'base.ts': 'export class Base { protected first = 1; }',
