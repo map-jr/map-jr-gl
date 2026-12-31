@@ -208,7 +208,9 @@ export default async function cooperativeGestures({page, mode}) {
             };
             const out = {};
             out.one = await drag([btn]);
+            // (The 150 px of the fingers are 13.18 degrees at zoom 3. The map took them for a tap of two fingers, and the zoom moved the center; #5960.)
             out.two = await drag([btn, {x: btn.x - 120, y: btn.y + 60}]);
+            out.twoZoom = (await view()).zoom;
             out.moves = [...new Set(await page.evaluate(() => window.coopCtrl.moves.splice(0)))].join();
             const z = (await view()).zoom;
             await touch('touchStart', [{id: 0, ...btn}]); await touch('touchEnd');
@@ -224,7 +226,7 @@ export default async function cooperativeGestures({page, mode}) {
             out.removedZoom = +Math.abs((await view()).zoom - z2).toFixed(2);
             await cdp.detach();
             await page.evaluate(() => { document.removeEventListener('touchmove', window.coopCtrl.record); window.coopCtrl.remove(); window.coopCtrl = undefined; });
-            check(`${onControl} [${entry === 'host' ? 'createMap' : 'maplibre-compat'}]`, out.one === 0 && out.two > 5 && /^(1:false,)*2:true$/.test(out.moves) && Math.abs(out.tap - 1) < 0.01 && out.removed > 5 && out.removedZoom < 0.05, JSON.stringify(out));
+            check(`${onControl} [${entry === 'host' ? 'createMap' : 'maplibre-compat'}]`, out.one === 0 && Math.abs(out.two - 13.18) < 1 && Math.abs(out.twoZoom - 3) < 0.01 && /^(1:false,)*2:true$/.test(out.moves) && Math.abs(out.tap - 1) < 0.01 && out.removed > 5 && out.removedZoom < 0.05, JSON.stringify(out));
         }
     }
     // #1687: with cooperativeGestures, two fingers that move up in parallel move the map and do not tilt it (MapLibre GL JS

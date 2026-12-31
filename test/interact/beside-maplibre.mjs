@@ -70,6 +70,46 @@ export default async function besideMapLibre({page, mode}) {
         const wrong = typeof r.compat === 'string' || typeof r.maplibre === 'string' ? [r.compat, r.maplibre] : Object.keys({...r.maplibre, ...r.compat}).filter(k => r.maplibre[k] !== r.compat[k]).map(k => `${k}: ${r.compat[k]} (MapLibre GL JS ${r.maplibre[k]})`);
         check(`${mode}: a rectangle on a turned or tilted map finds the fills and lines that MapLibre GL JS finds (#5800)`, !wrong.length, wrong.slice(0, 6).join('; '));
     }
+    // #5801: with 3D terrain, a point finds the fill that is drawn there, also near the bottom of the screen and when mountains are higher
+    // than the camera, and a point in the sky finds nothing. The first views are compared with MapLibre GL JS, and each view with the picture.
+    {
+        const r = await beside(page, mode, async ({L, ready, lib}) => {
+            const proto = 'valley' + lib, c = Object.assign(document.createElement('canvas'), {width: 64, height: 64}), g = c.getContext('2d'), out = {};
+            L.addProtocol(proto, async p => {
+                const [z, x, y] = p.url.split('://')[1].split('/').map(Number), img = g.createImageData(64, 64);
+                for (let j = 0; j < 64; j++) for (let i = 0; i < 64; i++) {
+                    const lng = (x + (i + 0.5) / 64) / 2 ** z * 360 - 180, lat = Math.atan(Math.sinh(Math.PI * (1 - 2 * (y + (j + 0.5) / 64) / 2 ** z))) * 180 / Math.PI;
+                    const v = Math.round(1500 - 900 * Math.cos(lng * 60) * Math.cos(lat * 60) + 32768), k = (j * 64 + i) * 4;
+                    img.data[k] = v >> 8; img.data[k + 1] = v & 255; img.data[k + 3] = 255;
+                }
+                g.putImageData(img, 0, 0);
+                return {data: await (await fetch(c.toDataURL())).arrayBuffer()};
+            });
+            const m = await ready({maxPitch: 85, zoom: 12.5, style: {version: 8, sources: {dem: {type: 'raster-dem', tiles: [proto + '://{z}/{x}/{y}'], encoding: 'terrarium', tileSize: 64, maxzoom: 11},
+                s: {type: 'geojson', data: {type: 'Polygon', coordinates: [[[-5, -5], [5, -5], [5, 5], [-5, 5], [-5, -5]]]}}}, terrain: {source: 'dem'}, layers: [{id: 'f', type: 'fill', source: 's', paint: {'fill-color': '#f00'}}]}});
+            const compared = [[1, 12.5, 30, 0], [3, 12.5, 60, 0], [3, 13, 60, 40], [1, 11, 80, 0]], others = [[3, 11, 80, 0], [3, 14.5, 60, 0], [3, 14.5, 80, 0], [1, 14.5, 80, 40]], wrong = [];
+            for (const at of lib === 'ml' ? compared : [...compared, ...others]) {
+                const [exaggeration, zoom, pitch, bearing] = at;
+                m.setTerrain({source: 'dem', exaggeration});
+                m.jumpTo({zoom, pitch, bearing});
+                await new Promise(done => { m.once('idle', done); setTimeout(done, 20000); });
+                const view = `exaggeration ${exaggeration}, zoom ${zoom}, pitch ${pitch}, bearing ${bearing}`, k = Object.assign(document.createElement('canvas'), {width: 400, height: 300}).getContext('2d', {willReadFrequently: true});
+                await new Promise(done => { m.once('render', () => { k.drawImage(m.getCanvas(), 0, 0, 400, 300); done(); }); m.triggerRepaint(); });
+                let found = '';
+                for (const y of [10, 40, 100, 150, 200, 250, 280, 295]) for (const x of [5, 80, 200, 330, 394]) {
+                    const hit = (await m.queryRenderedFeatures([x, y])).length > 0;
+                    found += +hit;
+                    // (Red is the fill, and the sky is empty. A point at the edge of a mountain or at the horizon is not compared with the picture.)
+                    const drawn = [...k.getImageData(x - 3, y - 3, 7, 7).data].filter((_, i) => i % 4 === 0).map(v => v > 100);
+                    if (lib !== 'ml' && drawn.every(v => v !== hit)) wrong.push(`${view}: ${x},${y} found ${hit}`);
+                }
+                if (compared.includes(at)) out[view] = found;
+            }
+            return lib === 'ml' ? out : {...out, wrong};
+        });
+        const {wrong, ...compat} = r.compat;
+        check(`${mode}: 3D terrain: each point of the screen finds the fill that is drawn there, as in MapLibre GL JS (#5801)`, same({...r, compat}) && !wrong?.length && Object.keys(compat).length === 4, JSON.stringify(r));
+    }
     // #5481: `animate: false` moves the camera during the call, whatever `duration` says, and each method takes it.
     {
         const r = await beside(page, mode, async ({ready}) => {
