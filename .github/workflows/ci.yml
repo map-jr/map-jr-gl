@@ -56,9 +56,9 @@ jobs:
           # run: interact and run: host) run the parts whose name starts with it.
           cat > parts.json <<'EOF'
           [
-            {"part": "interact-main", "renderer": "main", "suites": "\"test/interact.mjs .cache/shots --except=compat-camera,camera-events,style-and-errors,label-queries,gestures --floor=61\"", "timeout": 34},
-            {"part": "interact-main-slow", "renderer": "main", "suites": "\"test/interact.mjs .cache/shots --area=compat-camera,camera-events,style-and-errors,label-queries,gestures --floor=138\"", "timeout": 28},
-            {"part": "interact-worker", "renderer": "worker", "suites": "\"test/interact.mjs .cache/shots\"", "timeout": 45},
+            {"part": "interact-main", "renderer": "main", "suites": "\"test/interact.mjs .cache/shots --except=compat-camera,camera-events,style-and-errors,label-queries,gestures --floor=61\"", "timeout": 38},
+            {"part": "interact-main-slow", "renderer": "main", "suites": "\"test/interact.mjs .cache/shots --area=compat-camera,camera-events,style-and-errors,label-queries,gestures --floor=138\"", "timeout": 32},
+            {"part": "interact-worker", "renderer": "worker", "suites": "\"test/interact.mjs .cache/shots\"", "timeout": 60},
             {"part": "host-main", "renderer": "main", "suites": "test/host.mjs", "timeout": 109},
             {"part": "host-worker", "renderer": "worker", "suites": "test/host.mjs test/vue.mjs test/element.mjs test/react.mjs test/loading.mjs", "timeout": 53}
           ]
@@ -150,9 +150,12 @@ jobs:
   # 2026-12-29, interact-main took 28 to 29 minutes, and one was cancelled at the limit of 30. So the areas label-queries
   # (150 to 169 s) and gestures (132 to 136 s) moved to interact-main-slow (12.6 to 14.7 minutes in those runs), and each limit is the
   # longest run after that, with one repeat of its slowest area (2.5 and 3 minutes), plus 20 percent: (25 + 2.5) * 1.2 = 33
-  # and (20 + 3) * 1.2 = 27.6, which are 34 and 28 minutes (#5847). A limit of that length is a long wait for one job: splitting
+  # and (20 + 3) * 1.2 = 27.6, which were 34 and 28 minutes (#5847). A limit of that length is a long wait for one job: splitting
   # host.mjs as interact-main was split would let a rerun cover only the area that failed. Measure again when a suite
   # gets slower.
+  # On 2026-12-31 a run of interact-worker without a failure was cancelled at its limit of 45 minutes. In the last 28 runs of the merge
+  # queue that passed, interact-worker took 35.7 to 44.7 minutes, interact-main at most 29.0 and interact-main-slow at most 23.2.
+  # With one repeat of the slowest area (5.3, 2.5 and 3.1 minutes) plus 20 percent, the limits are 60, 38 and 32 minutes.
   browser-part:
     needs: changes
     if: needs.changes.outputs.browser == 'true'
