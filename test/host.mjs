@@ -15376,6 +15376,46 @@ for (const renderer of renderers) {
     } catch (e) { check(`[${renderer}] the test of failed reloads on a still map was completed (#5856)`, false, String(e.message).split('\n')[0]); }
     await page.close();
 }
+// A tile whose build for another zoom fails is built again, with the feature state that was set meanwhile, whose builds fail too
+// (#5918). The first answer is empty (204), so that the tile workers have no bytes for the next build and request the tile.
+for (const renderer of renderers) {
+    const page = await browser.newPage({viewport: {width: 300, height: 200}});
+    try {
+        await page.goto(`${origin}/bench`);
+        // One polygon with the id 1 that fills the tile, in the layer "a".
+        const v = n => { const o = []; while (n > 127) { o.push(n & 127 | 128); n >>>= 7; } o.push(n); return o; }, z = n => v((n << 1) ^ (n >> 31)), len = a => [...v(a.length), ...a];
+        const feature = [0x12, ...len([8, 1, 0x18, 3, 0x22, ...len([9, 0, 0, 26, ...z(4096), 0, 0, ...z(4096), ...z(-4096), 0, 15])])];
+        const tile = Buffer.from([0x1a, ...len([0x78, 2, 0x0a, 1, 0x61, ...feature, 0x28, 0x80, 0x20])]);
+        let requests = 0, up = false;
+        await page.route(/\/again5918\//, route => {
+            const status = ++requests === 1 ? 204 : up ? 200 : 503;
+            return route.fulfill({status, headers: {'cache-control': 'no-store'}, body: status === 200 ? tile : ''}).catch(() => {});
+        });
+        await page.evaluate(async renderer => {
+            const lib = await import('/dist/map-jr-gl-maplibre-compat.js'), el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;inset:0;z-index:99'}));
+            const map = window.map = new lib.Map({container: el, renderer, center: [0, 0], zoom: 1.5, attributionControl: false, style: {version: 8, sources: {s: {type: 'vector', tiles: [location.origin + '/again5918/{z}/{x}/{y}'], maxzoom: 0}}, layers: [
+                {id: 'bg', type: 'background', paint: {'background-color': '#fff'}},
+                {id: 'f', type: 'fill', source: 's', 'source-layer': 'a', filter: ['>=', ['zoom'], 2], paint: {'fill-color': ['case', ['boolean', ['feature-state', 'on'], false], '#f00', '#00f']}}]}});
+            window.errors = 0;
+            map.on('error', () => window.errors++);
+            await new Promise(r => map.once('idle', r));
+            map.jumpTo({zoom: 2.5});
+        }, renderer);
+        const failures = async n => { for (const end = Date.now() + 15000; (requests < n || !await page.evaluate(() => window.errors)) && Date.now() < end;) await new Promise(r => setTimeout(r, 20)); };
+        await failures(2);
+        await page.evaluate(() => window.map.setFeatureState({source: 's', sourceLayer: 'a', id: 1}, {on: true}));
+        await failures(4);
+        up = true;
+        let color;
+        for (const end = Date.now() + 15000; color !== '255,0,0' && Date.now() < end;) { await new Promise(r => setTimeout(r, 200)); color = [...PNG.sync.read(await page.screenshot({clip: {x: 100, y: 50, width: 1, height: 1}})).data.slice(0, 3)].join(); }
+        const built = requests;
+        await new Promise(r => setTimeout(r, 2500));
+        const errors = await page.evaluate(() => window.errors);
+        check(`[${renderer}] a tile whose build for another zoom failed is built again, with its new feature state, and then requested no more (#5918)`, color === '255,0,0' && requests === built && errors === 1, JSON.stringify({color, built, requests, errors}));
+        await page.evaluate(() => window.map.remove());
+    } catch (e) { check(`[${renderer}] the test of a failed build for another zoom was completed (#5918)`, false, String(e.message).split('\n')[0]); }
+    await page.close();
+}
 // An elevation tile (`raster-dem`) whose response has `Cache-Control: max-age=2` is requested again too, as in MapLibre
 // GL JS (#1988). Each answer is 500 m higher than the one before (terrarium, from 1000 m). The terrain of a pitched map
 // takes each new tile, and keeps the old one until then: the point that `project` gives for a place in front of the

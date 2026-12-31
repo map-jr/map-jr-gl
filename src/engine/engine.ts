@@ -2470,7 +2470,7 @@ export class Engine {
         // so do contour lines.
         const level = Math.floor(t.band) === Math.floor(band), contour = this.style.sources[source].contour;
         if (!t.stale && (t.band === band || (level || contour) && moving())) return void (t.stateStale && this.rebuildState(source, id, key, t));
-        const keep = t.stale || t.stateStale ? undefined : {band: t.band, rules: t.rules, seen: t.stateSeen};
+        const keep = t.stale || t.stateStale || t.fails ? undefined : {band: t.band, rules: t.rules, seen: t.stateSeen};
         t.stale = t.stateStale = false;
         t.part = undefined;
         t.stateSeen = this.stateLog.get(source)?.count ?? 0;
@@ -2638,8 +2638,9 @@ export class Engine {
             // A failed reload of an expired tile fires one `error`, with its source, as in MapLibre GL JS 6.17. The
             // reloads after it (1 s, 2 s, 4 s and so on, or the time of a `Retry-After`) fire none until one succeeds (#2072).
             // (The frame sets the timer for the next one, also on a map that is still, and sends `idle`: #5856.)
+            // Any other failed build that can succeed later is made again at the same times (#5918).
             this.repaint();
-            if (fresh) {
+            if (fresh || t.band !== undefined && !finalFailure(err)) {
                 const now = Date.now(), n = t.fails ?? 0;
                 if (!(t.again! > now)) { t.again = now + Math.max(1000 * 2 ** Math.min(n, 20), err.retryAfter ?? 0); t.fails = n + 1; }
                 if (n) return;
