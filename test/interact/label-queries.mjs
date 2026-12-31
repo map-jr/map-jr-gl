@@ -1280,6 +1280,58 @@ export default async function labelQueries({page, mode, workerCan}) {
         });
         check('[compat] while the map tilts, a query finds text on the ground and an icon with a translate where they are drawn, with both renderers (#5858)',
             Object.values(tiltQuery).length === 4 && Object.values(tiltQuery).every(r => r.rest === 1 && r.there === 1 && r.before === 0 && r.moved > 25), JSON.stringify(tiltQuery));
+        // In the middle of a transition of `text-translate` and `icon-translate` on a map at rest, a query finds text, an icon, an icon that may overlap and
+        // an icon that is fitted to its text where they are drawn, and not where they were (#5989). `setNow` stops the time in the transition, and the
+        // picture tells where the symbols are drawn. The query before the transition keeps the reach of the icons.
+        const midway = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), out = {};
+            const colors = {text: [255, 0, 0], icon: [0, 160, 0], over: [0, 0, 255], fit: [255, 0, 255]}, names = Object.keys(colors);
+            const g = Object.assign(document.createElement('canvas'), {width: 600, height: 500}).getContext('2d', {willReadFrequently: true});
+            for (const renderer of ['main', 'worker']) for (const [kind, view, anchor] of [['flat', {}, 'map'], ['tilted', {pitch: 50, bearing: 40}, 'viewport']]) {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:600px;height:500px'}));
+                const m = new mod.Map({container: el, renderer, center: [0, 0], zoom: 4, ...view, attributionControl: false, fadeDuration: 0, canvasContextAttributes: {preserveDrawingBuffer: true}, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}});
+                const event = name => new Promise((ok, no) => { m.once(name, ok); setTimeout(() => no(Error('no ' + name)), 30000); });
+                // The middle of the pixels of each color.
+                const drawn = async () => {
+                    const next = event('render').then(() => { g.fillStyle = '#fff'; g.fillRect(0, 0, 600, 500); g.drawImage(m.getCanvas(), 0, 0, 600, 500); });
+                    m.triggerRepaint(); await next;
+                    const px = g.getImageData(0, 0, 600, 500).data;
+                    return names.map(id => {
+                        const b = [1e9, 1e9, -1, -1];
+                        for (let i = 0; i < px.length; i += 4) if (colors[id].every((v, c) => Math.abs(px[i + c] - v) < 30)) { const x = i / 4 % 600, y = Math.floor(i / 2400); b[0] = Math.min(b[0], x); b[1] = Math.min(b[1], y); b[2] = Math.max(b[2], x); b[3] = Math.max(b[3], y); }
+                        return b[2] < 0 ? null : [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2];
+                    });
+                };
+                const ask = async at => { const found = []; for (const [i, id] of names.entries()) found.push((await m.queryRenderedFeatures(at[i], {layers: [id]})).length); return found.join(''); };
+                try {
+                    await event('idle');
+                    for (const [i, id] of names.entries()) {
+                        m.addImage(id, {width: 20, height: 20, data: new Uint8Array(1600).map((_, k) => k % 4 === 3 ? 255 : colors[id][k % 4])});
+                        const c = m.unproject([90 + 140 * i, 180]), text = {'text-field': 'MM', 'text-size': 20}, icon = {'icon-image': id};
+                        m.addSource(id, {type: 'geojson', data: {type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: [c.lng, c.lat]}}});
+                        m.addLayer({id, type: 'symbol', source: id, layout: id === 'text' ? text : id === 'icon' ? icon : id === 'over' ? {...icon, 'icon-allow-overlap': true, 'icon-ignore-placement': true} : {...text, ...icon, 'icon-text-fit': 'both'},
+                            paint: {'text-color': `rgb(${colors[id]})`, 'text-translate-anchor': anchor, 'icon-translate-anchor': anchor, 'text-translate-transition': {duration: 10000}, 'icon-translate-transition': {duration: 10000}}});
+                    }
+                    await event('idle');
+                    const start = await drawn(), rest = await ask(start), t = performance.now();
+                    mod.setNow(t);
+                    for (const id of names) for (const k of ['text-translate', 'icon-translate']) m.setPaintProperty(id, k, [0, 150]);
+                    await drawn();
+                    mod.setNow(t + 5000);
+                    // (The picture is that of the stopped time once each symbol has moved and two readings are the same.)
+                    let at = await drawn(), last = '';
+                    for (const until = performance.now() + 30000; last !== JSON.stringify(at) || at.some((p, i) => !p || Math.hypot(p[0] - start[i][0], p[1] - start[i][1]) < 40);) {
+                        if (performance.now() > until) throw Error('the symbols did not move: ' + JSON.stringify([start, at]));
+                        last = JSON.stringify(at); at = await drawn();
+                    }
+                    out[`${renderer} ${kind}`] = `${rest} ${await ask(at)} ${await ask(start)}`;
+                } catch (e) { out[`${renderer} ${kind}`] = e.message; } finally { mod.restoreNow(); }
+                m.remove(); el.remove();
+            }
+            return out;
+        });
+        check('[compat] in the middle of a transition of text-translate and icon-translate, a query finds each symbol where it is drawn, with both renderers (#5989)',
+            Object.keys(midway).length === 4 && Object.values(midway).every(v => v === '1111 1111 0000'), JSON.stringify(midway));
         // After a transition of `text-translate` or `icon-translate` on a map at rest, a query finds the symbol where it is drawn, and not where the
         // placement before the end of the transition had it (#5980): a label of text, a label of an icon, and an icon that may overlap, which the query
         // asked during the transition. The map is idle once after each change.
