@@ -4940,6 +4940,14 @@ A raised line is drawn on the screen in the place of its points in the air, and 
 layers: the layer "<id>" has "line-layer-opacity" or "line-layer-blend", which a line of the source "<source>" with "heightMode" does not draw. Use "line-opacity", or a source without "heightMode" for this layer.
 ```
 
+## E5994
+
+`Warning` `Compat entry` `Development build only`
+
+```text
+removeImage("<image name>"): the icon of the sprite stays on the map. To hide it, call addImage("<image name>", {width: 1, height: 1, data: new Uint8Array(4)}).
+```
+
 ## E10494
 
 `Error` `Both entries`
@@ -5052,6 +5060,22 @@ A `<MapJrImage>` has no `alt`. The image is shown, and a screen reader has no te
 
 ```text
 <where>: the value is an object or an array, not a string, so it gives no text. Give it a string.
+```
+
+## E5995
+
+`Error` `Compat entry`
+
+`Production build`
+
+```text
+[map-jr-gl] E5995 https://map-jr.org/e/5995 image=…
+```
+
+`Development build`
+
+```text
+updateImage("<image name>"): an icon of the sprite cannot be updated. To replace it, call addImage("<image name>", image) with the options that you need, such as pixelRatio.
 ```
 
 ## E10495
