@@ -327,7 +327,7 @@ export class Map {
      * @internal
      */
     inView(x: number, y: number, margin: number) { const {width, height} = this.tr; return x >= -margin && y >= -margin && x <= width + margin && y <= height + margin; }
-    /** A drag with the mouse or one finger moves the map. */
+    /** A drag with the mouse, one finger or two fingers moves the map. */
     readonly dragPan = new InteractionHandler();
     /** The scroll wheel and the trackpad zoom the map. */
     readonly scrollZoom = new InteractionHandler();
@@ -3518,7 +3518,7 @@ export class Map {
         this.inputCleanup.push(rest);
         let movePan: {type: 'pan'; dx: number; dy: number; x: number; y: number} | null = null;
         /** The pan, the zoom and the turn (degrees) of a pinch that are not posted yet, and the point that the zoom and the turn go around. */
-        let movePinch: {dx: number; dy: number; zoom: number; turn: number; x: number; y: number; follow?: boolean} | null = null;
+        let movePinch: {dx: number; dy: number; zoom: number; turn: number; x: number; y: number; follow?: boolean; /** The last move that panned. */ e?: PointerEvent} | null = null;
         /** Posts the pan of the moves since the last frame, and the changes of a pinch (see `pointermove`). */
         const flushPan = () => {
             const pan = movePan, p = movePinch;
@@ -3526,10 +3526,21 @@ export class Map {
             if (this.removed) return;
             if (pan) this.post(pan);
             if (!p) return;
+            // (The fingers of one touch move arrive one at a time: when they keep their distance, the sum of the two changes is a rounding error.)
+            if (Math.abs(p.zoom) < 1e-9) p.zoom = 0;
+            if (Math.abs(p.turn) < 1e-9) p.turn = 0;
+            // (The drag events of a pinch fire while the center of the fingers moves, and is 3 px or more from where it began, #2530.)
+            const g = gesture, drags = p.e && Math.hypot(p.dx, p.dy) > 1e-6 && g && (this.dragged || Math.hypot(g.last.mid.x - g.first.mid.x, g.last.mid.y - g.first.mid.y) >= 3);
+            if (drags && !this.dragged) { startDrag(p.e!); this.dragged = true; if (this.removed || gesture !== g) return; }
             // (The pan, the zoom and the turn go to the engine in one message: with the worker renderer a frame of the engine could
             // come between two messages, and its report would fire the `move` of the pan before the `zoomstart` of the zoom, where
             // MapLibre GL JS fires the start of each axis before the first `move`; #3942.)
-            const {x, y, dx, dy} = p, send = this.hold(), globe = this.tr.globeness, slide = () => { if (dx || dy || (p.zoom || p.turn) && this.followed && !p.follow) this.post({type: 'pan', dx, dy, x, y}); };
+            const {x, y, dx, dy} = p, send = this.hold(), globe = this.tr.globeness, slide = () => {
+                if (!(dx || dy || (p.zoom || p.turn) && this.followed && !p.follow)) return;
+                const pan = {type: 'pan' as const, dx, dy, x, y};
+                this.post(pan);
+                if (drags) { this.dragMove = p.e; this.dragSeq = (pan as {seq?: number}).seq!; }
+            };
             // (A pan, also one of no length, ends the follow of a live point that the zoom or the turn leaves, #4697.)
             // (A throw before the delivery still sends what was collected, and the commands after it are not held.)
             try {
@@ -3544,6 +3555,7 @@ export class Map {
                     if (p.turn) postTurn({type: 'rotate', delta: p.turn, ...!globe && !p.follow && {x, y}});
                 }
                 if (globe) slide();
+                if (g && (p.zoom || p.turn)) g.turned = this.seq;
             } finally { send(); }
         };
         /** `dragPan.disable()` ran while a pointer was down: no drag pans until the next press, and `at` is where the pointer was (#5395). */
@@ -3552,6 +3564,14 @@ export class Map {
          * call `dragPan.disable()` (terra-draw), and MapLibre GL JS pans at the `touchmove` or `mousemove` that comes later (#5507). */
         let firstPan: (() => void) | undefined;
         const startPan = () => { const pan = firstPan; firstPan = undefined; if (!panOff && !this.removed) pan?.(); };
+        /** Fires `dragstart`. As in MapLibre GL JS, `movestart` comes before it, and the camera moves (`move`) before `drag`: see `dragMove`. */
+        const startDrag = (e: PointerEvent) => {
+            this.startsDrag = true;
+            try {
+                if (!this.moving) { this.moving = true; this.fire('movestart', {originalEvent: e}); }
+                this.fire('dragstart', {originalEvent: e});
+            } finally { this.startsDrag = false; }
+        };
         /** Fires the `drag` that waits for the report of the engine, and `dragend` for the event `e`. */
         const lastDrag = (e?: PointerEvent) => {
             if (this.dragMove) { const ev = this.dragMove; this.dragMove = undefined; if (this.moving) this.fire('move'); this.fire('drag', {originalEvent: ev}); }
@@ -3581,7 +3601,7 @@ export class Map {
         /** Ends a rotate drag with no inertia. One that the engine still turns ends at its next report. (An animation that began after `disable()` goes on.) */
         const endTurn = () => { if (!this.removed && rotating && !(turnOff && this.eased) && this.moving && !this.engineMoving && !this.dragging && !this.turnPending()) this.settle(); };
         this.inputCleanup.push(() => { this.dragPan.off = this.dragRotate.off = undefined; });
-        let panFrame = 0, pinchFrame = 0, pinchFrom: {x: number; y: number} | undefined, pinchMoved = new Set<number>(), pendingPan: {x: number; y: number} | null = null, rotating = false, rolls = false, ctrlRight = false, moved = 0, samples: {t: number; x: number; y: number; w?: number}[] = [], aim = {b: 0, p: 0}, pinch: {dist: number; angle: number} | null = null, pinchZ = 0, pinchB = 0, pinchSamples: {t: number; x: number; y: number}[] = [];
+        let panFrame = 0, pinchFrame = 0, pinchMoved = new Set<number>(), pendingPan: {x: number; y: number} | null = null, rotating = false, rolls = false, ctrlRight = false, moved = 0, samples: {t: number; x: number; y: number; w?: number}[] = [], aim = {b: 0, p: 0}, pinch: {dist: number; angle: number} | null = null, pinchZ = 0, pinchB = 0, pinchSamples: {t: number; x: number; y: number}[] = [];
         // Wheel events do not say what produced them. As MapLibre does, tell mouse wheels from trackpads by their
         // deltas and timing, because the two need different handling to feel right.
         let wheelKind: 'wheel' | 'trackpad' | null = null, lastWheel = 0, held = 0, heldTimer: ReturnType<typeof setTimeout> | undefined, wheelEnd: ReturnType<typeof setTimeout> | undefined;
@@ -3594,7 +3614,7 @@ export class Map {
         // two fingers moving vertically together to tilt, double-tap to zoom in, two-finger tap to zoom out, and
         // double-tap-then-drag to zoom with one hand.
         type Fingers = {a: {x: number; y: number}; b: {x: number; y: number}; dist: number; angle: number; mid: {x: number; y: number}};
-        let gesture: {mode: 'undecided' | 'pinch' | 'pitch'; mid: {x: number; y: number}; /** The two fingers where they landed, before the last touch move, and now. */ first: Fingers; was: Fingers; last: Fingers; /** Where each axis goes on from. */ zoomFrom: number; turnFrom: number; panFrom: {x: number; y: number}; panning?: boolean; zooming?: boolean; rotating?: boolean; minDist: number; seen: Set<number>; movedAt?: number; start: {x: number; y: number}[]; t0: number; travel: number; three?: boolean; /** A pinch near the live point that the camera follows: it zooms and turns around the point and keeps the follow (#4697). */ follow?: boolean} | null = null;
+        let gesture: {mode: 'undecided' | 'pinch' | 'pitch'; mid: {x: number; y: number}; /** The two fingers where they landed, before the last touch move, and now. */ first: Fingers; was: Fingers; last: Fingers; /** The touch moves before the gesture is decided, from where the fingers landed. */ path: Fingers[]; /** Where each axis goes on from. */ zoomFrom: number; turnFrom: number; panFrom: {x: number; y: number}; panning?: boolean; zooming?: boolean; rotating?: boolean; minDist: number; seen: Set<number>; /** The command of the last zoom or turn. */ turned?: number; movedAt?: number; start: {x: number; y: number}[]; t0: number; travel: number; three?: boolean; /** A pinch near the live point that the camera follows: it zooms and turns around the point and keeps the follow (#4697). */ follow?: boolean} | null = null;
         let lastTap: {t: number; x: number; y: number; taken?: boolean} = {t: 0, x: 0, y: 0}, tapDrag: {x: number; y: number; zoomed: boolean} | null = null, suppressClick = false, lastPointerType = 'mouse';
         // With `cooperativeGestures`, a touch that stays one finger is blocked and reported (the hint). The report waits
         // 150 ms from the first finger, because a hand puts its two fingers down one after the other (iOS, #1687), and a
@@ -3683,11 +3703,11 @@ export class Map {
             } else if (pointers.size === 2 || pointers.size === 3 && this.gated) {
                 const f = twoFingers(), three = pointers.size > 2;
                 tapDrag = null; // (the second finger has ended it before a third one comes)
-                pinchFrom = undefined; pinchMoved.clear(); pinchSamples = [];
+                pinchMoved.clear(); pinchSamples = [];
                 // With `cooperativeGestures`, three fingers tilt, as in MapLibre GL JS, which measures the first two (#1762). The
                 // fingers of a hand land one after the other, so the gesture is decided again from where the first two are now.
                 if (three) { samples = []; rest(); } else { pinchZ = this.tr.zoom; pinchB = this.tr.bearing; }
-                gesture = {mode: 'undecided', mid: f.mid, first: f, was: f, last: f, zoomFrom: f.dist, turnFrom: f.angle, panFrom: f.mid, minDist: f.dist, seen: new Set(), start: [{...f.a}, {...f.b}], t0: now, travel: 0, three};
+                gesture = {mode: 'undecided', mid: f.mid, first: f, was: f, last: f, path: [], zoomFrom: f.dist, turnFrom: f.angle, panFrom: f.mid, minDist: f.dist, seen: new Set(), start: [{...f.a}, {...f.b}], t0: now, travel: 0, three};
             } else if (gesture) gesture.three = true; // (a tap of three fingers does not zoom out, as in MapLibre GL JS)
         };
         const move = (e: PointerEvent): void => {
@@ -3727,19 +3747,23 @@ export class Map {
                 const g = gesture, f = twoFingers();
                 g.travel += Math.abs(dx) + Math.abs(dy);
                 // (A touch move arrives as one event for each finger here: `was` is where the fingers were before the first of them.)
-                if (g.seen.has(e.pointerId) || !g.seen.size) { g.seen.clear(); g.was = g.last; }
+                if (g.seen.has(e.pointerId) || !g.seen.size) { g.seen.clear(); g.was = g.last; if (g.mode === 'undecided') g.path.push(g.was); }
                 g.seen.add(e.pointerId);
                 g.last = f;
                 const {first, was} = g;
                 // As in MapLibre GL JS, each axis of a pinch starts once its own threshold is crossed, measured from the start of the
                 // gesture: 0.1 zoom levels for the zoom, 25 px of arc at the smallest distance of the fingers for the turn, and 3 px
                 // of their center for the pan. The touch move that crosses the threshold applies its own change, and the moves before
-                // it apply none (#2679, #2680). An axis can start before the gesture is decided: the pinch then applies the whole
-                // change since that move (#5913).
-                g.minDist = Math.min(g.minDist, f.dist);
-                if (!g.zooming) { g.zoomFrom = was.dist; g.zooming = f.dist > 0 && first.dist > 0 && Math.abs(Math.log2(f.dist / first.dist)) >= this.touchZoomRotate.threshold; }
-                if (!g.rotating) { g.turnFrom = was.angle; g.rotating = Math.abs(wrap(f.angle - first.angle)) * g.minDist / 2 >= 25; }
-                if (!g.panning) { g.panFrom = was.mid; g.panning = Math.hypot(f.mid.x - first.mid.x, f.mid.y - first.mid.y) >= 3; }
+                // it apply none (#2679, #2680). An axis can start before the gesture is decided: the pinch then applies the touch moves
+                // since the start one after the other, because on the globe one large step ends at another place (#5913, #5915).
+                const axes = (f: Fingers, was: Fingers) => {
+                    g.minDist = Math.min(g.minDist, f.dist);
+                    if (!g.zooming) { g.zoomFrom = was.dist; g.zooming = f.dist > 0 && first.dist > 0 && Math.abs(Math.log2(f.dist / first.dist)) >= this.touchZoomRotate.threshold; }
+                    if (!g.rotating) { g.turnFrom = was.angle; g.rotating = Math.abs(wrap(f.angle - first.angle)) * g.minDist / 2 >= 25; }
+                    if (!g.panning) { g.panFrom = was.mid; g.panning = Math.hypot(f.mid.x - first.mid.x, f.mid.y - first.mid.y) >= 3; }
+                };
+                axes(f, was);
+                const pans = () => !g.follow && !panOff && this.dragPan.isEnabled();
                 // Decide what the gesture is once both fingers have moved (events arrive one finger at a time).
                 const [s0, s1] = g.start, moved2 = (k: 0 | 1, at = f) => Math.hypot((k ? at.b : at.a).x - g.start[k].x, (k ? at.b : at.a).y - g.start[k].y), t = came(e);
                 // While one finger rests, the other one makes a pinch after 12 px that zoom or turn the map, when a tilt cannot begin so:
@@ -3754,7 +3778,7 @@ export class Map {
                     const da = f.a.y - s0.y, db = f.b.y - s1.y, sideways = Math.abs(f.a.x - s0.x) + Math.abs(f.b.x - s1.x);
                     const together = Math.sign(da) === Math.sign(db) && Math.abs(da) > 2 && Math.abs(db) > 2 && sideways < Math.abs(da) + Math.abs(db);
                     // (With `cooperativeGestures`, two fingers move the map and do not tilt it, and three tilt it, as in MapLibre GL JS; #1687.)
-                    g.mode = together && (!this.gated || g.three) && Math.abs(f.a.y - f.b.y) < 120 && Math.abs(f.dist - first.dist) < 12 ? 'pitch' : 'pinch';
+                    g.mode = together && this.touchPitch.isEnabled() && (!this.gated || g.three) && Math.abs(f.a.y - f.b.y) < 120 && Math.abs(f.dist - first.dist) < 12 ? 'pitch' : 'pinch';
                     // A pinch near the live point that the camera follows (`follow`) zooms and turns around the point and keeps the
                     // follow (#4697). Near: where the fingers landed, the point (the center of the camera) is within half the distance
                     // between them, or within a quarter of the smaller side of the map, of their midpoint.
@@ -3762,12 +3786,7 @@ export class Map {
                     g.follow = g.mode === 'pinch' && !!this.followed && Math.hypot(tr.cx - mid.x, tr.cy - mid.y) <= Math.max(first.dist / 2, Math.min(tr.width, tr.height) / 4);
                     this.dragging = true;
                 }
-                const drag = () => { if (!this.dragged) this.fire('dragstart', {originalEvent: e}); this.dragged = true; this.fire('drag', {originalEvent: e}); };
-                if (g.mode === 'pitch') drag();
-                // As in MapLibre GL JS, the drag events of a pinch fire in a frame where the center of the fingers has moved
-                // (#2530). The fingers of one touch move arrive one at a time, so a frame counts once both have moved.
-                else if (g.mode === 'pinch') {
-                    pinchFrom ??= g.mid;
+                if (g.mode === 'pinch') {
                     pinchMoved.add(e.pointerId);
                     if (!pinchFrame) pinchFrame = requestAnimationFrame(() => {
                         pinchFrame = 0;
@@ -3775,30 +3794,47 @@ export class Map {
                         g.seen.clear();
                         if (gesture !== g || this.removed || ![...pointers.keys()].slice(0, 2).every(id => pinchMoved.has(id))) return;
                         pinchMoved.clear();
-                        const t = performance.now(), {mid} = twoFingers(), from = pinchFrom!;
+                        const t = performance.now(), {mid} = twoFingers();
                         pinchSamples.push({t, x: pinchZ, y: pinchB}); // (one sample per frame, as the inertia of MapLibre GL JS records)
-                        pinchFrom = mid;
                         // (The center of the fingers gives the samples of the pan inertia, as the touch pan of MapLibre GL JS records it.)
-                        if (!g.follow && Math.hypot(mid.x - first.mid.x, mid.y - first.mid.y) >= 3) { samples.push({t, ...mid}); if (mid.x !== from.x || mid.y !== from.y) drag(); }
+                        if (pans() && Math.hypot(mid.x - first.mid.x, mid.y - first.mid.y) >= 3) samples.push({t, ...mid});
                     });
                 }
                 if (g.mode === 'pitch') { if (this.touchPitch.isEnabled()) { this.touchPitch.active = true; this.post({type: 'rotate', delta: 0, pitch: -(f.mid.y - g.mid.y) * 0.5}); } }
-                else if (g.mode === 'pinch' && this.touchZoomRotate.isEnabled()) {
+                else if (g.mode === 'pinch') {
+                    // As in MapLibre GL JS, the pan of two fingers is a drag of `dragPan`, and their zoom and turn are of `touchZoomRotate`:
+                    // each goes on without the other, also when the page turns one off during the gesture (#5920, #5921).
+                    const z = this.touchZoomRotate, zooms = z.isEnabled();
+                    if (this.dragged && !pans()) lastDrag(e);
+                    // (After the report of the last zoom or turn, and once: a pan on the globe also changes the zoom.)
+                    if (!zooms && this.reported >= g.turned!) { g.turned = undefined; if (this.zooming || this.rotating) this.endAxes(); }
                     // (As in MapLibre GL JS, whose touch pan runs together with the pinch, and moves the map and fires the drag
                     // events while the center of the fingers is 3 px or more from where it began, its `clickTolerance`.) Once the
                     // pan has begun, every move of the center pans: the fingers of one touch move arrive one at a time, and the
                     // move of the second finger brings the center back (#2810).
-                    this.touchZoomRotate.active = true; this.dragPan.active = !g.follow && this.dragPan.isEnabled();
+                    if (zooms && (g.zooming || g.rotating && z.rotation)) z.active = true;
+                    this.dragPan.active = pans();
                     // (MapLibre GL JS applies a touch move once, around the center of both fingers where they are now. Here the fingers
                     // of one touch move arrive one at a time, so their changes are added up in `movePinch`, which goes to the engine
                     // when both have moved, or at the `touchmove` when one of them rests. A pinch or a turn around the center of the map
                     // then does not move it, also on the globe, where two opposite pans do not cancel; #3547, #5894.)
-                    const sum = movePinch ??= {dx: 0, dy: 0, zoom: 0, turn: 0, x: 0, y: 0};
-                    // (A pinch that keeps a follow does not pan, and it zooms and turns around the center of the camera, #4697.)
-                    Object.assign(sum, g.follow ? {x: this.tr.cx, y: this.tr.cy, follow: true} : f.mid);
-                    if (g.panning) { if (!g.follow) { sum.dx += f.mid.x - g.panFrom.x; sum.dy += f.mid.y - g.panFrom.y; } g.panFrom = f.mid; }
-                    if (g.zooming) { if (f.dist > 0 && g.zoomFrom > 0) { const delta = Math.log2(f.dist / g.zoomFrom) * this.touchZoomRotate.rate; pinchZ = zoomIn(delta); sum.zoom += delta; } g.zoomFrom = f.dist; }
-                    if (g.rotating) { if (this.touchZoomRotate.rotation) { const delta = -wrap(f.angle - g.turnFrom) * 180 / Math.PI; pinchB += delta; sum.turn += delta; } g.turnFrom = f.angle; }
+                    const apply = (f: Fingers) => {
+                        const sum = movePinch ??= {dx: 0, dy: 0, zoom: 0, turn: 0, x: 0, y: 0};
+                        // (A pinch that keeps a follow does not pan, and it zooms and turns around the center of the camera, #4697.)
+                        Object.assign(sum, g.follow ? {x: this.tr.cx, y: this.tr.cy, follow: true} : f.mid);
+                        if (g.panning) { if (pans()) { sum.dx += f.mid.x - g.panFrom.x; sum.dy += f.mid.y - g.panFrom.y; sum.e = e; } g.panFrom = f.mid; }
+                        if (g.zooming) { if (zooms && f.dist > 0 && g.zoomFrom > 0) { const delta = Math.log2(f.dist / g.zoomFrom) * z.rate; pinchZ = zoomIn(delta); sum.zoom += delta; } g.zoomFrom = f.dist; }
+                        if (g.rotating) { if (zooms && z.rotation) { const delta = -wrap(f.angle - g.turnFrom) * 180 / Math.PI; pinchB += delta; sum.turn += delta; } g.turnFrom = f.angle; }
+                    };
+                    if (g.path.length) {
+                        g.zooming = g.rotating = g.panning = false;
+                        g.minDist = first.dist;
+                        g.path.forEach((at, i, path) => { if (i && gesture === g) { axes(at, path[i - 1]); apply(at); flushPan(); } });
+                        if (gesture !== g) return; // (a listener of `movestart` or `dragstart` ended it)
+                        g.path = [];
+                        axes(f, was);
+                    }
+                    apply(f);
                     if (g.seen.size > 1) flushPan();
                 }
                 // (A tilt applies the whole way of the fingers, also the part before it is decided.)
@@ -3820,14 +3856,7 @@ export class Map {
             } else if (rotating) { if (!turnOff) { this.dragRotate.active = true; const b = ctrlRight ? 0 : turn(prev, p), t = performance.now(); aim = {b: aim.b + b, p: Math.max(this.tr.minPitch, Math.min(this.tr.maxPitch, aim.p - dy * 0.5))}; addTurnSample(samples, {t, x: aim.b, y: aim.p}); postTurn({type: 'rotate', delta: b, pitch: -dy * 0.5, ...rolls && {roll: (p.x - prev.x) * (p.y < this.tr.cy ? -.3 : .3)}}); } } // right- or ctrl-drag: turn and tilt
             else if (moved > 3 && pointers.size === 1 && !panOff && this.dragPan.isEnabled() && !(e.pointerType === 'touch' && this.gated && (solo(e), true))) {
                 const pan = () => {
-                    // As in MapLibre GL JS, `movestart` comes before `dragstart`, and the camera moves (`move`) before `drag`.
-                    if (!this.dragging) {
-                        this.startsDrag = true;
-                        try {
-                            if (!this.moving) { this.moving = true; this.fire('movestart', {originalEvent: e}); }
-                            this.fire('dragstart', {originalEvent: e});
-                        } finally { this.startsDrag = false; }
-                    }
+                    if (!this.dragging) startDrag(e);
                     this.dragging = this.dragged = this.dragPan.active = true;
                     // (With 3D terrain the page does not know the ground well enough, and the engine moves the camera alone.)
                     // On the globe, as in MapLibre GL JS (handler_manager), the moves of one frame are applied together, once,
@@ -3951,7 +3980,7 @@ export class Map {
                 return;
             }
             pinch = null;
-            const now = performance.now(), pinchEnds = gesture?.mode === 'pinch' && pointers.size === 1 && !this.dragged;
+            const now = performance.now(), pinchEnds = gesture && gesture.mode !== 'undecided' && pointers.size === 1 && !this.dragged;
             // (With `cooperativeGestures`, the finger that stays down moves nothing, so a two-finger pan that has moved the map ends at
             // the first lift, with the inertia of its samples, as in MapLibre GL JS, whose touch pan needs two fingers there; #4001.)
             const gatedPanEnds = this.gated && gesture && gesture.mode !== 'undecided' && pointers.size === 1 && this.dragged;
@@ -4039,10 +4068,11 @@ export class Map {
         // (A finger on a control counts too, #3849: the listener is on the container, where the moves of both arrive.)
         // A finger whose press a listener took does not scroll the page either (the drag of a feature, #5321). The browser reads `touch-action` when the finger goes
         // down, before the map knows the features there, so the moves cancel the scroll: also those that come before the answer.
-        const pans = () => this.canvas.style.touchAction === 'pan-x pan-y';
+        // With no zoom, turn or tilt of two fingers, the canvas has `pinch-zoom`, and two fingers still pan the map.
+        const shared = () => /^p/.test(this.canvas.style.touchAction);
         // (The slide of a tap and slide is the map's too, also while the features of its press are asked for.)
         const slides = (e: TouchEvent) => !!tapDrag && e.target === el && pointers.size === 1 && !taken && !this.gated && this.touchZoomRotate.isEnabled();
-        const hold = (e: TouchEvent) => { if ((taken || slides(e) || holding && this.takes || pans() && [...e.touches].filter(t => t.target === el || onControl(t.target)).length > 1) && e.cancelable) e.preventDefault(); };
+        const hold = (e: TouchEvent) => { if ((taken || slides(e) || holding && this.takes || shared() && [...e.touches].filter(t => t.target === el || onControl(t.target)).length > 1) && e.cancelable) e.preventDefault(); };
         // The second touch of a tap and slide cancels its default: else the browser scrolls the page with it where `dragPan` is off (#5505), and Safari on iOS
         // can select text of the page (#5503). (`pointerdown` came before and has made `tapDrag`. The event of the map is that of the pointer: a listener of the
         // application does not see this as its own `preventDefault()`.)
@@ -4054,7 +4084,7 @@ export class Map {
             heard = !this.gated && this.touchZoomRotate.isEnabled() ? el : undefined;
             heard?.addEventListener('touchstart', second, {passive: false});
             c.removeEventListener('touchmove', hold);
-            if (pans() || this.takes) c.addEventListener('touchmove', hold, {passive: false});
+            if (shared() || this.takes) c.addEventListener('touchmove', hold, {passive: false});
         })();
         moves.push(() => this.holdTouch?.());
         this.inputCleanup.push(() => { c.removeEventListener('touchmove', hold); heard?.removeEventListener('touchstart', second); this.holdTouch = undefined; });

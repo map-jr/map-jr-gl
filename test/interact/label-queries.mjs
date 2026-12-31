@@ -1242,6 +1242,44 @@ export default async function labelQueries({page, mode, workerCan}) {
         });
         check('[compat] a point query finds an icon on the left and the top edge of its box and not on the right and the bottom edge, as MapLibre GL JS, with both renderers (#2507)',
             Object.values(edgeQuery).length === 9 && Object.values(edgeQuery).every(v => v === '110011'), JSON.stringify(edgeQuery));
+        // While the map tilts, a query finds text on the ground and an icon with `icon-translate` where they are drawn (#5858). The place is the middle of the
+        // pixels at rest at pitch 60. A jump to that pitch and the questions are in one task, so no placement comes between them: the symbol
+        // is found at that place, and not at its place of pitch 30, where its box stayed before.
+        const tiltQuery = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), out = {};
+            const kinds = {text: {'text-field': 'MMMM', 'text-size': 20, 'text-offset': [0, 7], 'text-pitch-alignment': 'map'}, icon: {'icon-image': 'w'}};
+            for (const renderer of ['main', 'worker']) for (const kind in kinds) {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:600px;height:500px'}));
+                const m = new mod.Map({container: el, renderer, center: [0, 0], zoom: 4, pitch: 60, attributionControl: false, fadeDuration: 0, style: {version: 8,
+                    sources: {p: {type: 'geojson', data: {type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: [0, 0]}}}},
+                    layers: [{id: 's', type: 'symbol', source: 'p', layout: kinds[kind], paint: {'text-color': '#f00', 'icon-translate': [0, 140]}}]}});
+                m.addImage('w', {width: 60, height: 24, data: new Uint8Array(60 * 24 * 4).fill(255)});
+                const idle = () => new Promise((ok, no) => { m.once('idle', ok); setTimeout(() => no(Error('no idle')), 30000); });
+                const middle = async () => {
+                    const b = await createImageBitmap(await m.toBlob()), c = Object.assign(document.createElement('canvas'), {width: b.width, height: b.height}).getContext('2d');
+                    c.drawImage(b, 0, 0);
+                    const d = c.getImageData(0, 0, b.width, b.height).data;
+                    let x0 = 1e9, y0 = 1e9, x1 = -1, y1 = -1;
+                    for (let i = 0; i < d.length; i += 4) if (d[i + 3] > 128) { const x = i / 4 % b.width, y = Math.floor(i / 4 / b.width); x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+                    return [(x0 + x1 + 1) / 2 * 600 / b.width, (y0 + y1 + 1) / 2 * 500 / b.height];
+                };
+                const ask = async p => (await m.queryRenderedFeatures(p, {layers: ['s']})).length;
+                try {
+                    await idle();
+                    const at60 = await middle(), rest = await ask(at60);
+                    let next = idle(); m.jumpTo({pitch: 30}); await next;
+                    const at30 = await middle();
+                    next = idle(); m.jumpTo({pitch: 60});
+                    const [there, before] = await Promise.all([ask(at60), ask(at30)]);
+                    await next;
+                    out[`${renderer} ${kind}`] = {rest, there, before, moved: Math.round(at30[1] - at60[1])};
+                } catch (e) { out[`${renderer} ${kind}`] = {error: e.message}; }
+                m.remove(); el.remove();
+            }
+            return out;
+        });
+        check('[compat] while the map tilts, a query finds text on the ground and an icon with a translate where they are drawn, with both renderers (#5858)',
+            Object.values(tiltQuery).length === 4 && Object.values(tiltQuery).every(r => r.rest === 1 && r.there === 1 && r.before === 0 && r.moved > 25), JSON.stringify(tiltQuery));
         // The array that the compat queryRenderedFeatures returns at once has the features of a symbol layer of a GeoJSON
         // source from the answer of the engine, which knows placement: of 384 labels with text-padding 20 it has the 75 or
         // so that are shown and not the others, and a map-aligned icon of 60 pixels on the globe at pitch 30 is found at

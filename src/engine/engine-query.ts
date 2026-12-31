@@ -9,10 +9,11 @@
 // same short name in every file (scripts/private-names.mjs). They answer from tile data, independent of what is drawn.
 import {EXTENT, GEOJSON_PREFIX, clamp, latFromMerc, lngFromMerc, type TileID} from '../geo/geo.ts';
 import {compileFilter, own as ownProperty, pickImage, textOf, type Feature} from '../style/expr.ts';
-import {overlaps} from '../tiles/tile.ts';
+import {overlaps, type LabelSrc} from '../tiles/tile.ts';
 import {isGeometrySource, screenTranslate, tileURL, type CompiledLayer, type SourceInfo} from '../style/style.ts';
 import {VARIANT} from '../style/markers.ts';
-import {boxAround, eastAngle, flatSize, groundSteps, liftOf, padBy, stretchAt} from '../labels/placement.ts';
+import {boxAround, CollisionGrid, eastAngle, flatSize, groundSteps, liftOf, padBy, placeLabels, stretchAt, type Placed} from '../labels/placement.ts';
+import type {Shaped} from '../labels/text.ts';
 import {boxOf, circleCenters, circleRadius, circleTouches, featureKey, fromWorld, moveReach, movedCenter, pitchedCircles, queryTile, setReach, shiftBox, tileShift, tilesUnderBox, typed, type FoundFeature, type QueriedFeature, type TileQuery} from '../tiles/query.ts';
 import {buildingDepth, groundBehind, inTile, place} from '../tiles/query-buildings.ts';
 import type {Command} from './engine.ts';
@@ -147,7 +148,7 @@ export async function queryRendered(this: any, c: Extract<Command, {type: 'query
             // text has one too: its features are still tested with `underIcon`, so that a line whose label is hidden is not found along its geometry, #1916.)
             let reach = L?.type === 'symbol' ? iconReach.call(this, L, c.box, r) : null;
             if (reach) {
-                const texts = labelBoxes.call(this, L.id);
+                const texts = labelBoxes.call(this, L, c.box);
                 radii.set(s.layer, r), shown.set(s.layer, texts);
                 // (A label with a box in the rectangle names its feature, as it does in MapLibre GL JS, and the tile gives that
                 // feature whether or not its geometry is near.)
@@ -317,22 +318,66 @@ function circleTouchesRect(b: number[], box: number[]) {
 }
 
 /**
- * The collision boxes of the shown labels of a layer, in pixels of the screen, as MapLibre GL JS queries its collision
- * boxes: the box of the text (or of each circle of text along a line) and the box of the icon (`icon`), as placement
- * made them (`Placed.boxes`, `Placed.iconBox`), with `text-padding`, `icon-padding`, `icon-text-fit`, the translate
- * properties and the perspective. Between two placements each box moves with the point of its label, as the label
- * does. `x`, `y`: the point of the label on the screen now; `of`: its feature (see `labelOf`); `line`: a label along a line.
+ * The collision boxes of the shown labels of the symbol layer `L`, in pixels of the screen, for a question about the rectangle `q`: the
+ * box of the text (or of each circle of text along a line) and the box of the icon (`icon`), with `text-padding`, `icon-padding`,
+ * `icon-text-fit`, the translate properties and the perspective. They are the boxes that a placement at the camera of the question
+ * makes (`boxesNow`), so they are where the labels are drawn while the map moves (#5858); at rest they are those of the last placement.
+ * MapLibre GL JS asks the boxes of its last placement, at their places on the screen of that placement. A label far from `q`, or one
+ * that has no place at this camera, keeps the boxes of its placement, moved with its point.
+ * `x`, `y`: the point of the label on the screen now; `of`: its feature (see `labelOf`); `line`: a label along a line.
  */
-function labelBoxes(this: any, layer: string) {
-    const out: Shown[] = [], at: [number, number, number] = [0, 0, 0];
+export function labelBoxes(this: any, L: CompiledLayer, q: number[]) {
+    const out: Shown[] = [], all: [Placed, number, number][] = [], at: [number, number, number] = [0, 0, 0], tiles = new Map<TileID, Map<LabelSrc, Placed>>(), now = new Map<Placed, Placed>();
+    // (At the camera of the last placement, when no other is due, the boxes of that placement are those of the question.)
+    const still = !this.placeDirty && !this.placeJob && this.tr.cameraKey(this.exaggeration) === this.lastCamera;
     for (const [key, {placed: p, target}] of this.labels) {
-        if (!target || !key.startsWith(layer + '|')) continue;
-        const [x, y] = this.tr.projectTile(p.tile, p.src.x, p.src.y, liftOf(this.tr, p.tile, p.src), at), dx = x - p.ax, dy = y - p.ay, of = labelOf(p), line = p.src.angle !== null;
-        const move = (b: number[]) => b.length > 4 ? [b[0] + dx, b[1] + dy, b[2] + dx, b[3] + dy, b[4]] : [b[0] + dx, b[1] + dy, b[2] + dx, b[3] + dy];
-        if (p.shaped) for (const b of p.boxes ?? []) out.push({x, y, line, text: p.src.text, of, box: move(b)});
-        if (p.iconBox) out.push({x, y, line, icon: true, of, box: move(p.iconBox), m: [(p.tile.x + p.src.x / EXTENT) / 2 ** p.tile.z, (p.tile.y + p.src.y / EXTENT) / 2 ** p.tile.z]});
+        if (!target || !key.startsWith(L.id + '|')) continue;
+        const [x, y] = this.tr.projectTile(p.tile, p.src.x, p.src.y, liftOf(this.tr, p.tile, p.src), at);
+        all.push([p, x, y]);
+        if (still) continue;
+        // (A label is near when `q` is within twice the farthest reach of its boxes from its point, and 32 pixels: a label does not
+        // grow more between two placements. To place a label again takes about 10 µs, and a hover asks for each move of the pointer.)
+        let far = 32;
+        for (const b of [...p.boxes ?? [], p.iconBox ?? []]) for (let i = 0; i < b.length; i++) if (i < 4) far = Math.max(far, 32 + 2 * Math.abs(b[i] - (i % 2 ? p.ay : p.ax)));
+        if (x < q[0] - far || x > q[2] + far || y < q[1] - far || y > q[3] + far) continue;
+        if (!tiles.has(p.tile)) tiles.set(p.tile, new Map());
+        tiles.get(p.tile)!.set(p.src, p);
+    }
+    for (const [id, list] of tiles) boxesNow.call(this, L, id, list, now);
+    for (const [p, x, y] of all) {
+        const of = labelOf(p), line = p.src.angle !== null, n = now.get(p), dx = x - p.ax, dy = y - p.ay;
+        const move = (b: number[]) => dx || dy ? b.map((v, i) => i > 3 ? v : v + (i % 2 ? dy : dx)) : b;
+        if (p.shaped) for (const box of n?.boxes ?? p.boxes?.map(move) ?? []) out.push({x, y, line, text: p.src.text, of, box});
+        if (p.iconBox) out.push({x, y, line, icon: true, of, box: n?.iconBox ?? move(p.iconBox), m: [(p.tile.x + p.src.x / EXTENT) / 2 ** p.tile.z, (p.tile.y + p.src.y / EXTENT) / 2 ** p.tile.z]});
     }
     return out;
+}
+
+/** A grid in which no label is in the way of another. */
+class NoGrid extends CollisionGrid { hitsBox() { return false; } insertBox() {} }
+
+/**
+ * Places the shown labels `list` of the tile `id` of the layer `L` again, at the camera of the question: each alone, with the text and the
+ * anchor that it shows. The result goes into `out`, by the label of the last placement. Nothing is drawn, and the glyph atlas does not change.
+ */
+function boxesNow(this: any, L: CompiledLayer, id: TileID, list: Map<LabelSrc, Placed>, out: Map<Placed, Placed>) {
+    const tr = this.tr, gl = this.tiles.get(L.source + '|' + id.key)?.gl;
+    // (The layers of a unit have the boxes of its lowest layer: see `inUnits` of placement.ts. A filter that reads the camera has chosen already.)
+    const lead: CompiledLayer = Object.create(this.layers.find((l: CompiledLayer) => l.type === 'symbol' && l.group === L.group) ?? L, {camera: {value: false}});
+    const of = new Map<LabelSrc, Placed>();
+    for (const [l, p] of list) {
+        // (An icon that is fitted to text that has no room has its box from that text.)
+        if (l.text && !p.shaped && l.icon && l.icon.fit !== 'none') continue;
+        of.set(l.writing ? {...l, writing: p.shaped?.columns ? [1] : undefined} : l, p);
+    }
+    let p!: Placed;
+    const shape = () => p.shaped as Shaped;
+    const items = [{id, scale: tr.tileScale(id.z), clip: [-Infinity, -Infinity, Infinity, Infinity], tile: {labels: {[lead.id]: [...of.keys()]}, z: gl?.z, cut: gl?.cut}}] as unknown as Parameters<typeof placeLabels>[1];
+    // (`before` gives a function that is called before each label.)
+    for (const n of placeLabels(tr, items, [lead], {measures: NaN, shape, vertical: shape}, new NoGrid(), this.icon, () => (_, l) => { if (l) p = of.get(l)!; }, () => p.anchor)) {
+        const was = of.get(n.src)!;
+        if (n.anchor === was.anchor) out.set(was, n);
+    }
 }
 
 /** Whether the icons of a layer lie on the ground for the query: `text-pitch-alignment` is `map`, or `auto` with `text-rotation-alignment` `map`. */

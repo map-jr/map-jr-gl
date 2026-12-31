@@ -286,8 +286,8 @@ const hoistImports = {
  * map beside it (`<file>.map`) and a last line that names the map. A browser fetches the map only when its developer
  * tools are open.
  */
-const run = (options, define = {__WORKER_SRC__: '""'}, plugins = []) => build({
-    configFile: false, logLevel: 'warn', define: {__DEV__: 'false', __VERSION__: JSON.stringify(pkg.version), __MAPLIBRE_VERSION__: JSON.stringify(maplibreVersion), ...define}, plugins: [errorCodes, specNamesPlugin, shaders, glConstants, privates, noPreload, keepEnv, hoistImports, ...plugins],
+const run = (options, define = {__WORKER_SRC__: '""'}, plugins = [], names = privates) => build({
+    configFile: false, logLevel: 'warn', define: {__DEV__: 'false', __VERSION__: JSON.stringify(pkg.version), __MAPLIBRE_VERSION__: JSON.stringify(maplibreVersion), ...define}, plugins: [errorCodes, specNamesPlugin, shaders, glConstants, names, noPreload, keepEnv, hoistImports, ...plugins],
     build: {target: 'es2022', minify: true, sourcemap: true, emptyOutDir: false, outDir: 'dist', copyPublicDir: false, reportCompressedSize: false, modulePreload: false, ...options},
 });
 
@@ -498,7 +498,7 @@ const serverDrops = {
     'geojson.ts': {ClusterIndex: ['expansionZoom']},
 };
 const browserOnly = () => {
-    const dropped = new Map(), short = privateNames();
+    const dropped = new Map();
     const walk = (node, fn) => {
         if (!node || typeof node.type !== 'string') return;
         fn(node);
@@ -526,7 +526,7 @@ const browserOnly = () => {
             const methods = new Map(), files = new Map();
             for (const [file, classes] of Object.entries(serverDrops)) for (const name of Object.values(classes).flat()) {
                 if (!dropped.has(name)) throw new Error(`build.mjs: src/${file} has no method "${name}" to leave out of the server renderer.`);
-                for (const built of new Set([name, short.get(name) ?? name])) methods.set(built, {name, private: dropped.get(name)});
+                methods.set(name, {name, private: dropped.get(name)});
                 files.set(name, file);
             }
             for (const chunk of Object.values(bundle)) for (const name of chunk.type === 'chunk' ? removedReads(chunk.code, methods) : []) {
@@ -535,7 +535,10 @@ const browserOnly = () => {
         },
     };
 };
-await run(esm({server: 'src/server.ts'}, {codeSplitting: false}), undefined, [contourOnly, allInOne, globalNames, browserOnly()]);
+// (server.js keeps the names of src/ for the methods that it leaves out: a short name can be the name of another member
+// too, and the check above would take a read of that member for a read of the method, #5971.)
+const serverNames = shortenPrivateNames(undefined, undefined, Object.values(serverDrops).flatMap(classes => Object.values(classes).flat()));
+await run(esm({server: 'src/server.ts'}, {codeSplitting: false}), undefined, [contourOnly, allInOne, globalNames, browserOnly()], serverNames);
 
 // The name, the version and the licence go in the first line of each built file that package.json names. The chunks
 // that these files share do not get the line, because each line counts against the size budgets. (The minifier of
