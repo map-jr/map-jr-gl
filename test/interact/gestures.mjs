@@ -224,9 +224,7 @@ export default async function gestures({page, mode}) {
     const handlers = {
         'a pinch that pans fires movestart before dragstart, and drag after move': {at: 'all', cam: [3.638, 2.554, 33.091, -27.502, 0], events: 'movestart dragstart zoomstart rotatestart dragend zoomend rotateend moveend', drags: true},
         'a tilt fires no drag event': {at: 'up', cam: [2.5, 10, 30, 0, 36], events: 'movestart pitchstart pitchend moveend', drags: false},
-        // (The first two steps, before the pinch is told from a tilt, are applied as one step here, about where the fingers are then: in
-        // MapLibre GL JS the center is 7.873, 29.989, which is one pixel away.)
-        'with dragPan off, a pinch zooms and turns, and does not pan (#5920)': {at: 'all', off: 'dragPan', cam: [3.638, 7.93, 29.95, -27.502, 0], events: 'movestart zoomstart rotatestart zoomend rotateend moveend', drags: false},
+        'with dragPan off, a pinch zooms and turns, and does not pan (#5920)': {at: 'all', off: 'dragPan', cam: [3.638, 7.873, 29.989, -27.502, 0], events: 'movestart zoomstart rotatestart zoomend rotateend moveend', drags: false},
         'with touchZoomRotate off, two fingers pan': {at: 'all', off: 'touchZoomRotate', cam: [2.5, 2.542, 35.028, 0, 0], events: 'movestart dragstart dragend moveend', drags: true},
         'touchZoomRotate.disable() during a pinch ends the zoom, and the pan goes on (#5921)': {at: 'all', off: 'touchZoomRotate', from: 7, cam: [3.178, 3.008, 33.952, 0, 0], events: 'movestart dragstart zoomstart zoomend dragend moveend', drags: true},
         'the zoom also ends once when the last step of the zoom and the next move come in one frame (#5921)': {at: 'all', off: 'touchZoomRotate', from: 7, quick: true, cam: [3.178, 3.008, 33.952, 0, 0], events: 'movestart dragstart zoomstart zoomend dragend moveend', drags: true},
