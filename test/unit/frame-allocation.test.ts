@@ -4,6 +4,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {EXTENT, type TileID} from '../../src/geo/geo.ts';
 import {EngineTransform as Transform} from '../../src/geo/engine-transform.ts';
+import * as globe from '../../src/geo/globe.ts';
 import {cellRanges, clipIn, sidesOf} from '../../src/engine/gl.ts';
 import {CELL, CELL_HEAD} from '../../src/tiles/tile.ts';
 import {CollisionGrid} from '../../src/labels/placement.ts';
@@ -58,5 +59,27 @@ test('projectPoints: gives the numbers of projectTile, to the last bit, and make
         tr.projectPoints(id, xy, 4, out, meters);
         assert.deepEqual([...out], expected, `${name}, ${meters}`);
         assert.equal(single, tr.heightAt ? 4 : 0, name);
+    }
+});
+
+test('projectPoints and groundCorners: on the globe, all points of a call go through the sphere in one step, to the places of projectTile (#5872)', () => {
+    const id = tile(3, 4, 3), xy = Float64Array.from([0, 0, 4096, 17.25, -300.5, 5000, 2048, 2048, 8192, 8000]), out = new Float64Array(15);
+    for (const [name, globeStops, one, heightAt] of [['globe', [0, 1], 0], ['with 3D terrain', [0, 1], 0, (x: number, y: number) => 3000 * (x + y)], ['a mix with Mercator', [2, 1, 4, 0], 5]] as const) for (const meters of [undefined, 500]) {
+        const tr = new Transform(); tr.width = 800; tr.height = 600; tr.globe = globe; tr.globeStops = [...globeStops]; tr.set([10, 40], 3, 20, 50); tr.heightAt = heightAt;
+        const expected = [0, 1, 2, 3, 4].flatMap(i => tr.projectTile(id, xy[i * 2], xy[i * 2 + 1], meters));
+        let single = 0;
+        const project = tr.projectTile.bind(tr);
+        tr.projectTile = (...a: Parameters<typeof project>) => { single++; return project(...a); };
+        tr.projectPoints(id, xy, 5, out, meters);
+        expected.forEach((v, i) => assert.ok(Math.abs(out[i] - v) < 1e-9, `${name}, ${meters}: ${out[i]} is not ${v}`));
+        assert.equal(single, one, name);
+        // (The corners: the fourth number of each is the side of the horizon times the distance.)
+        const icon = {merc: [0.52, 0.4, 1e-4, 2e-5, -2e-5, 1e-4, 0.52, 0.4], w: 20, h: 10}, p = {tile: id, src: {x: (0.52 * 8 - 4) * EXTENT, y: (0.4 * 8 - 3) * EXTENT}, depth: 900, icon};
+        const flat = {translatedTile: () => null, liftOf: () => meters, flatSize: () => 1, groundBorder: () => [0, 0]} as unknown as Parameters<typeof globe.groundCorners>[4];
+        const c = globe.groundCorners(tr, p as unknown as Parameters<typeof globe.groundCorners>[1], 900, undefined, flat), {horizon} = globe.frame(tr);
+        for (let i = 0; i < 4; i++) {
+            const x = i & 1 ? 10 : -10, y = i & 2 ? 5 : -5, mx = 0.52 + x * 1e-4 - y * 2e-5, my = 0.4 + x * 2e-5 + y * 1e-4, q = project(id, (mx * 8 - 4) * EXTENT, (my * 8 - 3) * EXTENT, meters ?? heightAt?.(0.52, 0.4));
+            [...q, Math.min(globe.side(tr, mx, my, horizon), 0.5) * q[2]].forEach((v, k) => assert.ok(Math.abs(c[i * 4 + k] - v) < 1e-9, `${name}, corner ${i}: ${c[i * 4 + k]} is not ${v}`));
+        }
     }
 });

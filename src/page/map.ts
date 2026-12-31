@@ -510,7 +510,7 @@ export class Map {
     private streams(frames: number[]) { return frames.length === 15 && this.geoFrame - frames[0] < 17 && this.geoFrame - frames[14] < 2; }
     /** New data of a GeoJSON source before `load`, or with `seq`, other live data that goes to the engine with that number. */
     private geoSet(id: string, seq?: number) {
-        if (this.isLoaded) return;
+        if (this.isLoaded) return undefined;
         if (!this.geoSets) {
             this.geoSets = new globalThis.Map();
             const count = () => { this.geoFrame++; if (!this.isLoaded && !this.removed) requestAnimationFrame(count); };
@@ -521,6 +521,7 @@ export class Map {
         if (g.frames.at(-1) !== this.geoFrame && g.frames.push(this.geoFrame) > 15) g.frames.shift();
         g.from = this.streams(g.frames) ? g.from ?? seq ?? Infinity : undefined;
         if (seq) g.seq = seq;
+        return g;
     }
     /**
      * Whether `load` waits for newer data than that of a report. It waits for all the data that the page has set, except that of a source that streams:
@@ -1133,7 +1134,7 @@ export class Map {
         // (A command that changes or reads the images goes after the updates of this task. A repaint does not wait.)
         if (c.type === 'style' || c.type === 'templates' || c.type === 'removeImage' || c.type === 'snapshot' || c.type === 'image' && !c.update) this.sendUpdates();
         if (!QUIET.test(c.type)) { this.flushRelease(); this.drawnAll = false; if (c.type !== 'stop') this.awaitingRest = false; if (c.type === 'jump' && !this.jumpDirty) { this.jumpDirty = true; this.jumpFrame = false; requestAnimationFrame(() => { this.jumpFrame = true; this.jumpEnd(); }); setTimeout(() => this.jumpEnd(true), 250); }
-        if ((c.type === 'jump' || c.type === 'geojson') && (this.tilesLoaded || this.onlyJumps)) { this.onlyJumps = true; if (c.type === 'geojson') { this.tilesLoaded = false; this.dataSeq = this.seq + 1; } } else this.tilesLoaded = this.onlyJumps = false; (c as {seq?: number}).seq = ++this.seq; if (live) this.geoSeq = this.seq; else if (!passing) this.nonJumpSeq = this.seq; if (/^(wheel|pan|fling|zoom|rotate)$/.test(c.type)) this.inputSeq = this.seq; }
+        if ((c.type === 'jump' || c.type === 'geojson') && (this.tilesLoaded || this.onlyJumps)) { this.onlyJumps = true; if (c.type === 'geojson') { this.tilesLoaded = false; this.dataSeq = this.seq + 1; } } else if (c.type !== 'stop') this.tilesLoaded = this.onlyJumps = false; (c as {seq?: number}).seq = ++this.seq; if (live) this.geoSeq = this.seq; else if (!passing) this.nonJumpSeq = this.seq; if (/^(wheel|pan|fling|zoom|rotate)$/.test(c.type)) this.inputSeq = this.seq; }
         if (c.type === 'wheel') this.wheels.push(c); else if (/^(ease|zoom|stop)$/.test(c.type) || c.type === 'jump' && !c.on && !c.fov && c.wheel === undefined) this.wheels = [];
         else if (c.type === 'jump' && c.wheel !== undefined) {
             // (A copy: the queue can still have the turn itself, and the new engine adds the step to that one.)
@@ -1154,7 +1155,12 @@ export class Map {
         if (!this.isLoaded && c.type !== 'geojson' && isLive(c)) {
             const key = `${c.type}|${c.type === 'image' ? c.name : c.source}|`, {seq} = c as {seq?: number};
             // (A removal of all the state of a source changes that of each feature. It also has the states that the page set after it.)
-            for (const k of c.type !== 'featureState' ? [key] : [...c.replace ? [...this.geoSets?.keys() ?? []].filter(k => k.startsWith(key)) : [], ...Object.keys(c.states).map(k => key + k)]) this.geoSet(k, seq);
+            for (const k of c.type !== 'featureState' ? [key] : [...c.replace ? [...this.geoSets?.keys() ?? []].filter(k => k.startsWith(key)) : [], ...Object.keys(c.states).map(k => key + k)]) {
+                const g = this.geoSet(k, seq)!;
+                // (The features of a source that do not stream count together too: a page that sets the state of another one in each frame streams them,
+                // and `load` then waits for those from before that stream, #5891.)
+                if (g.from === undefined && this.geoSet(key, seq)!.from !== undefined) g.seq = 0;
+            }
         }
         if (!this.ready) this.queue.push([c, transfer]); else if (this.batched) this.batched.push(c.type === 'ease' ? {...c, at: Date.now()} : c); else this.deliver(c, transfer);
     }
@@ -1323,10 +1329,12 @@ export class Map {
             this.atRest = undefined;
             if (!still && this.loud(e)) {
                 // (An ease during a drag that goes on after the release continues the movement: the release has fired the `moveend` of the drag, #2469.)
-                if (!this.moving && !this.easedDuringDrag) this.fire('movestart');
+                // (The movement and its axes begin before their start events: a listener that calls `stop()` ends them, #5922.)
+                const starts = !this.moving && !this.easedDuringDrag;
                 this.moving = true;
+                if (starts) this.fire('movestart');
                 // (As in MapLibre GL JS, the start of each axis comes before the first `move`, #2601.)
-                for (const [moves, on, type] of axes) if (moves && !this[on]) this.fire(type + 'start');
+                for (const [moves, on, type] of axes) if (moves && !this[on]) { this[on] = true; this.fire(type + 'start'); }
                 this.fire('move');
                 if (this.dragMove && (e.seq ?? this.dragSeq) >= this.dragSeq) { const ev = this.dragMove; this.dragMove = undefined; this.fire('drag', {originalEvent: ev}); }
                 for (const [moves, on, type] of axes) if (moves) { this[on] = true; this.fire(type); }
@@ -1851,9 +1859,9 @@ export class Map {
         // (As in MapLibre GL JS, `easeTo` does not read `elevation`, also when it jumps.)
         if (duration <= 0 && around) {
             // The jump keeps the point under `around` where it is, as the engine does at the end of an animation.
-            const to = Object.assign(new Transform(), this.tr, padding && {padding}), anchor = this.tr.unproject(around[0], around[1]);
+            const to = Object.assign(new Transform(), this.tr, padding && {padding});
             to.set(center, zoom, bearing, pitch, roll);
-            to.setLocationAt(anchor[0], anchor[1], around[0], around[1]);
+            to.setLocationAt(...this.tr.hold(...around, to));
             return this.jumpTo({...o, center: [to.lng, to.lat], elevation: undefined});
         }
         // (A jump of `follow` has no center, which would end the follow: the follow puts the center on the point; #4586.)
@@ -3973,9 +3981,11 @@ export class Map {
                 box = null;
                 b.el.remove();
                 if (e.type !== 'pointerup' || Math.abs(at.x - b.x) < 4 || Math.abs(at.y - b.y) < 4) { this.fire('boxzoomcancel', {originalEvent: e}); return; }
-                const bounds = new LngLatBounds(this.unproject(b), this.unproject(at)).extend(this.unproject({x: b.x, y: at.y})).extend(this.unproject({x: at.x, y: b.y}));
-                // (An ease, as in MapLibre GL JS, also in the compat entry, whose fitBounds flies.)
-                this.actOn(e, () => this.easeTo({...this.cameraForBounds(bounds), duration: 300}));
+                // (As in MapLibre GL JS, the fit is of the two places where the drag began and ended, at the bearing of the map (#5977),
+                // and an ease, also in the compat entry, whose fitBounds flies.)
+                const p = this.unproject(b), bounds = new LngLatBounds(p, p).extend(this.unproject(at)), camera = this.cameraForBounds(bounds, {bearing: this.tr.bearing});
+                bounds.extend(this.unproject({x: b.x, y: at.y})).extend(this.unproject({x: at.x, y: b.y}));
+                this.actOn(e, () => this.easeTo({...camera, duration: 300}));
                 this.fire('boxzoomend', {originalEvent: e, boxZoomBounds: bounds});
                 return;
             }

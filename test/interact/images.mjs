@@ -184,6 +184,41 @@ export default async function images({page, mode}) {
     }, mode).catch(e => ({error: String(e)}));
     check(`[${mode}] a second addImage with an existing name replaces the image, calls onRemove of the old one and fires no error (#2234)`,
         JSON.stringify(again.log) === '["onAdd1","onRemove1","onAdd2"]' && again.errors?.length === 0 && again.red === 2, JSON.stringify(again));
+    // #5841: an image of the page takes the place of a sprite icon that the tiles have in their buffers already ("icon-allow-overlap" and
+    // "icon-ignore-placement"). The image comes after the red icon of the sprite is on the canvas, so the check does not depend on the time of a request.
+    const png = Buffer.from(await page.evaluate(() => {
+        const g = Object.assign(document.createElement('canvas'), {width: 60, height: 60}).getContext('2d');
+        g.fillStyle = '#ff0000'; g.fillRect(0, 0, 60, 60);
+        return g.canvas.toDataURL('image/png').split(',')[1];
+    }), 'base64');
+    const sheet = r => r.request().url().endsWith('.png') ? r.fulfill({contentType: 'image/png', body: png}) : r.fulfill({json: {pin: {x: 0, y: 0, width: 60, height: 60, pixelRatio: 1}}});
+    await page.route('**/test-5841/sprite*', sheet);
+    const covered = await page.evaluate(async renderer => {
+        const [mod, host] = await Promise.all([import('/dist/map-jr-gl-maplibre-compat.js'), import('/dist/map-jr-gl.js')]), out = {};
+        const style = {version: 8, sprite: `${location.origin}/test-5841/sprite`, sources: {p: {type: 'geojson', data: {type: 'Point', coordinates: [0, 0]}}},
+            layers: [{id: 'bg', type: 'background', paint: {'background-color': '#ffffff'}}, {id: 'icon', type: 'symbol', source: 'p', layout: {'icon-image': 'pin', 'icon-allow-overlap': true, 'icon-ignore-placement': true}}]};
+        const green = () => ({width: 60, height: 60, data: Uint8Array.from({length: 14400}, (_, i) => i % 4 === 1 || i % 4 === 3 ? 255 : 0)});
+        const color = async m => {
+            const bmp = await createImageBitmap(await m.toBlob()), g = Object.assign(document.createElement('canvas'), {width: 1, height: 1}).getContext('2d');
+            g.drawImage(bmp, bmp.width >> 1, bmp.height >> 1, 1, 1, 0, 0, 1, 1);
+            return Array.from(g.getImageData(0, 0, 1, 1).data.slice(0, 3)).join();
+        };
+        const until = async (m, want) => { let c = await color(m); for (let i = 0; i < 100 && c !== want; i++) { await new Promise(r => setTimeout(r, 100)); c = await color(m); } return c; };
+        const compat = el => new mod.Map({container: el, renderer, attributionControl: false, center: [0, 0], zoom: 1, style});
+        const description = {style, renderer, initialView: {center: [0, 0], zoom: 1}};
+        for (const [name, make, act] of [
+            ['addImage', compat, m => { m.addImage('pin', green()); }],
+            ['removeImage, addImage', compat, m => { m.removeImage('pin'); m.addImage('pin', green()); }],
+            ['images of update()', el => host.createMap(el, description), m => { m.update({...description, images: {pin: green()}}); }],
+        ]) {
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:200px;height:200px'})), m = make(el);
+            try { const before = await until(m, '255,0,0'); act(m); out[name] = `${before} > ${await until(m, '0,255,0')}`; } finally { (m.destroy ?? m.remove).call(m); el.remove(); }
+        }
+        return out;
+    }, mode).catch(e => ({error: String(e)}));
+    await page.unroute('**/test-5841/sprite*', sheet);
+    check(`[${mode}] an image of the page takes the place of a sprite icon that is drawn: addImage, removeImage and then addImage, and images of update() (#5841)`,
+        Object.keys(covered).length === 3 && Object.values(covered).every(v => v === '255,0,0 > 0,255,0'), JSON.stringify(covered));
     // #3654: an image that finds no free place makes the map place its images again in a larger texture (#27). An icon of
     // a layer with "icon-allow-overlap" shows its own image from the first frame after that, not the part of the texture
     // where its image was before (for a tenth of a second after the first `idle`). The magenta icon covers the center;

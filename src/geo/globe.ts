@@ -117,6 +117,22 @@ export function toScreen(tr: Transform, mx: number, my: number, metres: number, 
     return [(x / w + 1) / 2 * tr.width, (1 - y / w) / 2 * tr.height, w];
 }
 
+/**
+ * `projectPoints` of the engine on a map that is all globe: `toScreen` of the first `count` points of `xy` in the tile `id`, at the height
+ * `metres` or on the ground. With the plane `hz` of the horizon, the side of each point times w follows, as in `groundCorners`. A frame calls it for each label
+ * on the ground (`groundFrame` of placement.ts), so it makes no arrays (#5872).
+ */
+export function points(tr: Transform, id: TileID, xy: Float64Array, count: number, out: Float64Array, metres?: number, hz?: number[]) {
+    const {m} = frame(tr), {width, height} = tr, n = 2 ** id.z;
+    for (let i = 0, o = 0; i < count * 2;) {
+        const mx = (id.x + xy[i++] / EXTENT) / n, my = (id.y + xy[i++] / EXTENT) / n, k = 1 + (metres ?? (tr.heightAt ? tr.heightAt(mx, my) : tr.ground)) / EARTH;
+        const a = (mx - 0.5) * 2 * PI, e = Math.exp(PI - my * 2 * PI), q = e * e + 1, c = 2 * e / q * k;
+        const x = Math.sin(a) * c, y = (q - 2) / q * k, z = Math.cos(a) * c, w = m[3] * x + m[7] * y + m[11] * z + m[15];
+        out[o++] = ((m[0] * x + m[4] * y + m[8] * z + m[12]) / w + 1) / 2 * width; out[o++] = (1 - (m[1] * x + m[5] * y + m[9] * z + m[13]) / w) / 2 * height; out[o++] = w;
+        if (hz) out[o++] = Math.min((x * hz[0] + y * hz[1] + z * hz[2]) / k + hz[3], 0.5) * w;
+    }
+}
+
 /** The side of the horizon of a Mercator position, in radii: negative where the horizon hides it. */
 export function side(tr: Transform, mx: number, my: number, h = frame(tr).horizon): number {
     return dot(sphere(mx, my), h) + h[3];
@@ -981,6 +997,8 @@ export function landUnder(tr: Transform): boolean {
     return true;
 }
 
+/** The corners that `groundCorners` projects, in tile units. */
+const CORNERS = new Float64Array(8);
 /**
  * The corners of the icon of the placed label `p` on the ground of the globe, whose anchor is now at the distance
  * `depth`: x, y on the screen, w (the distance from the camera) and the side of the horizon times w, for the top left,
@@ -990,22 +1008,26 @@ export function landUnder(tr: Transform): boolean {
  * there, not on the screen: the cut is where it is 0 (#2575). Between placements the icon keeps its size on the ground (`flatSize`).
  * The engine passes the functions of placement.ts (`GROUND`), which this file does not import, as for `drawHalo`.
  */
-export function groundCorners(tr: EngineTransform, p: Placed, depth: number, t: unknown[] | undefined, {translatedTile, liftOf, flatSize, groundBorder}: typeof GROUND): number[] {
+export function groundCorners(tr: EngineTransform, p: Placed, depth: number, t: unknown[] | undefined, {translatedTile, liftOf, flatSize, groundBorder}: typeof GROUND): Float64Array {
     const i = p.icon!, m = i.merc!, n = 2 ** p.tile.z, ax = (p.tile.x + p.src.x / EXTENT) / n, ay = (p.tile.y + p.src.y / EXTENT) / n;
     // (As in MapLibre GL JS, `icon-translate` moves the anchor on the ground before the corners are projected: the icon
     // is at the anchor translated by `t`, the `icon-translate` of this frame, and takes the perspective there (#4653).)
     const tt = t ?? i.tt, q = tt ? translatedTile(tr, p.tile, p.src, tt) : null, tx = q ? (p.tile.x + q[0] / EXTENT) / n : ax, ty = q ? (p.tile.y + q[1] / EXTENT) / n : ay;
     // (An icon that moves with its text has no translate of its own, `i.tt`: `t` is that of the text then.)
     const di = q && i.tt && i.depth !== undefined ? tr.projectTile(p.tile, q[0], q[1], liftOf(tr, p.tile, p.src))[2] : depth, pi = i.tt && i.depth || p.depth;
-    const k = i.fixedSize ? 1 : flatSize(tr, di) / flatSize(tr, pi), cx = tx + (m[0] - m[6]) * k, cy = ty + (m[1] - m[7]) * k, out: number[] = [];
+    const k = i.fixedSize ? 1 : flatSize(tr, di) / flatSize(tr, pi), cx = tx + (m[0] - m[6]) * k, cy = ty + (m[1] - m[7]) * k, out = i.corners ??= new Float64Array(16);
     // (The corners take the height of the anchor, as the points of `groundFrame` do.)
     const h = liftOf(tr, p.tile, p.src) ?? tr.heightAt?.(ax, ay), hz = tr.globe!.frame(tr).horizon, side = tr.globe!.side;
     // (A plain icon has a border of one pixel of the image on each side, as in MapLibre GL JS: see `groundBorder`.)
     const [ex, ey] = groundBorder(i), w = i.w * (1 + 2 * ex), hh = i.h * (1 + 2 * ey);
     for (let c = 0; c < 4; c++) {
-        const x = (c & 1 ? w : -w) / 2 * k, y = (c & 2 ? hh : -hh) / 2 * k, mx = cx + x * m[2] + y * m[4], my = cy + x * m[3] + y * m[5];
-        const [sx, sy, cw] = tr.projectTile(p.tile, (mx * n - p.tile.x) * EXTENT, (my * n - p.tile.y) * EXTENT, h);
-        out.push(sx, sy, cw, Math.min(side(tr, mx, my, hz), 0.5) * cw);
+        const x = (c & 1 ? w : -w) / 2 * k, y = (c & 2 ? hh : -hh) / 2 * k;
+        CORNERS[c * 2] = ((cx + x * m[2] + y * m[4]) * n - p.tile.x) * EXTENT; CORNERS[c * 2 + 1] = ((cy + x * m[3] + y * m[5]) * n - p.tile.y) * EXTENT;
+    }
+    if (tr.globeness === 1 && !tr.globe!.stretch) points(tr, p.tile, CORNERS, 4, out, h, hz);
+    else for (let c = 0; c < 4; c++) {
+        const x = CORNERS[c * 2], y = CORNERS[c * 2 + 1], [sx, sy, cw] = tr.projectTile(p.tile, x, y, h);
+        out[c * 4] = sx; out[c * 4 + 1] = sy; out[c * 4 + 2] = cw; out[c * 4 + 3] = Math.min(side(tr, (p.tile.x + x / EXTENT) / n, (p.tile.y + y / EXTENT) / n, hz), 0.5) * cw;
     }
     return out;
 }
