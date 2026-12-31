@@ -691,7 +691,11 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
         const max = o.fitMaxZoom ?? (o as FirstViewOptionsBase).maxZoom ?? 22, fit = fitBounds(o.bounds, o.padding, o.width, o.height, max, f.padding, o.bearing ?? 0);
         tr.set(fit.center, fit.zoom, o.bearing ?? 0, pitch, o.roll ?? 0);
         // On the globe the fit goes on there, as `cameraForBounds` of the map does (`fit` of globe.ts).
-        if (tr.globe) { const g = tr.globe.fit(tr, box(o.bounds), fit, [], sides(o.padding).map((v, i) => v + sides(f.padding ?? 0)[i]), max, o.bearing ?? 0); tr.set(g.center, g.zoom, o.bearing ?? 0, pitch, o.roll ?? 0); }
+        if (tr.globe) {
+            const pad = sides(o.padding), own = sides(f.padding ?? 0);
+            const g = tr.globe.fit(Object.assign(new Transform(), tr, {padding: own}), box(o.bounds), fit, pad.map((v, i) => v + own[i]), pad, max, o.bearing ?? 0);
+            tr.set(g.center, g.zoom, o.bearing ?? 0, pitch, o.roll ?? 0);
+        }
     }
     else tr.set(o.center!, o.zoom!, o.bearing ?? 0, pitch, o.roll ?? 0);
     // The map keeps its first camera inside `maxBounds` as if it had no padding, and then again with the padding, which
