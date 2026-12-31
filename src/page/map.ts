@@ -4063,8 +4063,9 @@ export class Map {
         // MapLibre GL JS reads them: after the pointer events of the same input (the next task), a touch pointer that is
         // more than they count ends as they say: with `pointerup` after a `touchend`, else with `pointercancel` (#5960). When each touch that they list has a pointer of that id (WebKit uses
         // the touch identifier as pointer id), the pointers that they do not list end; otherwise the oldest ones do.
+        // (With `cooperativeGestures`, a finger on a control counts too, as in `join`, #3849.)
         let onCanvas: number[] = [], lifted = false, recount: ReturnType<typeof setTimeout> | undefined;
-        const count = (e: TouchEvent) => { lifted = e.type === 'touchend'; onCanvas = [...e.touches].filter(t => t.target === el || t.target === replaced).map(t => t.identifier); recount ??= setTimeout(drop); };
+        const count = (e: TouchEvent) => { lifted = e.type === 'touchend'; onCanvas = [...e.touches].filter(t => t.target === el || t.target === replaced || this.gated && onControl(t.target)).map(t => t.identifier); recount ??= setTimeout(drop); };
         const drop = () => {
             recount = undefined;
             const ids = [...fingers], listed = onCanvas.length > 0 && onCanvas.every(id => fingers.has(id));
