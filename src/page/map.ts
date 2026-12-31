@@ -3571,9 +3571,13 @@ export class Map {
         /** The pan of the move that starts a drag. It waits until the other listeners of that `pointermove` on the canvas have run: one of them can
          * call `dragPan.disable()` (terra-draw), and MapLibre GL JS pans at the `touchmove` or `mousemove` that comes later (#5507). */
         let firstPan: (() => void) | undefined;
+        /** The `stop` of the press of the first pointer, or 0 when a wheel zoom goes on. */
+        let pressed = 0;
         const startPan = () => { const pan = firstPan; firstPan = undefined; if (!panOff && !this.removed) pan?.(); };
         /** Fires `dragstart`. As in MapLibre GL JS, `movestart` comes before it, and the camera moves (`move`) before `drag`: see `dragMove`. */
         const startDrag = (e: PointerEvent) => {
+            // (The engine has not answered the `stop` of the press yet: the movement that it stopped ends here, before that of the drag, #6001.)
+            if (this.moving && this.reported < pressed && !this.followed) { this.axesEnded = this.seq; this.halt(); }
             this.startsDrag = true;
             try {
                 if (!this.moving) { this.moving = true; this.fire('movestart', {originalEvent: e}); }
@@ -3706,6 +3710,7 @@ export class Map {
             flushPan();
             if (!this.scrollZoom.active) this.post({type: 'stop'}); // (MapLibre GL JS: a press does not end a wheel zoom, #4274)
             if (pointers.size === 1) {
+                pressed = this.scrollZoom.active ? 0 : this.seq;
                 // (As in MapLibre, a mouse button that is down makes `dragPan` active before the pointer moves.)
                 this.dragPan.active = e.pointerType === 'mouse' && !rotating && this.dragPan.isEnabled();
                 // A second tap landing soon after and near the first starts a double-tap (or tap-and-drag zoom).
