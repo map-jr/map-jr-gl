@@ -11,19 +11,23 @@ no pull requests.
 
 This entry covers the changes after 0.18.4 (the tag `v0.18.4`). It has only fixes, and it removes and renames no API.
 Update if your map uses the globe, 3D terrain or gestures of two fingers, or if you query labels. Some maps behave
-differently: two fingers pan a map that has only the pinch or only the tilt turned off, a tilt with two fingers fires no
-drag events, a fit on the globe ends at another camera, and a changed color on 3D terrain shows with no transition. Read
-these items before you update. A map downloads about as much as before, and about 1.4 KB less with the compat entry.
+differently: two fingers pan a map with the pinch, the tilt or both turned off, a pinch does not pan while `dragPan` is
+off, a tilt with two fingers fires no drag events, a fit on the globe ends at another camera, and a changed color on 3D
+terrain shows with no transition. A map at rest requests an expired tile again and again while its server fails, and
+`strict: true` throws at `removeImage` of a sprite icon. Read these items before you update. A map downloads about as
+much as before, and about 1.4 KB less with the compat entry.
 
 ### Fixed
 
-- Both entries, touch: the pan of two fingers is a drag of `dragPan`, as in MapLibre GL JS. A map with only
-  `touchZoomRotate` or only `touchPitch` turned off now pans with two fingers. To stop that, turn off `dragPan` too. With
-  `dragPan` off, a pinch no longer pans. A tilt fires no `dragstart`, `drag` and `dragend`, so listen to `pitchstart`,
-  `pitch` and `pitchend` for it. In a pinch, `movestart` comes before `dragstart`, and `drag` comes after `move`
-  ([#5974]).
-- Both entries, the globe: `fitBounds` and a map that starts with `bounds` end at the center and the zoom of MapLibre
-  GL JS, and so do `cameraForBounds` of `@map-jr/map-jr-gl/maplibre-compat` and `renderToSVG` of
+- Both entries, touch: the pan of two fingers is a drag of `dragPan`, as in MapLibre GL JS. A map with
+  `touchZoomRotate`, `touchPitch` or both turned off now pans with two fingers, and with both off they no longer zoom
+  the page. To stop the pan, turn off `dragPan` too. With `dragPan` off, a pinch no longer pans. A tilt fires no
+  `dragstart`, `drag` and `dragend`, so listen to `pitchstart`, `pitch` and `pitchend` for it. In a pinch, `movestart`
+  comes before `dragstart`, and `drag` comes after `move`. After a tilt, or after a pinch that did not pan, the first
+  finger that lifts fires `moveend`. To turn off `dragPan` or `touchZoomRotate` during a gesture leaves the other one
+  going ([#5974]).
+- Both entries, the globe: `fitBounds` and a map that starts with `bounds` end at the center and the zoom of MapLibre GL
+  JS, and so do `cameraForBounds` of `@map-jr/map-jr-gl/maplibre-compat` and `renderToSVG` of
   `@map-jr/map-jr-gl/server`. A wide box moves by many degrees of latitude, and a small one by a few pixels. The fit now
   reads `offset` and the padding of the map. `renderElement` writes the same camera into the element ([#5992], [#6022]).
 - Both entries, 3D terrain: a changed color, or another paint value, of a `background`, `fill`, `line`, `raster`,
@@ -33,8 +37,8 @@ these items before you update. A map downloads about as much as before, and abou
   loses its beginning. The zoom could end up to 0.9 levels short. A third finger that lands no longer ends the gesture
   of the first two, except with `cooperativeGestures` ([#5953], [#6020]).
 - Both entries, touch: a tap that the browser cancels no longer zooms. When Safari on iOS ends a tap with a `touchend`
-  only, the map sends `touchend` and `click`, where it sent `touchcancel` and no `click`. With `cooperativeGestures`, two
-  fingers of which one is on a control pan the map, where they zoomed out ([#5964]).
+  only, the map sends `touchend` and `click`, where it sent `touchcancel` and no `click`. With `cooperativeGestures`,
+  two fingers of which one is on a control pan the map, where they zoomed out ([#5964]).
 - Both entries, the globe: a turn of two fingers turns the globe about its center until the fingers also zoom, where it
   moved the center by up to 55 degrees. A pinch near the edge of the globe or near a pole ends where it does in MapLibre
   GL JS ([#5970], [#5976]).
@@ -51,33 +55,35 @@ these items before you update. A map downloads about as much as before, and abou
 - Both entries, queries: while a tilted map moves, a query finds a label on the ground, or an icon with
   `icon-translate`, where it is drawn. The same holds after a transition of `text-translate` or `icon-translate` has
   ended ([#5981], [#5988]).
-- Both entries, tiles: when the server answers an expired tile with an error, a map at rest requests it again after 1, 2,
-  4 seconds and so on, or after the time of `Retry-After` when that is longer. Before, it tried once and then waited for
-  the next movement, so check the load of a tile server that fails. A vector tile whose build
-  for another zoom failed is also built again, where it kept its old content ([#5972]).
+- Both entries, tiles: when the server answers an expired tile with an error, a map at rest requests it again after 1,
+  2, 4 seconds and so on, or after the time of `Retry-After` when that is longer. Before, it tried once and then waited
+  for the next movement, so check the load of a tile server that fails. A vector tile whose build for another zoom
+  failed is also built again, where it kept its old content. Of several failures of a tile in a row, only the first
+  fires an `error` event ([#5972]).
 - Both entries, a new map: `load` comes while your code sets the state of a different feature in each frame. The map can
   draw the newest states shortly after `load` ([#5987]).
-- Both entries, the box zoom: Shift and a drag on a turned map keeps the bearing, where it turned the map to the north. On
-  a tilted flat map, it ends at the center of MapLibre GL JS ([#5990]).
-- Both entries, icons: on a tilted map, a far icon with `icon-allow-overlap` is drawn also when, for example, its layer
-  reads `icon-color` from the data, so more icons show near the horizon. When the layer also has text, the text must be
-  optional or allowed to overlap ([#6009]).
-- Both entries, images: an image that you add under the name of a sprite icon always takes the place of the icon. Before,
-  a layer with `icon-allow-overlap` and `icon-ignore-placement` could keep the sprite icon ([#5999]).
+- Both entries, the box zoom: Shift and a drag on a turned map keeps the bearing, where it turned the map to the north.
+  On a tilted flat map, it ends at the center of MapLibre GL JS ([#5990]).
+- Both entries, icons: on a tilted map, a far icon with `icon-allow-overlap` is drawn also when the layer places its
+  icons with its labels, for example because `icon-color` comes from the data. So more icons show near the horizon. When
+  the layer also has text, this needs `text-optional` or `text-allow-overlap`, and text that may overlap is drawn there
+  too ([#6009]).
+- Both entries, images: an image that you add under the name of a sprite icon always takes the place of the icon.
+  Before, a layer with `icon-allow-overlap` and `icon-ignore-placement` could keep the sprite icon ([#5999]).
 - Both entries, images in text: an image beside text with a larger `font-scale` moves up to where MapLibre GL JS draws
   it. `renderToSVG` of `@map-jr/map-jr-gl/server` draws the same ([#6026]).
-- Both entries, `toBlob` with a width, a height or a pixel ratio: the picture waits at most 10 s for an image and is then
-  drawn without it. Before, it waited up to 60 s, and without end for a resolver of `setMissingStyleImageResolver` that
-  never answered ([#6006]).
-- `@map-jr/map-jr-gl/maplibre-compat`, `stop()` in a listener of a gesture: the map fires `moveend` and the end events of
-  the zoom, the turn and the tilt, as in MapLibre GL JS. Before, `isZooming()` could stay `true`. `isMoving()` is now
+- Both entries, `toBlob` with a width, a height or a pixel ratio: the picture waits at most 10 s for an image and is
+  then drawn without it. Before, an image that took up to 60 s was still in the picture. With a resolver of
+  `setMissingStyleImageResolver` of the compat entry that never answered, `toBlob` failed after 60 s ([#6006]).
+- `@map-jr/map-jr-gl/maplibre-compat`, `stop()` in a listener of a gesture: the map fires `moveend` and the end events
+  of the zoom, the turn and the tilt, as in MapLibre GL JS. Before, `isZooming()` could stay `true`. `isMoving()` is now
   `true` in a listener of `movestart`, and `isZooming()`, `isRotating()` and `isPitching()` in the start events of a
   gesture ([#5986]).
 - `@map-jr/map-jr-gl/maplibre-compat`: after a press on a map at rest, `areTilesLoaded()`, `loaded()` and
   `isSourceLoaded()` stay `true`, where they were `false` for a moment ([#6000]).
 - `@map-jr/map-jr-gl/maplibre-compat`, sprite icons: `removeImage` of a sprite icon still leaves the icon, and it now
-  warns in the development build and throws with `strict: true`. The `error` event of `updateImage` for such an icon says
-  to call `addImage` with its name ([#6016]).
+  warns in the development build and throws with `strict: true`, also when the call removes an image that you added
+  under that name. The `error` event of `updateImage` for such an icon says to call `addImage` with its name ([#6016]).
 
 [#5953]: https://github.com/map-jr/map-jr-gl/pull/5953
 [#5964]: https://github.com/map-jr/map-jr-gl/pull/5964
