@@ -4,7 +4,7 @@
 // and `buildingDepth` tests each of them on the screen.
 import {EXTENT, clamp, mercX, mercY, type Transform} from '../geo/geo.ts';
 import type {MapStates} from '../style/expr.ts';
-import {boxOf, meets, sizesOf, tileShift, touches, under, type FoundFeature, type QueriedFeature, type QuerySet, type TileQuery} from './query.ts';
+import {boxOf, meets, placeAt, sizesOf, tileShift, touches, under, type FoundFeature, type QueriedFeature, type QuerySet, type TileQuery} from './query.ts';
 
 /**
  * The ground that a building under the rectangle `box` of the screen can stand on: points in Mercator units (0 to 1)
@@ -44,7 +44,7 @@ export function groundBehind(tr: Transform, box: number[], s?: QuerySet): number
             const at = (t: number) => { const rx = t * sx, ry = d * sp + t * (sy * cp - d * sp); return [mx + (cos * rx + sin * ry) / ws, my + (cos * ry - sin * rx) / ws, ...tr.heightAt ? [] : [(up - t * down) / ppm]]; };
             const hit = up / down, t = down > 0 && hit > 0 && hit < far ? hit : far;
             // (With 3D terrain, it ends at the ground that is seen there.)
-            out.push(tr.heightAt && t < far ? tr.screenToGround(x, y) : at(t), at(0));
+            out.push(tr.heightAt && t < far ? placeAt(tr, x, y) : at(t), at(0));
         }
     }
     return out.map(([x, y, ...h]) => [x - m[0] / ws, y - m[1] / ws, ...h]);

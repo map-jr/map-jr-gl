@@ -128,7 +128,7 @@ export const shiftBox = (box: number[], move: number[] | undefined, scale: numbe
  */
 export function moveReach(tr: Transform, box: number[], s: QuerySet): number {
     const d = s.translate ? Math.hypot(...s.translate) : 0;
-    return d && tr.pitch ? d * Math.max(1, tr.perspectiveAt(...tr.screenToGround(tr.width / 2, Math.max(box[3], tr.height)))) : d;
+    return d && tr.pitch ? d * Math.max(1, tr.perspectiveAt(...placeAt(tr, tr.width / 2, Math.max(box[3], tr.height)))) : d;
 }
 
 /**
@@ -485,7 +485,7 @@ export function circleTouches(tr: Transform, mx: number, my: number, box: number
         const R = scaled ? r * k : r, dx = Math.max(box[0] - x, 0, x - box[2]), dy = Math.max(box[1] - y, 0, y - box[3]);
         return dx * dx + dy * dy <= R * R;
     }
-    const R = (scaled ? r : r / k) / tr.worldSize, q = [[box[0], box[1]], [box[2], box[1]], [box[2], box[3]], [box[0], box[3]]].map(([a, b]) => tr.screenToGround(a, b));
+    const R = (scaled ? r : r / k) / tr.worldSize, q = [[box[0], box[1]], [box[2], box[1]], [box[2], box[3]], [box[0], box[3]]].map(([a, b]) => placeAt(tr, a, b));
     return q.some((a, i) => segmentDistSq(mx, my, a[0], a[1], q[(i + 1) % 4][0], q[(i + 1) % 4][1]) <= R * R);
 }
 
@@ -498,7 +498,7 @@ export function pitchedCircles(tr: Transform, box: number[], sets: QuerySet[]) {
     const circles = tr.pitch ? sets.filter(s => s.pitch) : [];
     if (!circles.length) return null;
     // A circle is largest at the bottom of the screen, which is nearest to the camera.
-    const k = Math.max(1, tr.perspectiveAt(...tr.screenToGround(tr.width / 2, Math.max(box[3], tr.height))));
+    const k = Math.max(1, tr.perspectiveAt(...placeAt(tr, tr.width / 2, Math.max(box[3], tr.height))));
     // (A reach that is larger than the canvas is cut to it and one tile: the tiles that a map holds lie in about that distance around the view, and `circleTouches` decides each feature.)
     // (A translated circle is drawn away from its feature, by its translation on the map: the reach grows by it.)
     const own = Math.min(Math.max(...circles.map(s => setReach(s))), Math.max(tr.width, tr.height) + 512), reach = own + Math.max(...circles.map(s => s.translate ? Math.hypot(...s.translate) : 0)), r = reach * k;
@@ -587,6 +587,8 @@ function groundIn(tr: Transform, box: number[]): number[][] {
         const b = all[(i + 1) % 4];
         return a[1] < line !== b[1] < line ? [a, [a[0] + (b[0] - a[0]) * (line - a[1]) / (b[1] - a[1]), line]] : [a];
     });
+    // (A rectangle above the highest ground in view, when the camera is higher than that ground, is in the sky.)
+    if (tr.heightAt && high > 0 && rays.every(r => d * cp + r[1] * sp < high / far)) return [];
     // (Flat ground is only on one side of that line: below it, or above it when the camera is under the ground.)
     if (!tr.heightAt) rays = rays.filter(r => low < 0 ? r[1] <= line : r[1] >= line);
     // (At `t` a line of sight is t * d deep in the view and `t * down` below the camera.)
@@ -615,8 +617,36 @@ function nearGround(tr: Transform, box: number[], r: number): number[][] {
 /** The corners of a rectangle of the screen from the center of the view, with the roll turned back. */
 const raysOf = (tr: Transform, [x0, y0, x1, y1]: number[]) => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]].map(([x, y]) => tr.rolled(x - tr.cx, y - tr.cy, true));
 
+/**
+ * With 3D terrain on a flat map: the ground seen at a point of the screen, in Mercator units, and nothing in the sky. The walk along the line of
+ * sight starts at the highest ground in view, or at the camera when that ground is higher than the camera (#5801). `Transform.screenToGround`
+ * starts behind the camera then. The gestures still use it (#5963).
+ */
+function groundAt(tr: Transform, px: number, py: number): [number, number] | undefined {
+    // (At `t` the line of sight is t * d deep in the view and `t * down` below the camera. The far plane of the map is about 7 d away, and farther
+    // for a map center above sea level or above the lowest ground, and for a low camera: see `farZ` of the engine.)
+    const {cp, sp, d, ppm} = tr.terms, [sx, sy] = tr.rolled(px - tr.cx, py - tr.cy, true), up = d * cp, down = up + sy * sp || 1e-9, back = sy * cp - d * sp;
+    const [low, high] = (tr.groundRange ?? [tr.elevation, tr.elevation]).map(h => up - (h - tr.elevation) * ppm);
+    const far = up > 0 ? Math.min(100, 7 * Math.max(low, up + tr.elevation * ppm, 100 * ppm) / up) : 100;
+    const from = Math.max(0, Math.min(high / down, low / down)), to = Math.min(far, Math.max(high / down, low / down));
+    if (to < from) return;
+    const [x0, y0] = onGround(tr, 0, d * sp), [x1, y1] = onGround(tr, sx, d * sp + back);
+    const at = (t: number): [number, number] => [x0 + (x1 - x0) * t, y0 + (y1 - y0) * t], under = (t: number) => tr.heightAt!(...at(t)) >= tr.elevation + (up - t * down) / ppm;
+    // (A step covers at most one pixel of the world on the ground, as in `Transform.screenToGround`.)
+    const n = clamp(Math.ceil((to - from) * Math.hypot(sx, back)), 96, 4096), step = (to - from) / n;
+    for (let i = 1; i <= n; i++) if (under(from + i * step)) {
+        let a = from + (i - 1) * step, b = a + step;
+        for (let j = 0; j < 12; j++) { const m = (a + b) / 2; if (under(m)) b = m; else a = m; }
+        return at(b);
+    }
+    return down < 0 || to === far ? undefined : at(to);
+}
+
+/** The place on the ground seen at a point of the screen, in Mercator units. A point in the sky gives the horizon. */
+export const placeAt = (tr: Transform, x: number, y: number): [number, number] => tr.heightAt && !tr.globeness ? groundAt(tr, x, y) ?? tr.screenToMerc(x, y) : tr.screenToGround(x, y);
+
 /** The point in Mercator units of a point of the ground at `rx` pixels to the right of the center of the view and `ry` toward the camera. */
-function onGround(tr: Transform, rx: number, ry: number): number[] {
+function onGround(tr: Transform, rx: number, ry: number): [number, number] {
     const {cos, sin, mx, my, ws} = tr.terms;
     return [mx + (cos * rx + sin * ry) / ws, my + (cos * ry - sin * rx) / ws];
 }
@@ -644,6 +674,8 @@ function coverOf(tr: Transform, {minzoom, maxzoom, tileSize}: {minzoom: number; 
  */
 export function tilesUnderBox(tr: Transform, box: number[], src: {minzoom: number; maxzoom: number; tileSize?: number}, /** The tiles are chosen under the rectangle grown by this many pixels. */ pad = 0, exact = false, lod?: number[], /** For the circles of a tilted map: see `pitchedCircles`. */ circles?: {box: number[]; r: number; reach: number}) {
     const terrain = tr.heightAt && !tr.globeness;
+    // (With 3D terrain a point in the sky finds nothing. A feature that is tested on the screen can be drawn there.)
+    if (terrain && !exact && box[0] === box[2] && box[1] === box[3] && !groundAt(tr, box[0], box[1])) return [];
     const around = (c: number[][]) => { const b = boxOf(c.flat()); return [b[0], b[2], clamp(b[1], 0, 1), clamp(b[3], 0, 1)]; };
     // (A reach on the ground, in pixels: near the camera a pixel of the screen is less than one of the ground.)
     const wider = ([w, e, n, s]: number[], px: number) => { const m = px / tr.worldSize; return [w - m, e + m, clamp(n - m, 0, 1), clamp(s + m, 0, 1)]; };
@@ -661,7 +693,7 @@ export function tilesUnderBox(tr: Transform, box: number[], src: {minzoom: numbe
         if (!terrain || exact) return around(groundIn(tr, [x0, y0, x1, y1]));
         // (With 3D terrain, points inside the rectangle count too, about 100 pixels apart: the ground there can be farther than at the corners.)
         const c: number[][] = [], nx = clamp(Math.ceil((x1 - x0) / 100), 1, 16), ny = clamp(Math.ceil((y1 - y0) / 100), 1, 16);
-        for (let i = 0; i <= nx; i++) for (let j = 0; j <= ny; j++) { const [lng, lat] = tr.unproject(x0 + (x1 - x0) * i / nx, y0 + (y1 - y0) * j / ny); c.push([tr.proj.x(lng, lat), tr.proj.y(lng, lat)]); }
+        for (let i = 0; i <= nx; i++) for (let j = 0; j <= ny; j++) c.push(placeAt(tr, x0 + (x1 - x0) * i / nx, y0 + (y1 - y0) * j / ny));
         return around(c);
     };
     const [west, east, north, south] = area(box), out: {z: number; x: number; y: number; box: number[]; scale: number}[] = [];
