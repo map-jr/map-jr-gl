@@ -510,7 +510,7 @@ export class Map {
     private streams(frames: number[]) { return frames.length === 15 && this.geoFrame - frames[0] < 17 && this.geoFrame - frames[14] < 2; }
     /** New data of a GeoJSON source before `load`, or with `seq`, other live data that goes to the engine with that number. */
     private geoSet(id: string, seq?: number) {
-        if (this.isLoaded) return;
+        if (this.isLoaded) return undefined;
         if (!this.geoSets) {
             this.geoSets = new globalThis.Map();
             const count = () => { this.geoFrame++; if (!this.isLoaded && !this.removed) requestAnimationFrame(count); };
@@ -521,6 +521,7 @@ export class Map {
         if (g.frames.at(-1) !== this.geoFrame && g.frames.push(this.geoFrame) > 15) g.frames.shift();
         g.from = this.streams(g.frames) ? g.from ?? seq ?? Infinity : undefined;
         if (seq) g.seq = seq;
+        return g;
     }
     /**
      * Whether `load` waits for newer data than that of a report. It waits for all the data that the page has set, except that of a source that streams:
@@ -1154,7 +1155,12 @@ export class Map {
         if (!this.isLoaded && c.type !== 'geojson' && isLive(c)) {
             const key = `${c.type}|${c.type === 'image' ? c.name : c.source}|`, {seq} = c as {seq?: number};
             // (A removal of all the state of a source changes that of each feature. It also has the states that the page set after it.)
-            for (const k of c.type !== 'featureState' ? [key] : [...c.replace ? [...this.geoSets?.keys() ?? []].filter(k => k.startsWith(key)) : [], ...Object.keys(c.states).map(k => key + k)]) this.geoSet(k, seq);
+            for (const k of c.type !== 'featureState' ? [key] : [...c.replace ? [...this.geoSets?.keys() ?? []].filter(k => k.startsWith(key)) : [], ...Object.keys(c.states).map(k => key + k)]) {
+                const g = this.geoSet(k, seq)!;
+                // (The features of a source that do not stream count together too: a page that sets the state of another one in each frame streams them,
+                // and `load` then waits for those from before that stream, #5891.)
+                if (g.from === undefined && this.geoSet(key, seq)!.from !== undefined) g.seq = 0;
+            }
         }
         if (!this.ready) this.queue.push([c, transfer]); else if (this.batched) this.batched.push(c.type === 'ease' ? {...c, at: Date.now()} : c); else this.deliver(c, transfer);
     }
