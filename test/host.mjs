@@ -6387,7 +6387,7 @@ for (const renderer of renderers) {
                     const big = Array.from({length: 20000}, (_, i) => [-0.1 + i * 0.00001, 0]), mine = {...pt(0, 0, 'c'), trail: big};
                     long.patch({data: {car: {type: 'FeatureCollection', features: [mine]}, bus: {...pt(0, 0, 'd'), trail: big}}});
                     await wait(300);
-                    const kept = long._map.livePoints;
+                    const kept = Object.values(long._map).find(v => v?.bus?.data); // (the build shortens the name of this private member)
                     history.cut = {car: kept.car?.data.features[0].trail.length, bus: kept.bus?.data.trail.length, mine: big.length, same: mine.trail === big};
                 }
                 long.destroy();

@@ -603,11 +603,17 @@ file name, and the scripts stop when two files share one.
 
 The build gives short names to private class members (`scripts/private-names.mjs`), because the minifier does not
 shorten property names. Declare a member `private` and use it as `this.name` to get a short name in the built files. Run
-`node scripts/private-names.mjs` to see the names that the build shortens. Some members cannot be private, because other
-files use them (`tr.worldSize`). The list `INTERNAL` in the script has such names, and the build shortens them too. Add
-a name to the list only when the class is not part of the API, and no browser object has a property with that name. The
-build fails if the name is also a key of an object literal, a field of a type, a string, or a member that `src/` reads
-from the WebGL context (`gl.depthRange`).
+`node scripts/private-names.mjs` to see the names that the build shortens. A name is kept when a class has a public
+member with it, or when code can read it in another way than `this.name`: through `any` (`(map as any).name`), as a string
+(`'name' in map`, `this[key]`) or as a field of a type in a cast. The comment of `uses` has the list. An untyped value
+that the script does not see as `any`, such as the parameter of a callback, must not be an object of a class whose private
+members the code reads: write a function with `this: any` and call it with the object, as `src/page/shot.ts` does.
+`test/unit/private-names.test.ts` checks the types of `src/` after the renaming, which finds each read with a type.
+
+Some members cannot be private, because other files use them (`tr.worldSize`). The list `INTERNAL` in the script has
+such names, and the build shortens them too. Add a name to the list only when the class is not part of the API, and no
+browser object has a property with that name. The build fails if the name is also a key of an object literal, a field of
+a type, a string, or a member that `src/` reads from the WebGL context (`gl.depthRange`).
 
 Three more steps of the build change text that a reader of a built file can meet (#2342). In `SPEC` of
 `src/style/style.ts`, the name of a property loses the layer type at its start (`'-opacity'` in `fill`; in `symbol`, the
