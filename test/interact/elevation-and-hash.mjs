@@ -488,6 +488,51 @@ export default async function elevationAndHash({page, mode, workerCan}) {
             Object.values(plane).every(v => v.idle && v.hi < 250 && v.hi - v.lo <= 1 && v.most === (mode === 'main' || !workerCan ? 1 : 0)) && (mode !== 'main' || plane.pictures.quiet && plane.pictures.before === 4 && plane.pictures.again === 1), JSON.stringify(plane));
     }
 
+    // #5985: on ground that is not a plane, the slopes along an edge are right only when they are computed again after the neighbor
+    // came (on a plane, the slope of the pixel beside the edge is already right). Walls of one pixel stand every 128 pixels, so on each
+    // border of two tiles and in the middle of each tile. The tiles east of the center come after the map has drawn those west of it,
+    // and then the wall on the border has the colors of the walls in the middle of the tiles.
+    {
+        const own = await browser.newPage({viewport: {width: 400, height: 300}});
+        await own.goto(page.url());
+        let release;
+        const held = new Promise(r => { release = r; });
+        await own.route(/\/dem-5985\//, async route => {
+            const [z, x] = new URL(route.request().url()).pathname.match(/\d+/g).slice(1).map(Number);
+            const body = rgbaPNG(256, 256, i => { const h = 32768 + (i % 128 ? 0 : 100); return [h >> 8, h & 255, 0, 255]; });
+            if (x >= 2 ** z / 2) await held;
+            await route.fulfill({status: 200, contentType: 'image/png', body});
+        });
+        await own.evaluate(async mode => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:0;top:0;width:300px;height:200px;z-index:9'}));
+            const m = new mod.Map({container: el, renderer: mode, attributionControl: false, center: [0, 0], zoom: 12, style: {version: 8,
+                sources: {dem: {type: 'raster-dem', tiles: [`${location.origin}/dem-5985/{z}/{x}/{y}.png`], encoding: 'terrarium', tileSize: 256}},
+                layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, {id: 'relief', type: 'hillshade', source: 'dem'}]}});
+            window.idle5985 = new Promise(r => { m.once('idle', () => r(true)); setTimeout(() => r(false), 30000); });
+        }, mode);
+        // The 13 pixels around the walls at x = 22, 150 (the border of two tiles) and 278, in one row of each row of tiles,
+        // from a screenshot: `toBlob` waits for all tiles.
+        const read = async () => own.evaluate(async url => {
+            const bmp = await createImageBitmap(await (await fetch(url)).blob()), c = Object.assign(document.createElement('canvas'), {width: 300, height: 200}).getContext('2d');
+            c.drawImage(bmp, 0, 0);
+            return [50, 150].map(y => [22, 150, 278].map(x => Array.from({length: 13}, (_, i) => c.getImageData(x - 6 + i, y, 1, 1).data[0])));
+        }, 'data:image/png;base64,' + (await own.screenshot({clip: {x: 0, y: 0, width: 300, height: 200}})).toString('base64'));
+        const walls = {west: false};
+        for (const until = Date.now() + 20000; !walls.west && Date.now() < until;) {
+            walls.west = (await read()).every(([west]) => Math.max(...west) - Math.min(...west) > 20);
+            if (!walls.west) await own.waitForTimeout(100);
+        }
+        release();
+        walls.idle = await own.evaluate(() => window.idle5985);
+        // (The frame of `idle` is on the screen after the next one.)
+        await own.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+        walls.rows = await read();
+        await own.close();
+        check(`[${mode}] a hillshade has the colors of the neighbor's ground along the edge of an elevation tile that was drawn before the neighbor came (#5985)`,
+            walls.west && walls.idle && walls.rows.every(([west, border, east]) => `${border}` === `${west}` && `${border}` === `${east}`), JSON.stringify(walls));
+    }
+
     // #590: `encoding: 'custom'` of a `raster-dem` source. With the factors 0 and `baseShift: -500`, every elevation is
     // 500 m, whatever the tiles hold (read as `mapbox`, these tiles give elevations far above 1000 m). A
     // `color-relief-color` with one stop draws the colour of the stop. With two stops at one elevation it draws one of
