@@ -484,6 +484,29 @@ export default async function events({page, mode, workerCan}) {
         && ['mousedown', 'mouseup', 'mousemove', 'dblclick', 'contextmenu', 'wheel', 'mouseout'].every(t => ev.types.includes(t)) && ev.renders > 5 && ev.sourcedata > 0 && ev.lngLat && ev.bounds && ev.handler && zBox > zBox0 + 1,
         JSON.stringify({c0, cBlocked, cOff, cMoved, zBlocked, zMoved, zBox0, zBox, ...ev}));
 
+    // #5977: a box zoom keeps the bearing, and ends at the camera of MapLibre GL JS, also with a pitch.
+    {
+        const run = async (lib, view) => {
+            await page.evaluate(async ([lib, mode, view]) => {
+                const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
+                if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:800px;height:600px;z-index:1000'}));
+                const m = new mod.Map({container: el, renderer: mode, center: [-74, 40.7], zoom: 9, ...view, attributionControl: false, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}});
+                window.boxed = {m, el};
+                await new Promise(r => m.once('load', r));
+            }, [lib, mode, view]);
+            await page.mouse.move(250, 200); await page.keyboard.down('Shift'); await page.mouse.down(); await page.mouse.move(600, 450, {steps: 3});
+            await page.evaluate(() => { const b = window.boxed; b.m.once('moveend', () => b.moved = true); });
+            await page.mouse.up(); await page.keyboard.up('Shift');
+            await page.waitForFunction(() => window.boxed.moved && !window.boxed.m.isMoving(), null, {polling: 50, timeout: 30000}).catch(() => {});
+            return page.evaluate(() => { const {m, el, moved} = window.boxed, c = m.getCenter(), out = [c.lng, c.lat, m.getZoom(), m.getBearing(), m.getPitch(), moved ? 1 : 0]; m.remove(); el.remove(); return out; });
+        };
+        const got = [];
+        for (const view of [{}, {bearing: -76.8}, {bearing: 40, pitch: 45}]) got.push({view, ml: await run('ml', view), jr: await run('jr', view)});
+        check(`[${mode}] compat: a box zoom keeps the bearing, and ends at the center and zoom of MapLibre GL JS, also with a pitch (#5977)`,
+            got.every(({ml, jr}) => ml[5] === 1 && ml.every((v, i) => Math.abs(v - jr[i]) < 0.01)), JSON.stringify(got));
+    }
+
     // #5408: `sourcedataloading` fires once for each source of a new style and for `addSource`, before the first `sourcedata`
     // of the source, and `addSource` fires no `styledataloading`, as in MapLibre GL JS (which also fires one for each tile).
     {

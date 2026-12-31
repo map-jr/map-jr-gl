@@ -3957,9 +3957,11 @@ export class Map {
                 box = null;
                 b.el.remove();
                 if (e.type !== 'pointerup' || Math.abs(at.x - b.x) < 4 || Math.abs(at.y - b.y) < 4) { this.fire('boxzoomcancel', {originalEvent: e}); return; }
-                const bounds = new LngLatBounds(this.unproject(b), this.unproject(at)).extend(this.unproject({x: b.x, y: at.y})).extend(this.unproject({x: at.x, y: b.y}));
-                // (An ease, as in MapLibre GL JS, also in the compat entry, whose fitBounds flies.)
-                this.actOn(e, () => this.easeTo({...this.cameraForBounds(bounds), duration: 300}));
+                // (As in MapLibre GL JS, the fit is of the two places where the drag began and ended, at the bearing of the map (#5977),
+                // and an ease, also in the compat entry, whose fitBounds flies.)
+                const p = this.unproject(b), bounds = new LngLatBounds(p, p).extend(this.unproject(at)), camera = this.cameraForBounds(bounds, {bearing: this.tr.bearing});
+                bounds.extend(this.unproject({x: b.x, y: at.y})).extend(this.unproject({x: at.x, y: b.y}));
+                this.actOn(e, () => this.easeTo({...camera, duration: 300}));
                 this.fire('boxzoomend', {originalEvent: e, boxZoomBounds: bounds});
                 return;
             }
