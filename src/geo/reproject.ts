@@ -241,7 +241,9 @@ function fit(tr: Transform, [w, s, e, n]: number[], fit: Fit, pad: number[], shi
             x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y);
         }
         const dz = Math.min(maxZoom, t.zoom + Math.log2(Math.min(aw / Math.max(x1 - x0, 1e-9), ah / Math.max(y1 - y0, 1e-9)))) - t.zoom, dx = (x0 + x1) / 2 - ax, dy = (y0 + y1) / 2 - ay;
-        const [l, p] = t.unproject(t.cx + dx, t.cy + dy);
+        // (Not `unproject`: the server renderer, which runs this fit too, leaves it out.)
+        const [mx, my] = t.globeness ? [0, 0] : t.screenToGround(t.cx + dx, t.cy + dy);
+        const [l, p] = t.globeness ? t.globe!.toLngLat(t, t.cx + dx, t.cy + dy) : t.toLngLat(mx, clamp(my, 0, 1));
         if (!Number.isFinite(dz + l + p)) break;
         [lng, lat, zoom] = [l, p, t.zoom + dz];
         if (Math.abs(dz) < 1e-4 && Math.hypot(dx, dy) < 0.05) break;
@@ -250,10 +252,10 @@ function fit(tr: Transform, [w, s, e, n]: number[], fit: Fit, pad: number[], shi
 }
 
 /**
- * The functions of globe.ts for the flat projection of the name `name` (a key of `PROJECTIONS`), for one map. A
- * projection of `addProjection` without a tile grid comes as `P` (`flats` of geo.ts, which the caller reads).
+ * The part of `of` that works the camera and draws nothing: all that the server renderer needs to fit a box as the map
+ * does (`renderElement`), without the GLSL and the gestures.
  */
-export function of(name: string, P = PROJECTIONS[name] ?? conic(name)) {
+export function camera(name: string, P = PROJECTIONS[name] ?? conic(name)) {
     const frames = new WeakMap<Transform, {key: number[]; f: Frame}>();
     /** The central meridian in degrees: fixed in a conic projection, and the longitude of the center of the view in the others. */
     const cm = (tr: Transform) => P.m ?? tr.lng;
@@ -284,11 +286,6 @@ export function of(name: string, P = PROJECTIONS[name] ?? conic(name)) {
         const fx = (flat[0] / tr.width * 2 - 1) * flat[2], fy = (1 - flat[1] / tr.height * 2) * flat[2];
         const x = fx + (g[0] - fx) * t, y = fy + (g[1] - fy) * t, w = flat[2] + (g[2] - flat[2]) * t;
         return [(x / w + 1) / 2 * tr.width, (1 - y / w) / 2 * tr.height, w];
-    }
-
-    /** The distance in radians of the Mercator position (mx, my) from the cut of a projection that draws one hemisphere (`cutAt`): negative past it, and 1 in the others. */
-    function side(tr: Transform, _mx: number, my: number) {
-        return P.cut ? P.cut * latFromMerc(my) * RAD - cutAt(tr.globeness) : 1;
     }
 
     /** Screen pixels to the place there: degrees of longitude from the central meridian, and the latitude. */
@@ -333,6 +330,69 @@ export function of(name: string, P = PROJECTIONS[name] ?? conic(name)) {
     function toMerc(tr: Transform, px: number, py: number, meters?: number): V2 {
         const [lng, lat] = toLngLat(tr, px, py, meters);
         return [mercX(lng), mercY(clamp(lat, -MAX_LAT, MAX_LAT))];
+    }
+
+    /**
+     * The box on the plane, [x0, y0, x1, y1] in radii, of the world of a conic projection: the fan up to the latitudes of
+     * Mercator, and in a projection that draws one hemisphere, from the latitude `lo` of its cut (radians, toward that
+     * hemisphere; see `cutAt`). The last box is kept, and `hemisphere` keeps the box at the cut of the equator.
+     */
+    let kept: [number, number[]] | undefined, hemisphere: number[] | undefined;
+    const world = (lo: number) => {
+        if (kept?.[0] === lo) return kept[1];
+        const pts: number[][] = [], q = P.cut ?? 1, top = MAX_LAT * RAD;
+        for (let i = 0; i <= 64; i++) { const l = (i / 32 - 1) * PI, p = lo + i / 64 * (top - lo); pts.push(P.f(l, q * top), P.f(l, q * lo), P.f(PI, q * p), P.f(-PI, q * p)); }
+        return (kept = [lo, [0, 1, 0, 1].map((k, i) => (i < 2 ? Math.min : Math.max)(...pts.map(q => q[k])))])[1];
+    };
+    /**
+     * Keeps the world of a conic projection in view, as `constrain` of geo.ts keeps that of Equal Earth: along each axis
+     * of the plane, the center stays at the middle of the world while the world is smaller than the view, and the edge
+     * of the world does not come inside the view while it is larger. With `keepZoom` the zoom stays; otherwise the size
+     * of the world stays, and the zoom changes with the latitude of the center. Without this, a zoom around the pointer
+     * moved the center off the world at a low zoom, and the zoom, which follows the latitude of the center, jumped.
+     *
+     * A projection that draws one hemisphere (`cutAt`) does not zoom out past the zoom at which that hemisphere fits the
+     * view in width and in height (or `maxZoom`, when it is lower), and its world ends at the cut of the zoom of the map.
+     */
+    function keep(tr: Transform, keepZoom: boolean) {
+        const low = -MAX_LAT * RAD;
+        if (P.cut) {
+            const [a, b, c, d] = hemisphere ??= world(0), z = Math.log2(Math.min(tr.width / (c - a), tr.height / (d - b)) * 2 * PI * Math.cos(Math.min(Math.abs(P.p0!), MAX_LAT) * RAD) / TILE_SIZE);
+            tr.zoom = Math.max(tr.zoom, Math.min(z, tr.maxZoom));
+        }
+        const box = world(P.cut ? Math.max(low, cutAt(tr.globeness)) : low);
+        // (The longitude of the center stays within half a turn of the central meridian, so that the Mercator position of
+        // a tile, which the mix with Mercator takes, is in the same copy of the world as its place on the plane.)
+        tr.lng = P.m! + wrap(tr.lng - P.m!);
+        const r = (lat: number) => tr.worldSize / (2 * PI * Math.cos(Math.min(Math.abs(tr.scaleLat(lat)), MAX_LAT) * RAD)), c = P.f((tr.lng - P.m!) * RAD, tr.lat * RAD);
+        const fit = (v: number, a: number, b: number, half: number) => b - a < 2 * half ? (a + b) / 2 : clamp(v, a + half, b - half);
+        let R = r(tr.lat), at: V2 | undefined;
+        // (With `keepZoom` the scale of the plane follows the latitude of the new center: a few steps find that center.)
+        for (let i = 0; i < (keepZoom ? 6 : 1); i++) {
+            const x = fit(c[0], box[0], box[2], tr.width / 2 / R), y = fit(c[1], box[1], box[3], tr.height / 2 / R);
+            if (x === c[0] && y === c[1]) break;
+            at = inverse(P, x, y);
+            R = r(at[1] / RAD);
+        }
+        if (!at) return;
+        const lat = at[1] / RAD;
+        if (!keepZoom) tr.zoom += keepSize(tr.scaleLat(), tr.scaleLat(lat));
+        tr.lng = P.m! + at[0] / RAD; tr.lat = lat;
+    }
+
+    return {cm, frame, clipOf, place, screenOf, toScreen, toLngLat, toMerc, fit, p0: P.p0, keep: P.m === undefined ? undefined : keep};
+}
+
+/**
+ * The functions of globe.ts for the flat projection of the name `name` (a key of `PROJECTIONS`), for one map. A
+ * projection of `addProjection` without a tile grid comes as `P` (`flats` of geo.ts, which the caller reads).
+ */
+export function of(name: string, P = PROJECTIONS[name] ?? conic(name)) {
+    const {cm, frame, clipOf, place, screenOf, toScreen, toLngLat, toMerc, fit, p0, keep} = camera(name, P);
+
+    /** The distance in radians of the Mercator position (mx, my) from the cut of a projection that draws one hemisphere (`cutAt`): negative past it, and 1 in the others. */
+    function side(tr: Transform, _mx: number, my: number) {
+        return P.cut ? P.cut * latFromMerc(my) * RAD - cutAt(tr.globeness) : 1;
     }
 
     /**
@@ -448,54 +508,6 @@ export function of(name: string, P = PROJECTIONS[name] ?? conic(name)) {
     }
 
     /**
-     * The box on the plane, [x0, y0, x1, y1] in radii, of the world of a conic projection: the fan up to the latitudes of
-     * Mercator, and in a projection that draws one hemisphere, from the latitude `lo` of its cut (radians, toward that
-     * hemisphere; see `cutAt`). The last box is kept, and `hemisphere` keeps the box at the cut of the equator.
-     */
-    let kept: [number, number[]] | undefined, hemisphere: number[] | undefined;
-    const world = (lo: number) => {
-        if (kept?.[0] === lo) return kept[1];
-        const pts: number[][] = [], q = P.cut ?? 1, top = MAX_LAT * RAD;
-        for (let i = 0; i <= 64; i++) { const l = (i / 32 - 1) * PI, p = lo + i / 64 * (top - lo); pts.push(P.f(l, q * top), P.f(l, q * lo), P.f(PI, q * p), P.f(-PI, q * p)); }
-        return (kept = [lo, [0, 1, 0, 1].map((k, i) => (i < 2 ? Math.min : Math.max)(...pts.map(q => q[k])))])[1];
-    };
-    /**
-     * Keeps the world of a conic projection in view, as `constrain` of geo.ts keeps that of Equal Earth: along each axis
-     * of the plane, the center stays at the middle of the world while the world is smaller than the view, and the edge
-     * of the world does not come inside the view while it is larger. With `keepZoom` the zoom stays; otherwise the size
-     * of the world stays, and the zoom changes with the latitude of the center. Without this, a zoom around the pointer
-     * moved the center off the world at a low zoom, and the zoom, which follows the latitude of the center, jumped.
-     *
-     * A projection that draws one hemisphere (`cutAt`) does not zoom out past the zoom at which that hemisphere fits the
-     * view in width and in height (or `maxZoom`, when it is lower), and its world ends at the cut of the zoom of the map.
-     */
-    function keep(tr: Transform, keepZoom: boolean) {
-        const low = -MAX_LAT * RAD;
-        if (P.cut) {
-            const [a, b, c, d] = hemisphere ??= world(0), z = Math.log2(Math.min(tr.width / (c - a), tr.height / (d - b)) * 2 * PI * Math.cos(Math.min(Math.abs(P.p0!), MAX_LAT) * RAD) / TILE_SIZE);
-            tr.zoom = Math.max(tr.zoom, Math.min(z, tr.maxZoom));
-        }
-        const box = world(P.cut ? Math.max(low, cutAt(tr.globeness)) : low);
-        // (The longitude of the center stays within half a turn of the central meridian, so that the Mercator position of
-        // a tile, which the mix with Mercator takes, is in the same copy of the world as its place on the plane.)
-        tr.lng = P.m! + wrap(tr.lng - P.m!);
-        const r = (lat: number) => tr.worldSize / (2 * PI * Math.cos(Math.min(Math.abs(tr.scaleLat(lat)), MAX_LAT) * RAD)), c = P.f((tr.lng - P.m!) * RAD, tr.lat * RAD);
-        const fit = (v: number, a: number, b: number, half: number) => b - a < 2 * half ? (a + b) / 2 : clamp(v, a + half, b - half);
-        let R = r(tr.lat), at: V2 | undefined;
-        // (With `keepZoom` the scale of the plane follows the latitude of the new center: a few steps find that center.)
-        for (let i = 0; i < (keepZoom ? 6 : 1); i++) {
-            const x = fit(c[0], box[0], box[2], tr.width / 2 / R), y = fit(c[1], box[1], box[3], tr.height / 2 / R);
-            if (x === c[0] && y === c[1]) break;
-            at = inverse(P, x, y);
-            R = r(at[1] / RAD);
-        }
-        if (!at) return;
-        const lat = at[1] / RAD;
-        if (!keepZoom) tr.zoom += keepSize(tr.scaleLat(), tr.scaleLat(lat));
-        tr.lng = P.m! + at[0] / RAD; tr.lat = lat;
-    }
-
-    /**
      * The shape of the plane at the Mercator position (mx, my), for a symbol on the ground (#2775): the matrix
      * [a, b, c, d] (by rows) that takes a step east and a step south on the sphere to the plane (x east, y south), in
      * radii. The plane is not conformal, and `groundSteps` of placement.ts undoes this shape, so that a symbol keeps its
@@ -508,7 +520,7 @@ export function of(name: string, P = PROJECTIONS[name] ?? conic(name)) {
     }
 
     return {
-        frame, toScreen, toLngLat, toMerc, turnTo, drag, bounds, covering, stretch, fit, GLOBE_GLSL: glslOf(P), p0: P.p0, keep: P.m === undefined ? undefined : keep,
+        frame, toScreen, toLngLat, toMerc, turnTo, drag, bounds, covering, stretch, fit, GLOBE_GLSL: glslOf(P), p0, keep,
         /** The plane: `f` of `Flat`. */
         plane: P.f,
         /** The GLSL of the projection alone (`flatOf(l, p)`), for the prelude of custom layers (compat/custom-layers.ts). */
