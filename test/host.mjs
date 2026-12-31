@@ -15346,6 +15346,76 @@ const stackedPages = async (pages, n) => {
     } catch (e) { check('the test of failed reloads of expired tiles was completed', false, String(e.message).split('\n')[0]); }
     await page.close();
 }
+// A still map whose expired tile answers 503 three times requests it again without a movement (#5856), after the time of a
+// `Retry-After` when an answer has one, and is idle while it waits.
+for (const renderer of renderers) {
+    const page = await browser.newPage({viewport: {width: 300, height: 200}});
+    try {
+        await page.goto(`${origin}/bench`);
+        const times = [];
+        await page.route(/\/exp5856\//, route => {
+            const n = times.push(Date.now());
+            if (n > 1 && n < 5) return route.fulfill({status: 503, body: '', headers: n === 2 ? {'retry-after': '4'} : {}}).catch(() => {});
+            return route.fulfill({status: 200, contentType: 'image/png', body: solidPNG(8, [255, 0, 0]), headers: {'cache-control': n === 1 ? 'max-age=1' : 'max-age=600'}}).catch(() => {});
+        });
+        await page.evaluate(async renderer => {
+            const lib = await import('/dist/map-jr-gl.js'), el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;inset:0;z-index:99'}));
+            window.idles = 0;
+            window.host = lib.createMap(el, {style: {version: 8, sources: {s: {type: 'raster', tiles: [location.origin + '/exp5856/{z}/{x}/{y}.png'], tileSize: 512, maxzoom: 0}}, layers: [{id: 's', type: 'raster', source: 's'}]}, initialView: {center: [0, 0], zoom: 0.5}, renderer, attribution: false});
+            window.host.listen('idle', () => window.idles++);
+        }, renderer);
+        const until = async (n, ms) => { for (const end = Date.now() + ms; times.length < n && Date.now() < end;) await new Promise(r => setTimeout(r, 50)); };
+        await until(2, 20000);
+        // (The `idle` before the reload, and the one after its failure.)
+        const idle = await page.waitForFunction(() => window.idles >= 2, null, {timeout: 3500}).then(() => times.length === 2, () => false);
+        await until(5, 25000);
+        await new Promise(r => setTimeout(r, 1500));
+        const gaps = times.slice(1).map((t, i) => t - times[i]);
+        check(`[${renderer}] a still map requests an expired tile again after each failed reload, and is idle meanwhile (#5856)`, times.length === 5 && idle && gaps[1] > 3500, JSON.stringify({gaps, idle}));
+        await page.evaluate(() => window.host.destroy());
+    } catch (e) { check(`[${renderer}] the test of failed reloads on a still map was completed (#5856)`, false, String(e.message).split('\n')[0]); }
+    await page.close();
+}
+// A tile whose build for another zoom fails is built again, with the feature state that was set meanwhile, whose builds fail too
+// (#5918). The first answer is empty (204), so that the tile workers have no bytes for the next build and request the tile.
+for (const renderer of renderers) {
+    const page = await browser.newPage({viewport: {width: 300, height: 200}});
+    try {
+        await page.goto(`${origin}/bench`);
+        // One polygon with the id 1 that fills the tile, in the layer "a".
+        const v = n => { const o = []; while (n > 127) { o.push(n & 127 | 128); n >>>= 7; } o.push(n); return o; }, z = n => v((n << 1) ^ (n >> 31)), len = a => [...v(a.length), ...a];
+        const feature = [0x12, ...len([8, 1, 0x18, 3, 0x22, ...len([9, 0, 0, 26, ...z(4096), 0, 0, ...z(4096), ...z(-4096), 0, 15])])];
+        const tile = Buffer.from([0x1a, ...len([0x78, 2, 0x0a, 1, 0x61, ...feature, 0x28, 0x80, 0x20])]);
+        let requests = 0, up = false;
+        await page.route(/\/again5918\//, route => {
+            const status = ++requests === 1 ? 204 : up ? 200 : 503;
+            return route.fulfill({status, headers: {'cache-control': 'no-store'}, body: status === 200 ? tile : ''}).catch(() => {});
+        });
+        await page.evaluate(async renderer => {
+            const lib = await import('/dist/map-jr-gl-maplibre-compat.js'), el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;inset:0;z-index:99'}));
+            const map = window.map = new lib.Map({container: el, renderer, center: [0, 0], zoom: 1.5, attributionControl: false, style: {version: 8, sources: {s: {type: 'vector', tiles: [location.origin + '/again5918/{z}/{x}/{y}'], maxzoom: 0}}, layers: [
+                {id: 'bg', type: 'background', paint: {'background-color': '#fff'}},
+                {id: 'f', type: 'fill', source: 's', 'source-layer': 'a', filter: ['>=', ['zoom'], 2], paint: {'fill-color': ['case', ['boolean', ['feature-state', 'on'], false], '#f00', '#00f']}}]}});
+            window.errors = 0;
+            map.on('error', () => window.errors++);
+            await new Promise(r => map.once('idle', r));
+            map.jumpTo({zoom: 2.5});
+        }, renderer);
+        const failures = async n => { for (const end = Date.now() + 15000; (requests < n || !await page.evaluate(() => window.errors)) && Date.now() < end;) await new Promise(r => setTimeout(r, 20)); };
+        await failures(2);
+        await page.evaluate(() => window.map.setFeatureState({source: 's', sourceLayer: 'a', id: 1}, {on: true}));
+        await failures(4);
+        up = true;
+        let color;
+        for (const end = Date.now() + 15000; color !== '255,0,0' && Date.now() < end;) { await new Promise(r => setTimeout(r, 200)); color = [...PNG.sync.read(await page.screenshot({clip: {x: 100, y: 50, width: 1, height: 1}})).data.slice(0, 3)].join(); }
+        const built = requests;
+        await new Promise(r => setTimeout(r, 2500));
+        const errors = await page.evaluate(() => window.errors);
+        check(`[${renderer}] a tile whose build for another zoom failed is built again, with its new feature state, and then requested no more (#5918)`, color === '255,0,0' && requests === built && errors === 1, JSON.stringify({color, built, requests, errors}));
+        await page.evaluate(() => window.map.remove());
+    } catch (e) { check(`[${renderer}] the test of a failed build for another zoom was completed (#5918)`, false, String(e.message).split('\n')[0]); }
+    await page.close();
+}
 // An elevation tile (`raster-dem`) whose response has `Cache-Control: max-age=2` is requested again too, as in MapLibre
 // GL JS (#1988). Each answer is 500 m higher than the one before (terrarium, from 1000 m). The terrain of a pitched map
 // takes each new tile, and keeps the old one until then: the point that `project` gives for a place in front of the
