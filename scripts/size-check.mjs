@@ -52,7 +52,8 @@ const worker = gz(['map-jr-gl-worker.js']), line = maplibre * 0.48;
 // of it that can load on demand without breaking a synchronous API of MapLibre GL JS. 11 KB: the owner's decision of
 // 2026-12-15 in #4656, when the compat page script was about 10.2 KB larger than the main one and its download 100 bytes
 // under the limit. 13 KB: the owner's decision of 2026-12-26 in #2861, when the compat download was 1 byte over the limit.
-const COMPAT_ALLOWANCE = 13, compatLine = line + COMPAT_ALLOWANCE;
+// 14 KB: the owner's decision of 2026-12-31 in #2861, because the last step of the build moves the size by up to about 560 bytes.
+const COMPAT_ALLOWANCE = 14, compatLine = line + COMPAT_ALLOWANCE;
 const row = (name, kb) => console.log(`info  ${name}: ${Math.round(kb * 1024)} bytes gzip, ${kb.toFixed(1)} KB`);
 row('page script, up front (' + [...page].length + ' files)', gz(page));
 row('page script of maplibre-compat, up front (' + [...compat].length + ' files)', gz(compat));
@@ -88,7 +89,7 @@ const sizes = [
     // The parts of the worker that a worker loads when the style needs one (src/engine/parts.ts, #79). They are not in the
     // download of a usual map. The part `mlt` is the decoder of MapLibre Tiles of the MLT project (`@maplibre/mlt`, 18 KB),
     // which only a map with a source with `encoding: 'mlt'` loads (#1436).
-    ...readdirSync('dist').filter(f => /^map-jr-gl-worker-\w+\.js$/.test(f)).map(f => [`${f}, on demand`, gz([f]), f === 'map-jr-gl-worker-mlt.js' ? 20 : f === 'map-jr-gl-worker-query.js' ? 14 : 12]), // (14 KB for the queries: the owner's decision of 2026-12-30 in #5800. It was 13 KB since #5383.)
+    ...readdirSync('dist').filter(f => /^map-jr-gl-worker-\w+\.js$/.test(f)).map(f => [`${f}, on demand`, gz([f]), f === 'map-jr-gl-worker-mlt.js' ? 20 : f === 'map-jr-gl-worker-query.js' ? 15 : 12]), // (15 KB for the queries: the owner's decision of 2026-12-31 in #5989. It was 14 KB since #5800 and 13 KB since #5383.)
     // The standalone files (everything in one file, for a page without a bundler or an import map), the module for Nuxt,
     // the adapter for Svelte and the on-demand chunks that are not parts of the worker. Their ceilings are about 15%
     // above their size on 2026-12-03 (#693, the owner's decision), and they only catch an accident. The owner raised the
