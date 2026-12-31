@@ -7,7 +7,7 @@ number, and its entry starts with a section "Breaking changes". See
 `#12` is a link to pull request 12. A change without a number comes from before 2026-11-11, when the repository had
 no pull requests.
 
-## 0.18.5 (2026-12-31)
+## 0.18.5 (2027-01-01)
 
 This entry covers the changes after 0.18.4 (the tag `v0.18.4`). It has only fixes, and it removes and renames no API.
 Update if your map uses the globe, 3D terrain or gestures of two fingers, or if you query labels. Some maps behave
