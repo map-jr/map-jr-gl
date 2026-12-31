@@ -1709,6 +1709,8 @@ export class Engine {
                     if (!this.inPreFrame) this.extraFrame();
                     return;
                 }
+                // (The image takes the place of an icon of the sprite, which the buffers of the tiles have: they are made again, #5841.)
+                if (this.imageOf(c.name)) this.iconsAll = true;
                 this.dropImage(c.name);
                 const rect = this.addSprite(c.w, c.h, c.data);
                 if (rect) this.images.set(c.name, {x: rect[0], y: rect[1], width: c.w, height: c.h, pixelRatio: c.w / c.width, custom: true, stretchX: c.stretchX, stretchY: c.stretchY, content: c.content, textFitWidth: c.textFitWidth, textFitHeight: c.textFitHeight, sdf: c.sdf});
