@@ -5,7 +5,7 @@ import {Evented} from '../page/evented.ts';
 import {trustedHTML} from '../page/trusted.ts';
 import {cls, ui, toggleClass, maplibreNames, type Control, type ControlPosition} from './controls.ts';
 
-export const svg = (path: string, extra = '') => `<svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" ${extra}>${path}</svg>`;
+export const svg = (path: string) => `<svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">${path}</svg>`;
 
 /**
  * `name` gives the button the class name that MapLibre GL JS gives it (`map-jr-ctrl-zoom-in`, and `maplibregl-ctrl-zoom-in` in the compat
@@ -49,9 +49,9 @@ export function removeButtons(el?: HTMLElement) {
     el?.remove();
 }
 
-export function group(map: unknown, extraClass = ''): HTMLElement {
+export function group(map: unknown): HTMLElement {
     const el = document.createElement('div');
-    el.className = `${cls(map, 'ctrl', 'ctrl-group')} ${extraClass}`.trim();
+    el.className = cls(map, 'ctrl', 'ctrl-group');
     return el;
 }
 
