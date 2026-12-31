@@ -34,7 +34,7 @@ declare const __DEV__: boolean;
 
 /** The gestures that `interactive` can turn off one by one. A gesture that is missing is on. */
 export interface Gestures {
-    /** Drag with the mouse or one finger to move the map. */
+    /** Drag with the mouse, one finger or two fingers to move the map. */
     dragPan?: boolean;
     /** Wheel or trackpad scroll to zoom. */
     scrollZoom?: boolean;
