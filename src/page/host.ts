@@ -13,7 +13,8 @@ import {animate, cutTrails, during, livePlace, pin as pinTo, pressed as withHove
 import {createStore, type Readable} from './store.ts';
 import {Marker, Popup, part, type PopupOffset} from './overlays.ts';
 export {defaultPin} from './overlays.ts';
-import {autoDark, dataTypeError, extended, isStylePair, styleFor, withData, type Anchor} from '../style/markers.ts';
+import {dataTypeError, extended, withData} from '../style/described.ts';
+import {autoDark, isStylePair, styleFor, type Anchor} from '../style/markers.ts';
 import type {QueriedFeature} from '../tiles/query.ts';
 import {cls, LAST_CSS, sanitizeAttribution, shownCredits, type Control, type ControlPosition} from '../controls/controls.ts';
 import {GLASS_CSS} from '../controls/glass-css.ts';

@@ -510,6 +510,7 @@ of the library that they belong to (#104):
 | `src/server.ts` | The server functions (`@map-jr/map-jr-gl/server`) |
 | `src/worker.ts` | The worker file, and what the parts that load on demand take from it |
 | `src/page/host.ts` | The main API: a map from one description (`MapDescription`), changed by `update` |
+| `src/page/host-map.ts` | What only the main API asks of its map: animations, live markers, the features under a press |
 | `src/page/vue-host.ts` | What the adapter for Vue loads with `import()`, so that the main entry loads no helper of the bundler up front |
 | `src/page/store.ts` | The state store, a value that code can read and watch |
 | `src/page/map.ts` | The core map class, which the two entries use. It sends commands to the engine. |
@@ -574,7 +575,8 @@ of the library that they belong to (#104):
 | `src/style/expr-check.ts` | The type check of an expression, in the development build only |
 | `src/style/resolve.ts` | A style made ready for the engine on the page |
 | `src/style/within.ts` | The expressions `within` and `distance`, a part of the worker that loads on demand |
-| `src/style/markers.ts` | SVG templates, and the fields `data`, `sources` and `layers` of the description in a style |
+| `src/style/markers.ts` | SVG templates, and a pair of styles `{light, dark}` |
+| `src/style/described.ts` | The fields `data`, `sources` and `layers` of the description in a style (the main entry and the server renderer) |
 | `src/style/color-names.ts` | The CSS color names |
 | `src/style/style-images.ts` | The images in `metadata['map-jr:images']` of a style (#495) |
 | `src/style/style-spec-values.ts` | The values of the style specification for the development build, which `scripts/style-spec-values.mjs` writes |
