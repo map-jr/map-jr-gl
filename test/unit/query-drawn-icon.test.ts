@@ -67,8 +67,17 @@ test('a query tests the drawn shape of a fitted icon whose optional text is hidd
     drawn(a).forEach(([x, y], k) => assert.ok(Math.hypot(x - quad[k][0], y - quad[k][1]) < 0.01));
 });
 
+test('a query tests the drawn shape of a fitted icon that turns with its line, at rest and while the map turns (#6051)', () => {
+    for (const projection of ['mercator', 'globe', 'equal-earth']) for (const pitch of [0, 60]) for (const extra of [{}, {'text-pitch-alignment': 'viewport'}, {'text-anchor': 'top', 'icon-text-fit-padding': [0, 30, 0, 0]}])
+        for (const [from, to, upright] of [[0, 0, true], [50, 50, true], [110, 110, true], [180, 180, true], [20, 60, true], [180, 180, false], [70, 130, false], [250, 200, false]] as const) {
+            const layout = {'symbol-placement': 'line-center', 'text-keep-upright': upright, ...extra}, old = place(layout, projection, [pitch, from]), next = place(layout, projection, [pitch, to]), want = drawn(next), quad = asked(old, next.tr);
+            const off = quad ? Math.max(...want.map(([a, b], k) => Math.hypot(a - quad[k][0], b - quad[k][1]))) : Infinity;
+            assert.ok(off < 0.5, `${projection}, pitch ${pitch}, ${JSON.stringify(layout)}, from ${from} to ${to}: a corner is ${off} px off`);
+        }
+});
+
 test('a query keeps the collision box of an icon with the alignments of its text, and of an icon that is not fitted (#5807)', () => {
-    for (const layout of [{}, {'icon-rotation-alignment': 'map', 'text-rotation-alignment': 'map'}, {'icon-rotation-alignment': 'map', 'icon-text-fit': 'none'}, {'icon-rotation-alignment': 'map', 'text-field': ''}]) {
+    for (const layout of [{}, {'icon-rotation-alignment': 'map', 'text-rotation-alignment': 'map'}, {'icon-rotation-alignment': 'map', 'icon-text-fit': 'none'}, {'icon-rotation-alignment': 'map', 'text-field': ''}, {'symbol-placement': 'line-center', 'text-rotation-alignment': 'viewport', 'icon-rotation-alignment': 'viewport'}]) {
         const a = place(layout, 'mercator', [50, 40]);
         assert.equal(asked(a, a.tr), undefined, JSON.stringify(layout));
     }

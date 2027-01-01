@@ -9,7 +9,7 @@ import {compileLayer} from '../../src/style/style.ts';
 import {buildTile} from '../../src/tiles/tile.ts';
 import {prepareGeoJSON, sliceGeoJSON} from '../../src/tiles/geojson.ts';
 import {CollisionGrid, placeLabels, renderItems} from '../../src/labels/placement.ts';
-import {EstimateShaper} from '../../src/labels/text.ts';
+import {BASELINE, EM, EstimateShaper} from '../../src/labels/text.ts';
 import {labelBoxes} from '../../src/engine/engine-query.ts';
 
 const z = 3, x = 4, y = 2, n = 2 ** z, id = {z, x, y, w: 0, key: `${z}/${x}/${y}`};
@@ -72,6 +72,45 @@ test('a query keeps the boxes of the placement for text that does not turn over 
         const a = place({'text-anchor': 'left', 'text-offset': [2, 0], 'icon-image': 'a', 'icon-text-fit': 'both', ...extra}, 'mercator', [0, 0], left), t = asked(a, a.tr, true);
         assert.equal(a.p.over, undefined);
         assert.deepEqual(t.map(s => s.box), [...a.p.boxes!, a.p.iconBox]);
-        assert.ok(t.every(s => !s.quad));
+        assert.ok(t.every(s => !s.quad || s.icon));
+    }
+});
+
+for (const projection of ['mercator', 'globe', 'equal-earth']) test(`a query tests the circles of text above or below its line where it is drawn: ${projection} (#6052)`, () => {
+    for (const pitch of [0, 60]) for (const bearing of [0, 40, 180]) for (const anchor of ['top', 'bottom', 'bottom-left']) for (const extra of [{'text-pitch-alignment': 'map'}, {'text-pitch-alignment': 'viewport'}, {'text-rotation-alignment': 'viewport-glyph'}, {'text-rotation-alignment': 'viewport-glyph', 'text-pitch-alignment': 'map'}, {'text-field': 'Main Street\nNorth'}, {'text-field': '東京都中央区'}]) {
+        // (The glyphs of the same text with its middle on the line say how far `text-anchor` moves the drawn text at each glyph.)
+        const layout = {'text-offset': [1, 0], 'text-size': 24, ...extra}, a = place({...layout, 'text-anchor': anchor}, projection, [pitch, bearing]), b = place({...layout, 'text-anchor': anchor === 'bottom-left' ? 'left' : 'center'}, projection, [pitch, bearing]);
+        const what = `pitch ${pitch}, bearing ${bearing}, ${anchor}, ${JSON.stringify(extra)}`, before = structuredClone(a.p.boxes), far = (x: number, y: number, boxes: number[][]) => Math.min(...boxes.map(c => Math.hypot(x - (c[0] + c[2]) / 2, y - (c[1] + c[3]) / 2)));
+        assert.ok(a.p.over, what);
+        for (const still of [true, true, false]) {
+            const seen = asked(a, a.tr, still).map(t => t.box), on = asked(b, b.tr, still).map(t => t.box), r = seen[0][4];
+            const d = [0, 1].map(k => a.p.curve!.reduce((n, v, i) => n + (i % 3 === k ? v - b.p.curve![i] : 0), 0) / (a.p.curve!.length / 3));
+            assert.ok(Math.hypot(...d) > (pitch ? 2 : 10), `${what}: the text moves by ${d}`);
+            // (The middle of the circles of a text lies at the same shift from that of the text on the line.)
+            const mid = (boxes: number[][], k: number) => (Math.min(...boxes.map(c => c[k])) + Math.max(...boxes.map(c => c[k + 2]))) / 2;
+            // (The circles on the line do not reach along the whole first row of two rows, so there only the shift across the line counts.)
+            const ex = mid(seen, 0) - mid(on, 0) - d[0], ey = mid(seen, 1) - mid(on, 1) - d[1], off = extra['text-field']?.includes('\n') ? Math.abs(ex * d[0] + ey * d[1]) / Math.hypot(...d) : Math.hypot(ex, ey);
+            assert.ok(off < 3, `${what}: the circles are ${off} px off the text`);
+            assert.ok(far(mid(seen, 0), mid(seen, 1), seen) < r * 2.6);
+        }
+        assert.deepEqual(a.p.boxes, before, 'the boxes of the placement stay');
+    }
+});
+
+for (const projection of ['mercator', 'globe', 'equal-earth']) test(`a query tests the circles of text that text-rotate turns where it is drawn: ${projection} (#6052)`, () => {
+    for (const bearing of [0, 40, 180]) for (const anchor of ['top', 'bottom', 'center']) for (const rotate of [45, 90, 180]) for (const extra of [{}, {'text-rotation-alignment': 'viewport-glyph'}]) {
+        const a = place({'text-size': 24, 'text-anchor': anchor, 'text-rotate': rotate, ...extra}, projection, [0, bearing]), what = `bearing ${bearing}, ${anchor}, ${rotate}, ${JSON.stringify(extra)}`;
+        // (The middle of each glyph as `textQuads` in gl.ts draws it: it is turned about the middle of its advance, 17 units above the middle of the line.)
+        const s = a.p.size / EM, rc = Math.cos(rotate * Math.PI / 180), rs = Math.sin(rotate * Math.PI / 180), b = -(17 + BASELINE * EM) * s;
+        const drawn = a.p.shaped!.lines[0].advances.map((advance, i) => {
+            const [x, y, angle] = a.p.curve!.slice(i * 3, i * 3 + 3), u = advance * s / 2 - 17 * s * rs, v = b + 17 * s * rc;
+            return [a.p.ax + x + Math.cos(angle) * u - Math.sin(angle) * v, a.p.ay + y + Math.sin(angle) * u + Math.cos(angle) * v];
+        });
+        const before = structuredClone(a.p.boxes), seen = asked(a, a.tr, true).map(t => t.box);
+        for (const k of [0, 1]) {
+            const mid = (Math.min(...seen.map(c => c[k])) + Math.max(...seen.map(c => c[k + 2]))) / 2, on = drawn.map(c => c[k]);
+            assert.ok(Math.abs(mid - (Math.min(...on) + Math.max(...on)) / 2) < 3, `${what}: the circles are off the text`);
+        }
+        assert.deepEqual(a.p.boxes, before, 'the boxes of the placement stay');
     }
 });
