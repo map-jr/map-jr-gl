@@ -53,3 +53,26 @@ test('renderToSVG draws an image inside text along a line as far along as the ma
     const {point, line} = places();
     assert.ok(Math.abs(line[0] - point[0]) < 0.1, `x ${line[0]} along a line and ${point[0]} at a point`);
 });
+
+test('renderToSVG draws an image in a later row of text along a line at the height of the map (#5946)', () => {
+    const tr = new Transform(); tr.width = 400; tr.height = 300; tr.set([0, 0], 2, 0, 0);
+    const shaper = new EstimateShaper();
+    shaper.images = () => ({width: 20, height: 10, pixelRatio: 1});
+    const src = {font: '400\u0000Noto Sans', haloWidth: 0, halo: [0, 0, 0, 0], color: [0, 0, 0, 1], spacing: 0, justify: 0, rotate: 0};
+    const images = new Map([['arrow', {svg: '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="10"/>', width: 20, height: 10}]]);
+    for (const scales of [[2, 1], [1, 2], [2, 0.5, 1]]) {
+        // (One row for each scale, each with a letter and an image. The section with the scale is the letter.)
+        const size = 24, k = size / EM, one = shaper.shape('A\uE000arrow\uE001\uE000arrow\uE001', '400\u0000Noto Sans', 100, 0, 1.2, size);
+        let top = 0;
+        const rows = scales.map(scale => { const row = {...one.lines[0], scale, top, glyphs: one.lines[0].glyphs!.map(g => ({...g}))}; top += one.lineHeight * scale; return row; });
+        const shaped = {...one, lines: rows, height: top};
+        const curve = rows.flatMap((row, r) => { let pen = -row.width / 2 * k; return row.advances.flatMap(a => { const x = pen; pen += a * k; return [x, (lineMiddle(shaped, r) + BASELINE * EM * row.scale) * k, 0]; }); });
+        const [point, along] = [{}, {curve}].map(extra => {
+            const label = {x: 200, y: 150, angle: 0, size, shaped, src, key: 'k', layer: 'l', tile: 't', ax: 200, ay: 150, depth: 1, opacity: 1, ...extra};
+            const svg = renderSVG({tr, layers: [], items: new Map(), labels: [label as any], images, fontFamily: 'sans-serif'});
+            return [...svg.matchAll(/<use href="#i0" x="([\d.-]+)" y="([\d.-]+)"/g)].map(m => Number(m[2]));
+        });
+        assert.equal(along.length, scales.length * 2, 'each image is drawn');
+        along.forEach((y, i) => assert.ok(Math.abs(y - point[i]) < 0.1, `rows of ${scales}, image ${i}: y ${y} along a line and ${point[i]} at a point`));
+    }
+});

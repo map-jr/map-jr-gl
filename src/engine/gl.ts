@@ -3000,8 +3000,10 @@ export class GLRenderer {
                     // Text along a line: an image has its own place and angle on the line, as a glyph has (see `textQuads`),
                     // and sits where it sits in horizontal text relative to the baseline (one pixel times its font-scale after its place
                     // and 5 units above and 3 such pixels lower than the middle of the line, see below), as in MapLibre GL JS (`getGlyphQuads`); #3963, #5936.
-                    const glyphs = rowGlyphs(shaped), curve = l.curve, up = EM * BASELINE * (shaped.lines[0].scale ?? 1), sec = l.second, rc = Math.cos(l.src.rotate), rs = Math.sin(l.src.rotate);
-                    for (let i = 0; i < glyphs.length; i++) {
+                    const glyphs = rowGlyphs(shaped), curve = l.curve, sec = l.second, rc = Math.cos(l.src.rotate), rs = Math.sin(l.src.rotate);
+                    // (The glyph at "end" is the first of the next row. Each row has the scale that placement put its baseline with, #5946.)
+                    for (let i = 0, row = 0, end = 0, up = 0; i < glyphs.length; i++) {
+                        while (i >= end) { const r = shaped.lines[row++]; end += r.glyphs!.length; up = EM * BASELINE * (r.scale ?? 1); }
                         const g = glyphs[i], img = g.image ? lookup(g.image) : undefined, along = l.ground?.[i * 3] ?? 1;
                         if (!img || !!img.custom !== custom || !along) continue;
                         const ga = curve[i * 3 + 2], gcos = Math.cos(ga) * along, gsin = Math.sin(ga) * along, px = l.ground?.[i * 3 + 1] ?? -gsin, py = l.ground?.[i * 3 + 2] ?? gcos;

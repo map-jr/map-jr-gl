@@ -420,6 +420,40 @@ export default async function labelQueries({page, mode, workerCan}) {
         }
         check('[main] compat: an image inside text beside a font-scale of 0.5, 1 and 2 is at the height of MapLibre GL JS, at a point and along a line, in both renderers (#5945)',
             ['main', 'worker'].every(r => scaledImages[r].every((a, i) => { const b = scaledImages.ml[i]; return a.n > 400 && b.n > 400 && Math.abs(a.y - b.y) < 1; })), JSON.stringify(scaledImages));
+        // Along a line, an image in a later row of text takes the scale of its own row (#5946). Each row has two images, red in
+        // the first and blue in the last. The larger letter is in the first row (left), in the last (middle), and in the first
+        // with an empty row below it (right). `y` is the middle of each color of each label, in pixels.
+        const rowImages = {};
+        for (const [lib, renderer] of [['ml'], ['ours', 'main'], ['ours', 'worker']]) {
+            await page.evaluate(async ([lib, renderer]) => {
+                const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
+                if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:450px;height:300px;z-index:10'}));
+                const row = (image, scale) => [['image', image], {}, ['image', image], {}, 'A', {'font-scale': scale}];
+                const cases = [[2, 1, '\n'], [1, 2, '\n'], [2, 1, '\n\n']];
+                const features = cases.map((_, i) => ({type: 'Feature', properties: {i}, geometry: {type: 'LineString', coordinates: [[30 + (i - 1) * 6.6 - 2.8, 30], [30 + (i - 1) * 6.6 + 2.8, 30]]}}));
+                const m = new mod.Map({container: el, ...renderer && {renderer}, center: [30, 30], zoom: 4, attributionControl: false, fadeDuration: 0, pixelRatio: 1, style: {version: 8, glyphs: location.origin + '/test-glyphs-2942/{fontstack}/{range}.pbf',
+                    sources: {l: {type: 'geojson', data: {type: 'FeatureCollection', features}}}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, ...cases.map(([a, b, gap], i) => ({id: 't' + i, type: 'symbol', source: 'l', filter: ['==', ['get', 'i'], i],
+                        layout: {'symbol-placement': 'line-center', 'text-size': 24, 'text-allow-overlap': true, 'text-font': ['Open Sans Semibold,Arial Unicode MS Bold'], 'text-field': ['format', ...row('red', a), gap, {'font-scale': a}, ...row('blue', b)]}}))]}});
+                m.once('style.load', () => ['red', 'blue'].forEach((name, n) => m.addImage(name, {width: 20, height: 14, data: new Uint8Array(1120).map((_, i) => i % 4 === n * 2 || i % 4 === 3 ? 255 : 0)})));
+                await new Promise((r, no) => { m.once('idle', r); setTimeout(() => no(new Error(`no idle of ${lib} in 30 s`)), 30000); });
+                window.imageMap = m;
+            }, [lib, renderer]);
+            const png = (await page.screenshot({clip: {x: 0, y: 0, width: 450, height: 300}})).toString('base64');
+            rowImages[renderer ?? lib] = await page.evaluate(async png => {
+                window.imageMap.getContainer().remove(); window.imageMap.remove(); delete window.imageMap;
+                const c = Object.assign(document.createElement('canvas'), {width: 450, height: 300}).getContext('2d', {willReadFrequently: true});
+                c.drawImage(await createImageBitmap(await (await fetch('data:image/png;base64,' + png)).blob()), 0, 0);
+                return [0, 1, 2, 3, 4, 5].map(k => {
+                    const ch = k % 2 * 2;
+                    let y = 0, n = 0;
+                    c.getImageData((k >> 1) * 150, 0, 150, 300).data.forEach((v, i, d) => { if (i % 4 === 0 && d[i + ch] > 150 && d[i + 2 - ch] < 100 && d[i + 1] < 100) { y += Math.floor(i / 600); n++; } });
+                    return {y: Math.round(y / n * 10) / 10, n};
+                });
+            }, png);
+        }
+        check('[main] compat: an image in a later row of text along a line is at the height of MapLibre GL JS when the rows differ in font-scale, in both renderers (#5946)',
+            ['main', 'worker'].every(r => rowImages[r].every((a, i) => { const b = rowImages.ml[i]; return a.n > 300 && b.n > 300 && Math.abs(a.y - b.y) < 1; })), JSON.stringify(rowImages));
         // The collision box of a size that depends on the zoom has the size at the zoom of the tile plus 1, as in MapLibre GL JS
         // (#5464). Each row has two symbols, half a pixel farther apart than in the row before: `at` is the number of the first
         // row that shows both. The labels are queried with their icons, on the ground and with a property in the size too.
