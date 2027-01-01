@@ -28,7 +28,7 @@ const mapJoin = (parts: string[], each: (part: string, i: number) => string, sep
 function keepEmptyLines(text: string): string {
     const t = text.trim();
     if (!t) return t;
-    const breaks = (s: string) => s.replace(/[^\n]/g, ''), end = breaks(text.slice(text.trimEnd().length).replace(/[^\n]+$/, '\n'));
+    const breaks = (s: string) => s.replace(/[^\n]/g, ''), after = text.slice(text.trimEnd().length), end = breaks(after) + (!after || after.endsWith('\n') ? '' : '\n');
     return breaks(text.slice(0, text.length - text.trimStart().length)) + t + (end === '\n' ? '' : end);
 }
 
