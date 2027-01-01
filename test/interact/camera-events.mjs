@@ -40,6 +40,24 @@ export default async function cameraEvents({page, mode}) {
             check(`[${mode}] maplibre-compat: ${ease === 'jump' ? 'jumpTo()' : ease ? 'stop() and easeTo()' : 'stop()'} in a ${type} listener of ${{zoom: 'a pinch', tilt: 'a tilt with two fingers', mouse: 'a drag', wheel: 'a wheel zoom'}[gesture]} fires the end events${ease ? ' of both movements' : ''} (${gesture === 'wheel' ? '#5887' : '#5922'})`,
                 (gesture === 'wheel' ? r.log.startsWith(want) && !/zoomstart(?!.*zoomend)/.test(r.log) : r.log === want) && !r.moving && !r.zooming, JSON.stringify(r));
         }
+        // remove() after stop() in a listener of a wheel zoom does not lose the `moveend`, as in MapLibre GL JS (#5887).
+        const removed = lib => page.evaluate(async ([lib, renderer]) => {
+            const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
+            if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:400px;z-index:99'}));
+            const m = new mod.Map({container: el, renderer, center: [10, 30], zoom: 2.5, attributionControl: false, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}});
+            await new Promise(r => m.once('idle', r));
+            const log = [];
+            for (const t of ['movestart', 'moveend', 'zoomstart', 'zoomend']) m.on(t, () => log.push(t));
+            m.once('move', () => { m.stop(); m.remove(); });
+            m.getCanvas().dispatchEvent(new WheelEvent('wheel', {deltaY: -100, clientX: 150, clientY: 150, bubbles: true, cancelable: true}));
+            await new Promise(r => setTimeout(r, 800));
+            el.remove();
+            return log.join(' ');
+        }, [lib, mode]).catch(e => String(e));
+        const removedOurs = await removed('ours'), removedMl = await removed('ml');
+        check(`[${mode}] maplibre-compat: stop() and remove() in a move listener of a wheel zoom keep the moveend, as in MapLibre GL JS (#5887)`,
+            removedOurs === removedMl && removedMl === 'movestart zoomstart zoomend moveend', JSON.stringify({removedOurs, removedMl}));
         // stop() during an easeTo ends the movement inside the call, with moveend and no move, as in MapLibre GL JS (#2393).
         const stopOrder = lib => page.evaluate(async ([lib, renderer]) => {
             const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');

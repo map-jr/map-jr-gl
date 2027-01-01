@@ -1822,6 +1822,8 @@ export class Map extends CoreMap {
             const parts = location.hash.slice(1).split('&'), rest = (hash === true ? parts.slice(1) : parts.filter(p => p.split('=')[0] !== hash)).join('&');
             history.replaceState(history.state, '', location.href.replace(/(#.*)?$/, rest && '#' + rest));
         }
+        // (After `stop()` in a listener of a gesture, whose `moveend` waits for the listeners, #5887.)
+        if (this.report?.ended) { this.report.ended = false; this.fire('moveend'); if (this.removed) return; }
         super.remove(); this.unfollowClock(); this.getContainer().classList.remove('maplibregl-map');
     }
     /** The engine takes the time of `setNow` for its animations while the time is frozen (#3141). */
