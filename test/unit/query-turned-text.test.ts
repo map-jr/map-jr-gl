@@ -141,6 +141,27 @@ for (const projection of ['mercator', 'globe', 'equal-earth']) test(`text-rotate
     }
 });
 
+for (const projection of ['mercator', 'globe', 'equal-earth']) test(`a section of another font-scale keeps the characters of a column at the places of MapLibre GL JS, and the circles of a query with them: ${projection} (#6097)`, () => {
+    for (const pitch of [0, 60]) for (const bearing of [80, 280]) for (const scales of [[1, 1.4, 1], [1, 0.6, 1], [0.7, 0.7, 0.7]]) for (const align of ['bottom', 'center']) for (const ground of ['map', 'viewport']) {
+        const a = place({'text-field': ['format', ...scales.flatMap((s, i) => ['東京都'[i], {'font-scale': s, 'vertical-align': align}])], 'text-size': 24, 'text-pitch-alignment': ground}, projection, [pitch, bearing]), {p, tr} = a as any;
+        const what = `pitch ${pitch}, bearing ${bearing}, ${scales}, ${align}, ${ground}`, largest = Math.max(...scales), on: number[][] = [], middle = [0, 0], c = p.curve, g = p.ground, s = p.size / EM;
+        scales.forEach((k, i) => {
+            // (`shapeLines`, `align` and `getGlyphQuads` of MapLibre GL JS: the middle of the character is `across` units to the left of the line, for
+            // a column that reads down, and its baseline is 17 + BASELINE em times its scale less 7 units below the start of its step.)
+            const across = 24 * (largest - k) + (largest === 1 ? 14.4 : 17) - 28.8 * largest / 2, t = c[i * 3 + 2], n = g?.[i * 3] ?? 1, dy = p.shaped.lines[0].glyphs[i].dy;
+            const at = (x: number, y: number) => [c[i * 3] + (Math.cos(t) * n * x + (g?.[i * 3 + 1] ?? -Math.sin(t)) * (y + dy)) * s, c[i * 3 + 1] + (Math.sin(t) * n * x + (g?.[i * 3 + 2] ?? Math.cos(t)) * (y + dy)) * s];
+            on.push(at(12 * k + across, 12 * k + 7 - (17 + BASELINE * EM) * k));
+            at(12 * k, -BASELINE * EM * k).forEach((v, j) => middle[j] += v / 3);
+        });
+        // (The point of each character on the line: all are on one straight line through the anchor, and the steps are those of the scales.)
+        const dx = on[2][0] - on[0][0], dy = on[2][1] - on[0][1], length = Math.hypot(dx, dy), slack = projection === 'globe' ? 1.5 : 0.2;
+        for (const [x, y] of on) assert.ok(Math.abs(x * dy - y * dx) / length < slack, `${what}: ${on}`);
+        if (!pitch && projection !== 'equal-earth') assert.ok(Math.abs(length - 12 * (scales[0] + 2 * scales[1] + scales[2])) < 0.5, `${what}: ${length} px long`);
+        const boxes = asked(a, tr, true).map(t => t.box), off = [0, 1].map(k => (Math.min(...boxes.map(q => q[k])) + Math.max(...boxes.map(q => q[k + 2]))) / 2 - [p.ax, p.ay][k] - middle[k]);
+        assert.ok(Math.hypot(...off) < 5, `${what}: the circles are ${off} px from the text`);
+    }
+});
+
 for (const projection of ['mercator', 'globe', 'equal-earth']) test(`a query tests circles along the whole longest row of text on a line, without gaps: ${projection} (#6069)`, () => {
     for (const pitch of [0, 60]) for (const anchor of ['center', 'left', 'right']) for (const field of ['Main\nStreet North', 'Main Street\nNo', 'A\nMain Street\nB', '\nA\nStreet North\n']) {
         const a = place({'text-field': field, 'text-anchor': anchor}, projection, [pitch, 0], false), what = `${JSON.stringify(field)}, pitch ${pitch}, ${anchor}`, before = structuredClone(a.p.boxes);

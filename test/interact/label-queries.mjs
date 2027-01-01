@@ -1830,6 +1830,12 @@ export default async function labelQueries({page, mode, workerCan}) {
         const columnTurns = [await columnText(turnCases), await columnText(turnCases, {pitch: 60, projection: 'globe'})];
         check('[compat] text-rotate turns CJK text in a column along a line about the same point as in MapLibre GL JS, flat and on a tilted globe, and a query finds it where it is drawn, with both renderers (#6096)',
             columnTurns.every(sameColumns), JSON.stringify(columnTurns));
+        // The characters that stand upright in a column beside a section of another `font-scale` have the place of MapLibre GL JS, and a query finds them there (#6097).
+        const scaled = (...parts) => ['format', ...parts.flatMap(([text, scale = 1, more]) => [text, {'font-scale': scale, ...more}])], large = scaled(['東'], ['京', 1.4], ['都']);
+        const scales = [['center', 80, large], ['top', 80, large], ['center', -70, large, {'text-rotate': 40}], ['center', 80, scaled(['東京', 0.7])], ['center', 80, large, {'text-line-height': 2}], ['center', -70, scaled(['東'], ['京', 1.4, {'vertical-align': 'top'}], ['都', 1, {'vertical-align': 'center'}])]];
+        const columnScales = [await columnText(scales), await columnText(scales, {pitch: 60, projection: 'globe'})];
+        check('[compat] CJK text in a column along a line with a section of another font-scale has the place of MapLibre GL JS, flat and on a tilted globe, and a query finds it where it is drawn, with both renderers (#6097)',
+            columnScales.every(sameColumns), JSON.stringify(columnScales));
         // At pitch 0 and 1 a symbol that `symbol-height-offset` raises or lowers by 5 km has the size and the place of MapLibre GL JS, and a query finds it
         // there (#6070): text, text on the ground and icons, with a height of the layer and one of the data. `ink` is the middle of the symbol in
         // pixels from the middle of the map, `dark` its pixels, and `found` and `n` the middle and the count of the points that a query finds.
