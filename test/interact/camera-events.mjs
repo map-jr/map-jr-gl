@@ -323,6 +323,32 @@ export default async function cameraEvents({page, mode}) {
             check(`[${mode}] an idle follows the moveend of a drag whose wheel zoom ended while the button was down (#6044)`, /zoomend .*moveend.* idle/.test(rests), rests);
             check(`[${mode}] stop() in the zoomend of a wheel zoom during a drag fires one moveend, as in MapLibre GL JS (#6044)`,
                 [stopped, stoppedMl].every(r => r.split('moveend').length === 2 && /zoomend .*dragend .*moveend/.test(r)), JSON.stringify({stopped, stoppedMl}));
+            // A press with the right button right after a drag stops the fling that has not started, and the movement ends with one `moveend`. A fling
+            // that has started goes on (#6061). `at once`: before the frame that sends the fling. `sent`: in that frame, before a report of it.
+            for (const when of ['at once', 'sent', 'started']) {
+                const flung = async lib => {
+                    await open(lib, false);
+                    return page.evaluate(async when => {
+                        const d = window.dragLog, c = [...document.querySelectorAll('canvas')].at(-1), frame = () => new Promise(requestAnimationFrame), wait = ms => new Promise(r => setTimeout(r, ms));
+                        const send = (type, x, button, buttons) => c.dispatchEvent(new PointerEvent(type, {bubbles: true, cancelable: true, clientX: x, clientY: 200, button, buttons, pointerId: 1, pointerType: 'mouse', isPrimary: true}));
+                        send('pointerdown', 80, 0, 1);
+                        for (let i = 1; i <= 8; i++) { send('pointermove', 80 + 30 * i, -1, 1); await frame(); await wait(10); }
+                        const lng = () => d.m.getCenter ? d.m.getCenter().lng : d.m.state.get().view.center[0];
+                        send('pointerup', 320, 0, 0);
+                        const released = lng();
+                        if (when === 'sent') await frame();
+                        if (when === 'started') for (let n = 0; n < 300 && Math.abs(lng() - released) < 0.5; n++) await frame();
+                        const at = lng();
+                        send('pointerdown', 320, 2, 2); send('pointerup', 320, 2, 0);
+                        await wait(2500);
+                        const went = Math.abs(lng() - at), log = d.end().at(-1);
+                        return {ends: log.split('moveend').length - 1, moveendLast: log.endsWith('moveend'), goesOn: went > 0.3};
+                    }, when);
+                };
+                const ours = await flung('ours'), api = await flung('main API');
+                check(`[${mode}] a press with the right button ${when === 'started' ? 'during a fling lets it go on' : `right after a drag (${when}) ends the movement with one moveend`} (#6061)`,
+                    [ours, api].every(r => r.ends === 1 && r.moveendLast && (when !== 'started' || r.goesOn)), JSON.stringify({ours, api}));
+            }
             // A wheel zoom that a drag begins in, or that begins in a drag, ends during the drag, as in MapLibre GL JS (#6044). `moving`: the drag begins while the
             // zoom moves. `arrived`: it begins after the zoom reached its end, and before `zoomend`. (A loaded machine can be too late for that: then again.)
             for (const globe of [false, true]) for (const when of ['moving', 'arrived', 'in the drag']) {

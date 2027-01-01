@@ -3674,7 +3674,9 @@ export class Map {
             }
             flushPan();
             // (As in MapLibre GL JS, a press does not end a wheel zoom, #4274, and a press that can turn the map stops an ease only once it turns, #6061.)
-            if (!rotating || pointers.size > 1 || this.awaitingInertia) stopAtPress();
+            if (!rotating || pointers.size > 1) stopAtPress();
+            // (It stops a fling that has not started, and ends the movement here, as no report of the engine would.)
+            else if (this.awaitingInertia) { stopAtPress(); endStopped(); }
             if (pointers.size === 1) {
                 // (As in MapLibre, a mouse button that is down makes `dragPan` active before the pointer moves.)
                 this.dragPan.active = e.pointerType === 'mouse' && !rotating && this.dragPan.isEnabled();
