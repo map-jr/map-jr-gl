@@ -235,7 +235,8 @@ export default async function terrain({page, mode}) {
             one > 0 && steps.every(([k, v]) => v.late === 0 && v.idles === 1 && v.made > 0 && (!k.startsWith('compat') || v.made <= one * (/translate|replaced|delay/.test(k) ? 2 : 1))), JSON.stringify(Object.fromEntries(steps.map(([k, v]) => [k, [v.made, v.late, v.idles]]))));
     }
     // #6023: with 3D terrain on a map at rest, a changed paint value shows on the whole ground in one frame. Before, two ground tiles
-    // in each frame took the new color. Each drawn frame is read at 48 points.
+    // in each frame took the new color. Each drawn frame is read at 48 points. A change of a layer that is not on the ground draws at
+    // most two of the pictures of the ground in a frame (`above`, counted in the main renderer).
     {
         const r = await page.evaluate(async renderer => {
             const {Map} = await import('/dist/map-jr-gl-maplibre-compat.js');
@@ -243,8 +244,8 @@ export default async function terrain({page, mode}) {
             c.fillStyle = 'rgb(128,0,0)'; c.fillRect(0, 0, 256, 256);
             const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:900px;height:700px;z-index:60'}));
             const map = new Map({container: el, renderer, center: [0, 0], zoom: 4.9, attributionControl: false, fadeDuration: 0, style: {version: 8, terrain: {source: 'dem'},
-                sources: {dem: {type: 'raster-dem', tiles: [flat.toDataURL('image/png')], encoding: 'terrarium', tileSize: 256, maxzoom: 4}},
-                layers: [{id: 'bg', type: 'background', paint: {'background-color': '#f00', 'background-color-transition': {duration: 0}}}]}});
+                sources: {dem: {type: 'raster-dem', tiles: [flat.toDataURL('image/png')], encoding: 'terrarium', tileSize: 256, maxzoom: 4}, dot: {type: 'geojson', data: {type: 'Point', coordinates: [0, 0]}}},
+                layers: [{id: 'bg', type: 'background', paint: {'background-color': '#f00', 'background-color-transition': {duration: 0}}}, {id: 'dot', type: 'circle', source: 'dot', paint: {'circle-radius': 1, 'circle-color': '#f00', 'circle-opacity': 0, 'circle-radius-transition': {duration: 0}}}]}});
             await new Promise(ok => map.once('idle', ok));
             const g = Object.assign(document.createElement('canvas'), {width: 8, height: 6}).getContext('2d', {willReadFrequently: true}), frames = [];
             g.imageSmoothingEnabled = false;
@@ -259,11 +260,20 @@ export default async function terrain({page, mode}) {
                 for (const end = performance.now() + 5000; frames.at(-1) !== want && performance.now() < end;) await new Promise(ok => setTimeout(ok, 50));
                 all.push([...frames]);
             }
+            map.off('render', read);
+            await new Promise(ok => setTimeout(ok, 300));
+            const P = WebGL2RenderingContext.prototype, mipmap = P.generateMipmap, above = [];
+            let pictures = 0;
+            P.generateMipmap = function (...a) { if (this.canvas === map.getCanvas()) pictures++; return mipmap.apply(this, a); };
+            map.on('render', () => { above.push(pictures); pictures = 0; });
+            map.setPaintProperty('dot', 'circle-radius', 2);
+            await new Promise(ok => setTimeout(ok, 600));
+            P.generateMipmap = mipmap;
             map.remove(); el.remove();
-            return all;
+            return {all, above};
         }, mode);
         check(`[${mode}] 3D terrain: a changed color shows on the whole ground in one frame on a map at rest (#6023)`,
-            r.length === 3 && r.every((f, i) => f.at(-1) === (i % 2 ? 0 : 48) && f.every(n => n === 0 || n === 48)), JSON.stringify(r));
+            r.all.length === 3 && r.all.every((f, i) => f.at(-1) === (i % 2 ? 0 : 48) && f.every(n => n === 0 || n === 48)) && r.above.length > 0 && r.above.every(n => n <= 2), JSON.stringify(r));
     }
     await page.screenshot({path: `${out}/terrain-${mode}.png`});
 }
