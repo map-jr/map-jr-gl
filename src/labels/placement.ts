@@ -310,7 +310,7 @@ function groundFrame(tr: Transform, it: RenderItem<unknown>, x: number, y: numbe
  * first order is that of `f` at (u, v), and where (u, v) goes on the screen from the anchor. A frame without a second
  * order (`groundFrame` off the globe) is the same at every point.
  */
-const frameAt = (f: number[], u: number, v: number): [number[], number, number] => {
+export const frameAt = (f: number[], u: number, v: number): [number[], number, number] => {
     const x = u * f[0] + v * f[2], y = u * f[1] + v * f[3];
     if (f.length < 10 || !u && !v) return [f, x, y];
     return [[f[0] + 2 * f[4] * u + f[6] * v, f[1] + 2 * f[5] * u + f[7] * v, f[2] + f[6] * u + 2 * f[8] * v, f[3] + f[7] * u + 2 * f[9] * v, f[4], f[5], f[6], f[7], f[8], f[9]],
