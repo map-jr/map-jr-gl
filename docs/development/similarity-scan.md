@@ -63,6 +63,28 @@ project and changes the table. The version of MapLibre GL JS is the one in `pack
 version that `test/conformance` and the docs compare with. When a project of `ACKNOWLEDGEMENTS.md` is not in the table,
 add it.
 
+## Result of 2026-12-31
+
+The scan ran for the release 0.18.5 on the source of `main` at the commit `28d2289a` with #6020, #6021, #6022, #6026 and
+#6027 merged into it, with 50,706 lines of TypeScript in `src/` and 78,913 lines in the source of MapLibre GL JS 6.23.1
+(test files and `.d.ts` files left out). The other projects are those of 2026-12-30, each still at the latest version, so
+the table does not change. The draft maplibre/maplibre-gl-js#9213 was not compared, because the session that ran the scan
+could not read that repository on GitHub. The same scan of `v0.18.4` was compared with this one.
+
+- **jscpd** (25 tokens) found 12 clones between `src/` and the other projects. They are those of `v0.18.4` with the same
+  lengths. The longest has 94 tokens (`compat-types.ts:510-527`, the `StyleImageInterface` type).
+- **`scripts/similarity-scan.mjs`** found 186 runs of at least 40 tokens, and 187 for `v0.18.4`. The longest has 157
+  tokens (`NEUTRAL`, `src/labels/vertical.ts:7`, acknowledged). One run has another length: a list of imports (42 tokens,
+  `src/server.ts:11-14`). It is not copied code.
+- **The globe camera:** `fit` and `turnTo` of `src/geo/globe.ts`, which #5992 and #5976 wrote again, have no run of 40
+  tokens. They were also read next to `cameraForBoxAndBearing` and `getCameraForLocationAtPoint` of MapLibre GL JS 6.23,
+  and they are close translations of these two. `ACKNOWLEDGEMENTS.md` and `THIRD-PARTY-LICENSES.md` name both.
+- **Shaders:** the text of the shaders in strings of `src/` has the same 12 runs of at least 30 tokens with the shaders of
+  MapLibre GL JS as in `v0.18.4`. The longest has 94 tokens (`hillshade_prepare`). The script that takes the shaders out
+  of the strings was written again for this scan, so the number differs from the 13 of 2026-12-30.
+
+No block is a copy of code without its notice.
+
 ## Result of 2026-12-30
 
 The scan ran for the release 0.18.4 on the source of `main` at the commit `3c9146f1`, with 50,368 lines of TypeScript in

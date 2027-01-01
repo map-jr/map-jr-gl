@@ -198,7 +198,7 @@ export default async function events({page, mode, workerCan}) {
         for (let i = 0; i < 10000; i++) m.setFeatureState({source: 'omt', sourceLayer: 'building', id: 100000 + i}, {hover: true});
         await wait(0); // (the calls of one task go together, #5381)
         const sent = [];
-        MessagePort.prototype.postMessage = function (message, ...rest) { if (message?.type === 'featureState') sent.push(JSON.stringify(message.states).length); return post.call(this, message, ...rest); };
+        MessagePort.prototype.postMessage = function (message, ...rest) { if (message?.name === 'setFeatureState') sent.push(JSON.stringify(message.args[1]).length); return post.call(this, message, ...rest); };
         m.setFeatureState(f, {hover: false});
         await wait(200);
         m.removeFeatureState({source: 'omt'});
@@ -230,7 +230,7 @@ export default async function events({page, mode, workerCan}) {
         m.addLayer({id: s, type: 'circle', source: s, paint: {'circle-radius': ['case', ['boolean', ['feature-state', 'on'], false], 20, 0]}});
         await new Promise(r => m.once('idle', r));
         const was = [Worker.prototype, MessagePort.prototype].map(p => [p, p.postMessage]);
-        for (const [p, post] of was) p.postMessage = function (c, ...rest) { for (const x of c?.type === 'many' ? c.list : [c]) if (x?.type === 'featureState') posts.push([this, x.source, Object.keys(x.states).length]); return post.call(this, c, ...rest); };
+        for (const [p, post] of was) p.postMessage = function (c, ...rest) { for (const x of c?.type === 'many' ? c.list : [c]) { const [source, states] = x?.type === 'featureState' ? [x.source, x.states] : x?.name === 'setFeatureState' ? x.args : []; if (states) posts.push([this, source, Object.keys(states).length]); } return post.call(this, c, ...rest); };
         const ask = () => m.queryFeatures({x: at.x + 10, y: at.y}, {layers: [s]});
         for (let id = 1; id <= 500; id++) for (const source of [s, s + '2']) m.setFeatureState({source, id}, {on: true, id});
         const found = await ask();

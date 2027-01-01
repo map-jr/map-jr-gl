@@ -10,7 +10,7 @@
 import {EXTENT, GEOJSON_PREFIX, clamp, latFromMerc, lngFromMerc, type TileID} from '../geo/geo.ts';
 import {compileFilter, own as ownProperty, pickImage, textOf, type Feature} from '../style/expr.ts';
 import {overlaps, type LabelSrc} from '../tiles/tile.ts';
-import {isGeometrySource, mapTranslate, screenTranslate, tileURL, type CompiledLayer, type SourceInfo} from '../style/style.ts';
+import {isGeometrySource, mapTranslate, tileURL, type CompiledLayer, type SourceInfo} from '../style/style.ts';
 import {VARIANT} from '../style/markers.ts';
 import {boxAround, CollisionGrid, eastAngle, flatSize, groundSteps, liftOf, padBy, placeLabels, stretchAt, type Placed} from '../labels/placement.ts';
 import type {Shaped} from '../labels/text.ts';

@@ -153,7 +153,7 @@ export function groundSources(this: any, id: TileID, zt: number, stamp: string) 
     let signature = `${zt}|${this.styleVersion}`;
     for (const source in this.style.sources) {
         const src = this.style.sources[source];
-        if (!this.layers.some((l: CompiledLayer) => l.source === source && l.type !== 'symbol' && l.type !== 'fill-extrusion' && l.type !== 'circle' && l.type !== 'heatmap' && !l.raised && l.visible && zt >= l.minzoom && zt < l.maxzoom)) continue;
+        if (!this.layers.some((l: CompiledLayer) => l.source === source && inPictures(l, zt))) continue;
         if (src.coordinates) { const list = this.layerCode?.pictureItems.call(this, source, view) ?? []; items.set(source, list); signature += `,${source}:${list[0]?.tile.uid ?? ''}`; continue; }
         // Vector tiles are of the level of the ground tile. Image tiles (raster, elevation) are those that the view
         // itself selects, by the rule of MapLibre for each image tile: the ones that touch this ground tile are drawn
@@ -215,6 +215,24 @@ export function groundSources(this: any, id: TileID, zt: number, stamp: string) 
     let revs = 0;
     for (const k of keys) { const t = this.tiles.get(k); if (t) { t.used = this.frameNo; revs += t.rev!; } else { revs = NaN; complete = false; } }
     return {stamp, view, items, around, signature, labels, complete, keys, revs, version: this.tilesVersion};
+}
+
+/** Whether a layer is drawn into the pictures of the ground at their zoom. */
+const inPictures = (l: CompiledLayer, zt: number) => l.type !== 'symbol' && l.type !== 'fill-extrusion' && l.type !== 'circle' && l.type !== 'heatmap' && !l.raised && l.visible && zt >= l.minzoom && zt < l.maxzoom;
+
+/**
+ * A changed paint value of a layer in the pictures of the ground applies at once, or after the delay of its transition, and
+ * does not move to the new value (#5996): one step of a transition would draw each picture in view again. (MapLibre GL JS
+ * 6.23 draws the pictures at the start of the transition only, so the ground keeps the old value there.)
+ */
+export function landPaint(this: any, now: number) {
+    if (!(this.style.terrain?.exaggeration > 0)) return;
+    let landed = false;
+    for (const l of this.layers) if (inPictures(l, this.pictureZoom)) for (const k in l.p) {
+        const {begin, to} = l.p[k];
+        if (begin <= now) { l.p[k] = to; landed = true; }
+    }
+    if (landed) this.styleVersion++;
 }
 
 /** Whether a layer of the ground is moved by fill-translate or line-translate at the zoom of the pictures. */

@@ -13,8 +13,8 @@ test('the worker file does not repeat the value function of its messages or the 
     assert.equal(count(worker, 'The page sent no URL for the part'), 1);
     assert.ok(!worker.includes('Symbol.toStringTag'));
     assert.ok(!/`[^`]*\/\*[^`]*\*\/[^`]*void main/.test(worker), 'a shader of the worker file has a block comment');
-    // (The names of SPEC leave out their layer type, which the module puts back.)
-    assert.ok(!worker.includes('`fill-extrusion-height`') && worker.includes('`-height`'));
+    // (The names of SPEC leave out their layer type, or the whole name when the key gives it. The module puts them back.)
+    assert.ok(!worker.includes('`fill-extrusion-height`') && !worker.includes('`-height`') && worker.includes('`-vertical-gradient`'));
 });
 
 test('the page script has CONTROL_CSS without line breaks, and server.js keeps them (#2342)', () => {

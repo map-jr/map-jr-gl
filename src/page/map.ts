@@ -1385,7 +1385,7 @@ export class Map {
         } else if (e.type === 'icons') {
             this.spriteNames = e.names;
         } else if (e.type === 'places') {
-            for (const [source, id, at] of e.pins) for (const p of this.pins) if (p.source === source && p.id === id) p.fn(at);
+            this.onPlaces?.(e.pins);
         } else if (e.type === 'followEnd') {
             // (The event names the point whose follow ended. A follow that a newer one replaced was told by `_follow` already, #4364.)
             const f = this.followed;
@@ -1629,8 +1629,8 @@ export class Map {
     setCursor(cursor: string) { this.canvas.style.cursor = cursor; return this; }
     /** @internal Set by the main API: the features of `interactiveLayers` under a point, or nothing when there are none to ask for. */
     pressFeatures?: (point: {x: number; y: number}) => Promise<RenderedFeature[]> | undefined;
-    /** @internal Set by the main API: the features that the last query of `state.hover` found under a point, or nothing when it was for another point or view. */
-    hoverFeatures?: (point: {x: number; y: number}) => RenderedFeature[] | undefined;
+    /** @internal Set by the main API: calls the listeners of a press (`call`) when the features under it are known (`pressed` of host-map.ts). */
+    whenPressed?: (data: Record<string, unknown>, call: (extra?: object) => void) => void | PromiseLike<unknown>;
     /**
      * Calls the listeners of the event `type` with `data` as the event, as in MapLibre GL JS. Controls and plugins use it for their own events.
      * (A subclass that sends an event later returns a promise for that moment: the default action of the map waits for it.)
@@ -1642,14 +1642,9 @@ export class Map {
         // The listeners of `once` come after the others, also those that one of the others has just added, as in MapLibre GL JS (#5484).
         // A listener that throws does not stop the listeners after it: its error is an `error` event.
         const call = (extra?: object) => { for (const once of [false, true]) for (const fn of [...(once ? this.listeners[type] : list) ?? []]) if (!!fn.of === once) try { fn(Object.defineProperties({type, target: this}, {...Object.getOwnPropertyDescriptors(data), ...extra && Object.getOwnPropertyDescriptors(extra)})); } catch (error) { if (type === 'error') logError(error); else this.fire('error', {error}); } };
-        // The main API gives a press the features under it (#4874). The query is asynchronous, so the listeners wait for it, up to 300 ms
-        // (as the compat entry does for a layer listener, #4879), and the press holds the drag until they are done. For a late answer, the features are those of `state.hover` there (#5419), or none.
-        const press = this.pressFeatures;
-        if (press && list?.length && data.point && (type === 'mousedown' || type === 'touchstart')) {
-            const found = this.early(data.originalEvent)?.found ?? press(data.point as {x: number; y: number});
-            if (!found) call({features: []});
-            else return Promise.race([found, new Promise<RenderedFeature[]>(r => setTimeout(() => r(this.hoverFeatures?.(data.point as {x: number; y: number}) ?? []), this.left(data.originalEvent, 300)))]).then(features => { if (!this.removed) call({features}); });
-        } else call();
+        const press = list?.length && data.point && (type === 'mousedown' || type === 'touchstart') ? this.whenPressed : undefined;
+        if (press) return press.call(this, data, call);
+        call();
         // (A query that the removal of the map or the loss of the context rejects is not an error of the map.)
         if ((type === 'click' || type === 'mousemove') && data.point) this.dispatchLayerEvents(type, data).catch(error => this.removed || this.restarting || this.fire('error', {error}));
         // As in MapLibre GL JS, the pointer that leaves the canvas leaves the layers that it was over.
@@ -1787,7 +1782,7 @@ export class Map {
     jumpTo(o: CameraInput) {
         // Applied locally as well, so reads immediately after a write are correct even when the engine is in a worker.
         const padding = o.padding === undefined ? undefined : paddingOf(o.padding);
-        if (this.onward) return this.goOn({padding});
+        if (this.onward) return this.onward({padding});
         if (padding ?? this.inset) this.tr.padding = padding ?? this.inset!;
         this.inset = undefined;
         this.tr.set(o.center, o.zoom, o.bearing, o.pitch, o.roll);
@@ -1803,25 +1798,12 @@ export class Map {
     }
     /** @internal True during `moveTo` of the main API: a jump to the view that the map has fires the events of a move too, as in MapLibre GL JS. */
     _tell = false;
-    /** True while the host applies a change of `padding` or `centerElevation` during a move, which goes on (#5339). */
-    protected onward = false;
+    /** Set while the host applies a change of `padding` or `centerElevation` during a move, which goes on (`during` of host-map.ts, #5339): it sends the change. */
+    protected onward?: (o: {padding?: [number, number, number, number]; elevation?: number | null}) => this;
     /** The last padding that the host sent during a move: `tr.padding` goes to it with the move. */
     private inset?: [number, number, number, number];
-    /** @internal Runs `f`, whose `jumpTo` or `setCenterElevation` keeps a movement that runs. */
-    _onward(f: () => void) { this.onward = this.moving || !!this.eased; try { f(); } finally { this.onward = false; } }
     /** @internal `view` gives the end of the animation that was sent last: a new padding calls it again, because the zoom of a fit depends on the padding. */
     _ends(view: () => {center?: LngLatLike; zoom?: number}) { if (this.eased) this.eased.view = view; }
-    private goOn(o: {padding?: [number, number, number, number]; elevation?: number | null}) {
-        const e = this.eased;
-        if (o.padding) this.inset = o.padding;
-        const {center, zoom} = o.padding && e?.view?.() || {}, to = {...o, ...center && {center: toLngLat(center)}, ...zoom !== undefined && {zoom}};
-        this.post({type: 'jump', ...to, on: true});
-        // (A restart of the engine runs the ease again. It sends the height on its own, see `resend`.)
-        if (e) e.c = {...e.c, ...to, elevation: undefined} as Command;
-        // (A drag, a glide or a wheel zoom has the padding at once; the reports of a move bring it.)
-        else { if (o.padding) this.tr.padding = o.padding; this.jumped = this.seq; this.held = null; }
-        return this;
-    }
     /**
      * `aroundPoint` ([x, y], CSS pixels) keeps the place under that point where it is (the compat entry turns its option `around`, a position, into it). `offset` ([x, y] or {x, y}, CSS pixels) puts `center` at that distance from the center of the view, as in
      * MapLibre GL JS. `easing` maps the time (0 to 1) to the progress (0 to 1); it is sampled into a table of 65
@@ -2030,7 +2012,7 @@ export class Map {
     setCenterElevation(meters: number | null) {
         if (meters !== null && !Number.isFinite(meters)) { console.warn(`[map-jr-gl] E20897 setCenterElevation(${meters}): the height is not a number. Pass a number of meters, or null to put the center on the ground.`); return this; }
         const elevation = this.heldFrom(meters);
-        if (this.onward) return this.goOn({elevation});
+        if (this.onward) return this.onward({elevation});
         this.uncoverSoon();
         this.post({type: 'jump', elevation});
         this.jumped = this.seq;
@@ -2058,7 +2040,7 @@ export class Map {
         return this;
     }
     /** Returns the box that the map center stays in, or `null` when there is none. */
-    getMaxBounds() { const b = this.tr.maxBounds; return b && {getWest: () => b[0], getSouth: () => b[1], getEast: () => b[2], getNorth: () => b[3], toArray: () => [[b[0], b[1]], [b[2], b[3]]]}; }
+    getMaxBounds() { const b = this.tr.maxBounds; return b ? boundsOf(b) : null; }
     /** The data of a source changed: the source is not loaded until the engine says so. */
     /** `data`: new data of a GeoJSON source, which keeps what `onlyJumps` says until the data is sent (the camera reports wait for it). */
     protected unloaded(id: string, data?: boolean) { this.loadedSources.delete(id); this._sourcesChanged?.(); this.tilesLoaded = false; if (data) this.dataSeq = Infinity; else this.onlyJumps = false; }
@@ -2466,24 +2448,9 @@ export class Map {
         const still = !!this.motion?.matches;
         this.post({type: 'animations', list: this.animations!.map(a => ({...a, still: still && !a.essential})), hidden: this.outOfView || document.hidden});
     }
-    /** The paint loops of `animations` (#1870), instead of the ones before. */
-    _animations(list: LayerAnimation[]) {
-        this.animations = list;
-        this.uncoverSoon();
-        if (list.length && !this.viewWatch && typeof IntersectionObserver != 'undefined') {
-            this.viewWatch = new IntersectionObserver(e => { const out = !e[e.length - 1].isIntersecting; if (out !== this.outOfView && this.animations) { this.outOfView = out; this.sendAnimations(); } });
-            this.viewWatch.observe(this.container);
-            this.motion = globalThis.matchMedia?.('(prefers-reduced-motion: reduce)');
-            this.motion?.addEventListener('change', () => { if (this.animations && !this.removed) this.sendAnimations(); });
-        }
-        this.sendAnimations();
-    }
     /** The GeoJSON of a source with the option `live` (#1870), or `null` when the source has tiles again. `trail`: the positions of `live.trail` (#4361). */
     _live(source: string, data: unknown, glide = 0, extrapolate?: number, trail?: number) {
         const at = Date.now();
-        // (A long past trail is cut here, before the structured clone of the post and before the copy that a repost keeps (#4604): the engine reads only the last `trail` entries, and a feature of a source without `live.trail` keeps an empty "trail", which the engine warns about.)
-        const keep = Math.max(0, Math.floor(+trail!) || 0), cut = (f: any) => Array.isArray(f?.trail) && f.trail.length > keep ? {...f, trail: keep ? f.trail.slice(-keep) : []} : f;
-        if (data && typeof data == 'object') data = (data as any).type === 'FeatureCollection' && Array.isArray((data as any).features) ? {...data, features: (data as any).features.map(cut)} : cut(data);
         if (data == null) delete this.livePoints[source]; else this.livePoints[source] = {data, glide, extrapolate, trail, at};
         this.uncoverSoon();
         this.post({type: 'live', source, data, glide, extrapolate, trail, at});
@@ -2492,21 +2459,10 @@ export class Map {
     _chase?: [string, string | number];
     /** The place `[x, y]` that a zoom by a double click or a tap keeps under the pointer, or none while the camera follows a live point: the zoom is then around the point, and keeps the follow (#4698). */
     private aroundTap(x: number, y: number): [number, number] | undefined { return this.followed ? undefined : [x, y]; }
-    /** @internal Where the last data of a live source puts the point `id`, `[lng, lat]`, or `undefined`. */
-    _livePlace(source: string, id: string | number): [number, number] | undefined {
-        type F = {type?: string; id?: unknown; features?: F[]; geometry?: {coordinates?: unknown}};
-        const data = this.livePoints[source]?.data as F | undefined;
-        const at = (data?.type === 'FeatureCollection' ? data.features ?? [] : [data]).find(f => f?.id === id)?.geometry?.coordinates;
-        return Array.isArray(at) && Number.isFinite(+at[0]) && Number.isFinite(+at[1]) ? [+at[0], +at[1]] : undefined;
-    }
-    private pins = new Set<{source: string; id: string | number; fn: (at: [number, number] | null) => void}>();
-    private sendPins() { this.post({type: 'pins', pins: [...this.pins].map(p => [p.source, p.id])}); }
-    /** @internal Calls `fn` with the place of a live point in each frame that moves it, and with `null` while the data does not have it (#5352). The result stops that. */
-    _pin(source: string, id: string | number, fn: (at: [number, number] | null) => void) {
-        const pin = {source, id, fn};
-        this.pins.add(pin); this.sendPins();
-        return () => { if (this.pins.delete(pin) && !this.removed) this.sendPins(); };
-    }
+    /** The live points of markers and popups: `pin` of host-map.ts sets these with the first one. */
+    declare private pins?: Set<unknown>;
+    declare private sendPins?: () => void;
+    declare private onPlaces?: (places: Extract<EngineEvent, {type: 'places'}>['pins']) => void;
     /** The live point that the camera follows (`follow`, #1870), or `null`. */
     _follow(f: {source: string; id: string | number} | null, only?: {source: string; id: string | number}) {
         const was = this.followed;
@@ -3640,6 +3596,8 @@ export class Map {
         /** An angle in radians between -π and π. */
         const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
         const zoomStep = (by: number, x: number, y: number) => this.easeTo({zoom: this.stepZoom(by), aroundPoint: this.aroundTap(x, y), duration: 300});
+        /** A finger after the first two: it does not end the gesture of the first two, and it moves nothing, as the zoom, the turn and the tilt of MapLibre GL JS (#5961). */
+        const extra = (e: PointerEvent) => [...pointers.keys()].indexOf(e.pointerId) > 1;
         const twoFingers = () => { const [a, b] = [...pointers.values()]; return {a, b, dist: Math.hypot(a.x - b.x, a.y - b.y), angle: Math.atan2(b.y - a.y, b.x - a.x), mid: {x: (a.x + b.x) / 2, y: (a.y + b.y) / 2}}; };
 
         // A rotate drag (the right mouse button, or Ctrl with the left one) turns the map as the default of MapLibre GL JS
@@ -3751,7 +3709,7 @@ export class Map {
             }
             // (With `touchZoomRotate` off, a second tap that moves farther than a tap can is a pan alone.)
             if (moved > 30 && !this.touchZoomRotate.isEnabled()) tapDrag = null;
-            if (gesture && (pointers.size === 2 || (pointers.size === 3 && gesture.three && this.gated))) {
+            if (gesture && !extra(e)) {
                 const g = gesture, f = twoFingers();
                 g.travel += Math.abs(dx) + Math.abs(dy);
                 // (A touch move arrives as one event for each finger here: `was` is where the fingers were before the first of them.)
@@ -3953,6 +3911,7 @@ export class Map {
         const up = (e: PointerEvent): void => {
             if (holding) return later(e, () => up(e));
             if (!pointers.has(e.pointerId)) return;
+            const goesOn = gesture && extra(e);
             // (The pan of the moves of this frame comes before the end of the drag, as in MapLibre GL JS.)
             endPan();
             flushPan();
@@ -3964,6 +3923,7 @@ export class Map {
             rest();
             if (e.type !== 'blur') pointerEvent(e.type === 'pointerup' ? 'end' : 'cancel', e);
             pointers.delete(e.pointerId); fingers.delete(e.pointerId);
+            if (goesOn) return;
             if (inert) {
                 if (pointers.size) return;
                 inert = false;

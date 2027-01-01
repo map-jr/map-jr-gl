@@ -1,7 +1,7 @@
 import {heightsChanged} from '../geo/geo.ts';
 import {EngineTransform as Transform} from '../geo/engine-transform.ts';
 import {aboveSeaLevel, EXTENT, MIN_TILE_SIZE, TILE_SIZE, bezier, flatName, flats, globeStops, groundHeight, clamp, demLevel, keepSize, projectionOf, tileOrder, type HeightGrid, type Hold, type LngLatLike, type TileID} from '../geo/geo.ts';
-import {compileFor, geo, IMAGE_OR, mergeFeatureState, parseColor, pickImage, sizeT, warnOnce, type Feature, type MapStates} from '../style/expr.ts';
+import {compileFor, geo, IMAGE_OR, mergeFeatureState, parseColor, pickImage, plain, sizeT, warnOnce, type Feature, type MapStates} from '../style/expr.ts';
 import {VARIANT, variantName} from '../style/markers.ts';
 import {layerRules} from './rules.ts';
 import {EASINGS, compileLayer, compileLight, lightTransition, transition, type EasingName, type LayerAnimation, isGeometrySource, screenTranslate, mapTranslate, loadSprite, tileURL, promoteIds, geometrySeeds, mltSources, type CompiledLayer, type FontSource, type ResolvedStyle, type Sprite, type SpriteIcon} from '../style/style.ts';
@@ -2799,6 +2799,8 @@ export class Engine {
         // (After the last paint transition the layers get their new values back, and a frame does no work for them, #960. A translate of
         // a symbol layer that ends has moved its symbols: the labels are placed again, #5980.)
         this.drawnAt = clockAt;
+        // (Before the line that ends the transitions: the pictures of the ground take the new values too, #5996.)
+        if (this.transitionEnd) this.terrainCode?.landPaint.call(this, clockAt);
         if (this.transitionEnd && clockAt >= this.transitionEnd) { this.transitionEnd = 0; for (const l of [...this.layers, this.light]) for (const k in l.p) { const to = (l.p[k] as any).to; if (!to) continue; l.p[k] = to; if (l.type === 'symbol' && (k === 'translate' || k === 'iconTranslate')) this.placeDirty = true; } }
         compileFor(this.states); // (the sky of the style is compiled when it is drawn)
         if (this.lost || (tr.globeStops && !tr.globe)) return;
@@ -3670,7 +3672,7 @@ export class Engine {
 
     /** Gives an icon of the buffers `b` of the tile `it` its space in `grid` (see `reserve`). */
     private reserveIcon(grid: CollisionGrid, it: RenderItem<GLTile>, b: IconBatch, L: CompiledLayer, tr: Transform) {
-        const zoom = tr.zoom, far = tr.depthRange()[1], key = L.source + '|' + it.id.key, old = this.tiles.get(key), images = b.names.map(n => { this.quiet = !old || this.outdated(key, old); try { return this.icon(n); } finally { this.quiet = false; } }), t = sizeT(L.p.iconSize, it.tile.z ?? it.id.z, zoom), pad = L.p.iconPadding.eval(zoom), fixed = L.p.iconSize.dd ? 1 : L.p.iconSize.eval(zoom), turn = L.p.iconRotate.dd ? 0 : L.p.iconRotate.eval(zoom) * Math.PI / 180;
+        const zoom = tr.zoom, far = tr.depthRange()[1], key = L.source + '|' + it.id.key, old = this.tiles.get(key), images = b.names.map(n => { this.quiet = !old || this.outdated(key, old); try { return this.icon(n); } finally { this.quiet = false; } }), t = sizeT(L.p.iconSize, it.tile.z ?? it.id.z, zoom), pad = L.p.iconPadding.eval(zoom), fixed = plain(L.p.iconSize, zoom, 1), turn = plain(L.p.iconRotate, zoom, 0) * Math.PI / 180;
         return (i: number) => {
             const m = images[b.name[i]], x = b.pos[i * 2], y = b.pos[i * 2 + 1];
             if (!m || x < it.clip[0] || y < it.clip[1] || x >= it.clip[2] || y >= it.clip[3]) return;

@@ -10,7 +10,8 @@ import {covering, fit as globeFit, frame, globePath, glyphSecond, hidden, points
 import type {TileImage, TileIR} from './tiles/tile.ts';
 import {CollisionGrid, LineLists, moveLabel, placeLabels, renderItems, seenOf, type RenderItem} from './labels/placement.ts';
 import {CANVAS_SCALE, codeRanges, DEFAULT_FONT, EM, EstimateShaper, loadColumns, readGlyphs, UPRIGHT} from './labels/text.ts';
-import {badSelector, dataTypeError, escapeXML, extended, isStylePair, styleFor, fillTemplate, svgSize, templateSlots, withData, VARIANT} from './style/markers.ts';
+import {dataTypeError, extended, withData} from './style/described.ts';
+import {badSelector, escapeXML, isStylePair, styleFor, fillTemplate, svgSize, templateSlots, VARIANT} from './style/markers.ts';
 import {styleClasses} from './server/clean-svg.ts';
 import {type SVGParts, type SVGScene, HILLSHADE, svgParts, joinSVG, cleanCredits, scopeIds} from './server/svg.ts';
 import type {DemEncoding} from './tiles/elevation.ts';
@@ -563,6 +564,10 @@ function viewFields(o: RenderOptions, warn: (message: string) => void = message 
 /** The prefix of the ids of the SVG of a first view: `m` and two characters made from its content (see `renderFirstView`). */
 const idPrefix = (svg: string) => 'm' + (1296 + parseInt(textKey(svg), 36) % 1296).toString(36).slice(1);
 
+/** The box of `initialView.bounds` of `renderElement`, and the camera of its fit on the globe, which the render writes. */
+const ELEMENT_FIT = Symbol();
+type ElementFitOptions = {[ELEMENT_FIT]?: {bounds: LngLatBoundsInput; camera?: {center: {lng: number; lat: number}; zoom: number}}};
+
 /** `renderToSVG`, with the view that the SVG shows (`renderFirstView` needs it for the scale and the compass). */
 /** The largest width or height of a render in pixels: the largest texture that most GPUs draw, which also bounds the canvas of a map. */
 const MAX_SIZE = 16384;
@@ -687,17 +692,17 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
     tr.worldCopies = f.copies ?? true;
     if (f.maxBounds) tr.maxBounds = box(f.maxBounds) as Transform['maxBounds'];
     tr.elevation = f.elevation ?? 0;
-    if (o.bounds) {
-        const max = o.fitMaxZoom ?? (o as FirstViewOptionsBase).maxZoom ?? 22, fit = fitBounds(o.bounds, o.padding, o.width, o.height, max, f.padding, o.bearing ?? 0);
-        tr.set(fit.center, fit.zoom, o.bearing ?? 0, pitch, o.roll ?? 0);
-        // On the globe the fit goes on there, as `cameraForBounds` of the map does (`fit` of globe.ts).
-        if (tr.globe) {
-            const pad = sides(o.padding), own = sides(f.padding ?? 0);
-            const g = tr.globe.fit(Object.assign(new Transform(), tr, {padding: own}), box(o.bounds), fit, pad.map((v, i) => v + own[i]), pad, max, o.bearing ?? 0);
-            tr.set(g.center, g.zoom, o.bearing ?? 0, pitch, o.roll ?? 0);
-        }
+    const max = o.fitMaxZoom ?? (o as FirstViewOptionsBase).maxZoom ?? 22, element = (o as ElementFitOptions)[ELEMENT_FIT], bounds = o.bounds ?? element?.bounds;
+    const fit = o.bounds ? fitBounds(o.bounds, o.padding, o.width, o.height, max, f.padding, o.bearing ?? 0) : {center: o.center!, zoom: o.zoom!};
+    tr.set(fit.center, fit.zoom, o.bearing ?? 0, pitch, o.roll ?? 0);
+    // On the globe the fit goes on there, as `cameraForBounds` of the map does (`fit` of globe.ts). `renderElement` gives
+    // the flat fit as the center and the zoom, with its box beside them, and gets the camera of the globe back (#5993).
+    if (bounds && tr.globe) {
+        const pad = sides(o.padding), own = sides(f.padding ?? 0), [lng, lat] = toLngLat(fit.center), flat = {center: {lng, lat}, zoom: fit.zoom};
+        const g = tr.globe.fit(Object.assign(new Transform(), tr, {padding: own}), box(bounds), flat, pad.map((v, i) => v + own[i]), pad, max, o.bearing ?? 0);
+        tr.set(g.center, g.zoom, o.bearing ?? 0, pitch, o.roll ?? 0);
+        if (element && g !== flat) element.camera ??= g;
     }
-    else tr.set(o.center!, o.zoom!, o.bearing ?? 0, pitch, o.roll ?? 0);
     // The map keeps its first camera inside `maxBounds` as if it had no padding, and then again with the padding, which
     // comes later (MapLibre GL JS does the same with a padding that `jumpTo` sets after the start).
     if (f.padding) { tr.padding = sides(f.padding) as Transform['padding']; tr.constrain(); }
@@ -1623,7 +1628,23 @@ export async function renderElement(description: MapDescription, options: Elemen
     // The element has no attribute for `bounds`: it gets the center and the zoom of the fit, and the first view shows them (#1669).
     // (The map fits up to `fitMaxZoom`, else up to `maxZoom`. Bounds that cannot be read go to the render, which reports them.)
     let fit: unknown = !d.view && d.initialView?.bounds;
-    if (fit) try { const {center, zoom} = fitBounds(fit as LngLatBoundsInput, d.initialView?.fitPadding, width, height, d.initialView?.fitMaxZoom ?? d.maxZoom ?? 22, viewFields({viewPadding: d.padding} as RenderOptions).padding, Number(view.bearing) || 0); Object.assign(view, {center: [center.lng, center.lat], zoom}); fit = undefined; } catch { /* see above */ }
+    // (On the globe the fit goes on in the render, which has the style and its projection.)
+    let element: ElementFitOptions[typeof ELEMENT_FIT];
+    if (fit) try { const {center, zoom} = fitBounds(fit as LngLatBoundsInput, d.initialView?.fitPadding, width, height, d.initialView?.fitMaxZoom ?? d.maxZoom ?? 22, viewFields({viewPadding: d.padding} as RenderOptions).padding, Number(view.bearing) || 0); Object.assign(view, {center: [center.lng, center.lat], zoom}); element = {bounds: fit as LngLatBoundsInput}; fit = undefined; } catch { /* see above */ }
+    let first = '';
+    try {
+        // (The options come from the description; the center, the zoom and the bounds are those that this function worked out above.)
+        const inner = {...firstViewOptions(d, {...rest, width, height, attribution}), center: (view.center as LngLatLike) ?? [0, 0], zoom: (view.zoom as number) ?? 0, bounds: fit ? fit as LngLatBoundsInput : undefined, [ELEMENT_FIT]: element};
+        checkedOptions.add(inner);
+        // (In a paragraph, the parser of HTML ends the paragraph at a `<div>`, and the first view would leave the element and cover the
+        // page. A `<span>` stays. The rule gives it the display of a `<div>`, with no specificity,
+        // and the rules of the controls, whose root is `div:where(…)`, get the root `span:where(…)`, #5321.)
+        first = (await renderFirstView(inner)).html.replace(/<style[^]*?<\/style>|<(\/?)div(?=[\s>])/g, (all, end) => end === undefined ? all.replace(/\bdiv:where\(/g, 'span:where(') : end ? '</span' : '<span data-map-jr-block=""');
+        first = `<style data-map-jr-ssr=""${d.nonce ? ` nonce="${quote(d.nonce)}"` : ''}>:where([data-map-jr-block]){display:block}map-jr-marker:not(:defined),map-jr-popup:not(:defined){display:none}</style>${first}`;
+    } catch (cause) {
+        console.error(`[map-jr-gl] E40826 renderElement(): the server render failed, and the element has no first view. The map draws in the browser. The cause: ${(cause as Error)?.message ?? cause}`);
+    }
+    if (element?.camera) Object.assign(view, {center: [element.camera.center.lng, element.camera.center.lat], zoom: element.camera.zoom});
     // (A wrong `darkModeSelector` of any type, which the first view reports and draws light, becomes a selector that matches
     // nothing, so that the map is light too: #3232.)
     for (const [field, kind] of Object.entries(ATTRIBUTES)) {
@@ -1647,19 +1668,6 @@ export async function renderElement(description: MapDescription, options: Elemen
     // (A policy with the nonce blocks a `style` attribute: only one that the caller gives is written then, #5365.)
     const box = 'display:block;position:relative;overflow:hidden', css = d.nonce ? extra.slice(1) : box + extra;
     if (css) attrs.push(`style="${quote(css)}"`);
-    let first = '';
-    try {
-        // (The options come from the description; the center, the zoom and the bounds are those that this function worked out above.)
-        const inner = {...firstViewOptions(d, {...rest, width, height, attribution}), center: (view.center as LngLatLike) ?? [0, 0], zoom: (view.zoom as number) ?? 0, bounds: fit ? fit as LngLatBoundsInput : undefined};
-        checkedOptions.add(inner);
-        // (In a paragraph, the parser of HTML ends the paragraph at a `<div>`, and the first view would leave the element and cover the
-        // page. A `<span>` stays. The rule gives it the display of a `<div>`, with no specificity,
-        // and the rules of the controls, whose root is `div:where(…)`, get the root `span:where(…)`, #5321.)
-        first = (await renderFirstView(inner)).html.replace(/<style[^]*?<\/style>|<(\/?)div(?=[\s>])/g, (all, end) => end === undefined ? all.replace(/\bdiv:where\(/g, 'span:where(') : end ? '</span' : '<span data-map-jr-block=""');
-        first = `<style data-map-jr-ssr=""${d.nonce ? ` nonce="${quote(d.nonce)}"` : ''}>:where([data-map-jr-block]){display:block}map-jr-marker:not(:defined),map-jr-popup:not(:defined){display:none}</style>${first}`;
-    } catch (cause) {
-        console.error(`[map-jr-gl] E40826 renderElement(): the server render failed, and the element has no first view. The map draws in the browser. The cause: ${(cause as Error)?.message ?? cause}`);
-    }
     return `<map-jr ${attrs.join(' ')}>${d.nonce ? sizeSheet(d.nonce, `map-jr{${box}}`) : ''}${first}</map-jr>`;
 }
 
