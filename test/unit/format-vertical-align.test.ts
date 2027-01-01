@@ -73,6 +73,19 @@ test('format: the bottom of an image is at the content of its line at each font-
     }
 });
 
+// MapLibre GL JS puts a glyph 24 units times the largest scale of its line less 24 units times its own scale below the top of that line, less 17 units
+// and plus 17 for the block, whatever the line height is (`shapeLines` and `align`), and the baseline of a glyph file is 26.12 units times the scale of the glyph below that.
+test('format: the baseline of text is at the place of MapLibre GL JS at each font-scale and line height (#6007)', async () => {
+    const {lineMiddle, BASELINE} = await import('../../src/labels/text.ts');
+    for (const scale of [0.5, 1, 2, 3]) for (const lineHeight of [1, 1.2, 1.8]) for (const other of [0.5, 1]) {
+        const atlas = shaper();
+        atlas.glyph = () => ({x: 0, y: 0, w: 10, h: 10, left: 0, top: 0, advance: EM, file: true});
+        const s = atlas.shape(String(compileExpr(['format', 'A', {'font-scale': scale}, 'b', {'font-scale': other}], 0 as any)({} as any)), '400\u0000Noto Sans', 100, 0, lineHeight, 24);
+        const l = Math.max(scale, other), single = l === 1;
+        [scale, other].forEach((k, i) => near(lineMiddle(s, 0) + BASELINE * EM * l + s.lines[0].glyphs[i].dy, -s.height / 2 + (l - k) * EM + 26.12 * k + (single ? lineHeight * EM / 2 - 17 : 0), `font-scale ${scale} beside ${other}, line height ${lineHeight}, glyph ${i}`));
+    }
+});
+
 // The lines of a formatted text with images, as MapLibre GL JS shapes them (#1777): a line with an image taller than
 // its text is taller by the excess, so that the image does not cover the line before it, and a block with a line that
 // is not as tall as the line height is centered from the baseline offset of 17 units, not from half the line height.

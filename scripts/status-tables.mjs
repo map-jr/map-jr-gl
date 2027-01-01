@@ -50,7 +50,7 @@ export function statusBlock(f) {
     const near = of('MapLibre render tests, the same or near'), plugins = of('MapLibre plugins');
     return ['<!-- status:start -->',
         ...table(['', 'Map Jr. GL', `MapLibre GL JS ${f.speed?.maplibre ?? f.maplibre}`], rows, [1, 2]), '',
-        `Downloads are compressed with gzip. The components for Vue, React and Svelte add less than 6 KB.${f.speed ? ` The speed is the average of ${[...new Set(f.speed.rows.map(row => row.browser))].join(' and ')} on a Mac with an Apple M1.` : ''}`, '',
+        `Downloads are compressed with gzip. The components for Vue, React and Svelte add less than 6 KB.${f.speed ? ` The speed is the average of ${[...new Set(f.speed.rows.map(row => row.browser))].join(' and ')} on a Mac with an Apple M1, from the median of ${f.speed.runs} runs in each browser.` : ''}`, '',
         ...near ? [`Map Jr. GL draws ${near} render tests of MapLibre GL JS the same or nearly the same.${plugins ? ` Of the browser tests with plugins for MapLibre GL JS, ${plugins} pass. See [Plugins that were run](docs/ecosystem.md#plugins-that-were-run) for the list.` : ''}`] : [],
         '<!-- status:end -->'].join('\n');
 }
@@ -95,42 +95,76 @@ export function sizesBlock(f) {
  */
 export const gpuSystems = {darwin: 'macOS'};
 
-/**
- * The figures of the speed tables, from the files of the branch bench-results (`<system>-<browser>.json`).
- * A system and browser that has a file gets a row when the run has a figure of Map Jr. GL for any measure. A figure
- * that MapLibre GL JS did not produce in that run is `null` in the pair, and its cells stay empty, so one failed
- * measurement does not remove the row (#3775). A file that is not valid JSON is skipped with a warning.
- * @param show reads a file of the branch and returns its text, or null when it is missing.
- * @returns `{date, commit, maplibre?, rows}`, or null when no file has a figure.
- */
-export function speedFigures(show) {
-    const browsers = {chromium: 'Chromium', firefox: 'Firefox', webkit: 'WebKit'}, rows = [];
-    let commit = '', date = '', maplibre = '';
+/** The browsers of the workflow Browsers, as the names of its files give them. */
+export const speedBrowsers = {chromium: 'Chromium', firefox: 'Firefox', webkit: 'WebKit'};
+
+/** The number of complete runs whose median is a figure of the speed tables. One run can be far from the usual result (#6029). */
+export const speedRunCount = 10;
+
+// The figures of one browser in one run of the workflow Browsers, from the text of its result file, or null when the
+// run has no figure of Map Jr. GL. A figure that the run did not produce is missing, not zero: `maplibre` of a pair is
+// null, or the whole pair is null. A file that is not valid JSON is skipped with a warning.
+function speedRun(os, b, text) {
     const figure = v => typeof v === 'number' && isFinite(v) ? v : null;
-    for (const os in gpuSystems) for (const b in browsers) {
-        const text = show(`${os}-${b}.json`);
-        let r = null;
-        try { r = text && JSON.parse(text); } catch { console.warn(`status: ${os}-${b}.json on bench-results is not valid JSON; the row is left out.`); }
-        if (!r) continue;
-        // (The page of #29 has one entry for each scenario and library, with the median of each measure as a field.)
-        const at = (scenario, lib, field) => figure(r.bench?.find(x => x.scenario === scenario && x.lib === lib)?.[field]);
-        // The worker renderer where the run measured it, and the main thread otherwise.
-        const pair = (scenario, field) => {
-            const a = at(scenario, 'maplibre', field), c = at(scenario, 'worker', field) ?? at(scenario, 'main', field);
-            return c === null ? null : {maplibre: a, mapJr: c};
-        };
-        const load = pair('load', 'load'), moving = pair('camera', 'panFps'), markers = pair('markers10000', 'panFps');
-        if (!load && !moving && !markers) continue;
-        // (The run names the MapLibre GL JS it measured in `env`, which can differ from the one installed here: #2765.)
-        if (r.date > date) { date = r.date; commit = r.commit; maplibre = /MapLibre GL JS (\S+)/.exec(r.env ?? '')?.[1] ?? ''; }
-        rows.push({system: gpuSystems[os], browser: browsers[b], renderer: at('load', 'worker', 'load') === null ? 'main' : 'worker', load, moving, markers});
+    let r = null;
+    try { r = text && JSON.parse(text); } catch { console.warn(`status: ${os}-${b}.json of a run of Browsers is not valid JSON; the run is left out.`); }
+    if (!r) return null;
+    // (The page of #29 has one entry for each scenario and library, with the median of each measure as a field.)
+    const at = (scenario, lib, field) => figure(r.bench?.find(x => x.scenario === scenario && x.lib === lib)?.[field]);
+    // The worker renderer where the run measured it, and the main thread otherwise.
+    const pair = (scenario, field) => {
+        const a = at(scenario, 'maplibre', field), c = at(scenario, 'worker', field) ?? at(scenario, 'main', field);
+        return c === null ? null : {maplibre: a, mapJr: c};
+    };
+    const load = pair('load', 'load'), moving = pair('camera', 'panFps'), markers = pair('markers10000', 'panFps');
+    if (!load && !moving && !markers) return null;
+    // (The run names the MapLibre GL JS it measured in `env`, which can differ from the one installed here: #2765.)
+    return {date: r.date, commit: r.commit, maplibre: /MapLibre GL JS (\S+)/.exec(r.env ?? '')?.[1] ?? '',
+        row: {system: gpuSystems[os], browser: speedBrowsers[b], renderer: at('load', 'worker', 'load') === null ? 'main' : 'worker', load, moving, markers}};
+}
+
+// A run of a browser counts when it has a figure of both libraries for each measure.
+const complete = row => !!row && speedMeasures.every(({key}) => row[key]?.maplibre != null && row[key].mapJr !== null);
+
+/**
+ * The figures of the speed tables: for each browser, the median of each figure over its last `speedRunCount` complete
+ * runs (each browser runs in a job of its own, on its own machine). A run that lacks a figure is left out, and so is a
+ * run that measured another version of MapLibre GL JS than the newest complete run of that browser. A browser with no
+ * complete run has no row, with a warning. A run is read only while more runs are needed.
+ * @param runs for each result file (`<system>-<browser>.json`), its runs, newest first; a run is a function that returns
+ * the text of the file, or null when the run has none.
+ * @returns `{date, from, commit, runs, maplibre?, rows}`: `date` and `commit` are of the newest run, and `from` is the
+ * date of the oldest.
+ * @throws when a browser has fewer than `speedRunCount` complete runs (but some), or when no browser has one, or when
+ * the browsers measured different versions of MapLibre GL JS.
+ */
+export function speedFigures(runs) {
+    const browsers = [];
+    for (const os in gpuSystems) for (const b in speedBrowsers) {
+        const file = `${os}-${b}.json`, name = `${speedBrowsers[b]} on ${gpuSystems[os]}`, used = [];
+        for (const read of runs[file] ?? []) {
+            const run = speedRun(os, b, read());
+            if (complete(run?.row) && (!used.length || run.maplibre === used[0].maplibre)) used.push(run);
+            if (used.length === speedRunCount) break;
+        }
+        if (used.length) browsers.push({name, used});
+        else console.warn(`status: ${name} has no complete run of the workflow Browsers, so the speed tables have no row for it.`);
     }
-    return rows.length ? {date, commit, ...maplibre ? {maplibre} : {}, rows} : null;
+    const all = browsers.flatMap(b => b.used).sort((a, b) => a.date.localeCompare(b.date)), newest = all.at(-1);
+    const fail = text => { throw new Error(`${text} A complete run has a figure of both libraries for each measure. The speed is not changed.`); };
+    if (!newest) fail('No browser has a complete run of the workflow Browsers.');
+    for (const {name, used} of browsers) {
+        const count = used[0].maplibre === newest.maplibre ? used.length : 0;
+        if (count < speedRunCount) fail(`The speed needs ${speedRunCount} complete runs of the workflow Browsers, and ${name} has ${count}${newest.maplibre ? ` with MapLibre GL JS ${newest.maplibre}` : ''}.`);
+    }
+    const rows = browsers.map(({used}) => ({...used[0].row, ...Object.fromEntries(speedMeasures.map(({key}) =>
+        [key, Object.fromEntries(['maplibre', 'mapJr'].map(lib => [lib, median(used.map(run => run.row[key][lib]))]))]))}));
+    return {date: newest.date, from: all[0].date, commit: newest.commit, runs: speedRunCount, ...newest.maplibre ? {maplibre: newest.maplibre} : {}, rows};
 }
 
 /**
  * The speed block of docs/reference/size-and-speed.md: one table for each measure, with one number in each cell.
- * @param speed `date`, `commit`, `maplibre` (the version that the run measured, when it recorded one) and `rows`. A row has `system`, `browser` and, for each key of `speedMeasures`, the
+ * @param speed the result of `speedFigures`: `date`, `from`, `commit`, `runs`, `maplibre` (the version that the runs measured, when they recorded one) and `rows`. A row has `system`, `browser` and, for each key of `speedMeasures`, the
  * pair `{maplibre, mapJr}` or null when the run has no result for it.
  * @param installed the version of MapLibre GL JS in node_modules, for a run that recorded none.
  */
@@ -139,7 +173,7 @@ export function speedBlock(speed, installed) {
     const maplibre = speed.maplibre ?? installed;
     const number = (n, digits = 0) => typeof n === 'number' && isFinite(n) ? n.toFixed(digits) : '';
     return ['<!-- speed:start -->',
-        `The workflow [Browsers](https://github.com/map-jr/map-jr-gl/tree/bench-results) runs the same page with Map Jr. GL and MapLibre GL JS ${maplibre}. The machines are virtual Macs that use the GPU of an Apple M1. These figures are from the run of ${speed.date.slice(0, 10)}, for commit ${speed.commit.slice(0, 7)}. Map Jr. GL uses the worker renderer where the browser has it. The ratio is the number of Map Jr. GL divided by the number of MapLibre GL JS.`,
+        `The workflow [Browsers](https://github.com/map-jr/map-jr-gl/tree/bench-results) runs the same page with Map Jr. GL and MapLibre GL JS ${maplibre}. The machines are virtual Macs with the GPU of an Apple M1. Each figure is the median of ${speed.runs} runs from ${speed.from.slice(0, 10)} to ${speed.date.slice(0, 10)}, and the newest run is for commit ${speed.commit.slice(0, 7)}. Map Jr. GL uses the worker renderer where the browser has it. The ratio is Map Jr. GL divided by MapLibre GL JS.`,
         ...speedMeasures.flatMap(m => ['', m.title, '',
             ...table(['System, browser', 'MapLibre GL JS', 'Map Jr. GL', 'Ratio'], speed.rows.filter(r => r[m.key]).map(r => [`${r.system}, ${r.browser}`, number(r[m.key].maplibre), number(r[m.key].mapJr), number(r[m.key].mapJr / r[m.key].maplibre, 2)]), [1, 2, 3])]),
         '<!-- speed:end -->'].join('\n');
