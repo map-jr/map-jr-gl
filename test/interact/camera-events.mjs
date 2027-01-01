@@ -261,6 +261,26 @@ export default async function cameraEvents({page, mode}) {
             const ours = await turned('ours'), ml = await turned('ml'), api = await turned('main API');
             check(`[${mode}] a drag on the globe to another latitude fires no zoom events, as in MapLibre GL JS, and the main API fires them (#6060)`,
                 ours + '' === ml + '' && ml[2] === 'movestart dragstart dragend moveend' && ml[1] < 2.45 && api[1] === ml[1] && /zoomstart zoom .*zoomend/.test(api[2]), JSON.stringify({ours, ml, api}));
+            // A wheel zoom that a drag begins in, or that begins in a drag, ends during the drag, as in MapLibre GL JS (#6044). `moving`: the drag begins while the
+            // zoom moves. `arrived`: it begins after the zoom reached its end, and before `zoomend`. (A loaded machine can be too late for that: then again.)
+            for (const globe of [false, true]) for (const when of ['moving', 'arrived', 'in the drag']) {
+                const wheeled = async lib => {
+                    for (let i = 0; ; i++) {
+                        await open(lib, globe);
+                        if (when === 'in the drag') await pull(); else await page.mouse.move(200, 150);
+                        await page.mouse.wheel(0, -200);
+                        await logged('zoom');
+                        if (when === 'arrived') await page.evaluate(async () => { const zoom = () => window.dragLog.place()[1]; for (let z, n = 0; n < 3; n = z === (z = zoom()) ? n + 1 : 0) await new Promise(requestAnimationFrame); });
+                        if (when !== 'in the drag') await pull();
+                        await logged('zoomend');
+                        const r = (await drop())[2].replace(/ zoom\b/g, '');
+                        if (i === 7 || r.indexOf('dragstart') < r.indexOf('zoomend')) return r;
+                    }
+                };
+                const ours = await wheeled('ours'), ml = await wheeled('ml');
+                check(`[${mode}] a wheel zoom ends during a drag${globe ? ' on the globe' : ''} (${when}), as in MapLibre GL JS (#6044)`,
+                    ours === ml && ml === (when === 'in the drag' ? 'movestart dragstart zoomstart' : 'movestart zoomstart dragstart') + ' zoomend dragend moveend', JSON.stringify({ours, ml}));
+            }
         }
         // During a gesture, stop() ends the gesture, and jumpTo() or a second easeTo() ends the ease that runs, as in MapLibre
         // GL JS (#2529). A pinch fires drag events only when its center moves, and the end of an ease during it does not end

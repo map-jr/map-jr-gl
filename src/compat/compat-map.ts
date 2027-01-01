@@ -707,10 +707,11 @@ export class Map extends CoreMap {
         clearTimeout(this.wheelRest);
         this.wheelRest = setTimeout(() => {
             this.wheelRest = undefined;
-            // (A drag that began meanwhile goes on with the movement and ends it.)
-            if (this.removed || this.dragging) return;
+            if (this.removed) return;
             const idle = this.idleHeld;
             this.scrollZoom.active = false;
+            // (A drag that began meanwhile goes on with the movement and ends it. The zoom ends here, #6044.)
+            if (this.dragging) return this.endAxes();
             this.halt();
             if (idle && !this.removed) this.onEngineEvent(idle);
         }, ms);
@@ -1477,6 +1478,8 @@ export class Map extends CoreMap {
     private hushedAt?: number[];
     protected override loud(e: Extract<EngineEvent, {type: 'camera'}>) {
         if (e.moving) { clearTimeout(this.wheelRest); this.wheelRest = undefined; }
+        // (The wheel has reached its zoom during a drag, which does not rest.)
+        else if (this.dragging && this.zooming && !this.wheelRest && !this.wheels.length && this.scrollZoom.isActive()) this.endWheel(200);
         // (The report of a limit of the camera, such as setMaxBounds, moves the map at rest.)
         this.ofMovement = e.moving || this.isMoving();
         if (!super.loud(e)) return false;

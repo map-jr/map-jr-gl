@@ -1111,7 +1111,7 @@ export class Map {
     /** Set while the pixels of `render()` are sent: they do not repaint (#2279). */
     private fromRender = false;
     /** The turns of the wheel whose zoom has not ended, for a new engine: those that no report has, after one with the `target` of those before (#5656). */
-    private wheels: (Extract<Command, {type: 'wheel'}> & {seq?: number})[] = [];
+    protected wheels: (Extract<Command, {type: 'wheel'}> & {seq?: number})[] = [];
     /** The jumps to the camera of a style: the `seq` and what the jump adds to the zoom. */
     private wheelSteps: [number, number][] = [];
     /** The engine has run the commands up to `seq`, and the zoom of the wheel among them goes on to `target`, or has ended. */
@@ -3329,7 +3329,7 @@ export class Map {
     /** Stops the ease that runs, when a gesture ends it: the reports of the engine up to here fire no events. */
     private dropEase() { this.post({type: 'stop'}); this.jumped = this.silenced = this.seq; this.eased = this.seen = undefined; this.awaitingRest = this.engineMoving; }
     /** Ends the zoom, rotate and pitch of a gesture whose drag goes on, with their end events (#2651). */
-    private endAxes() {
+    protected endAxes() {
         const own = this.easedDuringDrag, axes = own ? this.gestureAxes : [this.zooming, this.rotating, this.pitching];
         if (own) this.gestureAxes = [false, false, false, false];
         else { this.zooming = this.rotating = this.pitching = false; this.axesEnded = this.seq; }
