@@ -1170,8 +1170,9 @@ export default async function cameraEvents({page, mode}) {
             return out;
         }, [lib, mode, reduced, globe]);
         const out = {...await fly(false, false), ...await fly(false, true)};
+        // (Not `null` at the end: it brings back the setting of the system, which asks for less motion on some CI runners, for every check after this one; #2326.)
         await page.emulateMedia({reducedMotion: 'reduce'});
-        try { return {...out, ...await fly(true, false)}; } finally { await page.emulateMedia({reducedMotion: null}); }
+        try { return {...out, ...await fly(true, false)}; } finally { await page.emulateMedia({reducedMotion: 'no-preference'}); }
     };
     const flightsOurs = await flights('ours'), flightsMl = await flights('ml');
     check(`[${mode}] maplibre-compat: flyTo with no duration to another center fires the events of the zoom, as in MapLibre GL JS (#5882)`,
