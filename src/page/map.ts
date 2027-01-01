@@ -3470,6 +3470,9 @@ export class Map {
         let taken = false;
         /** Where the first pointer went down, and whether it has been 3 pixels or more away from there. */
         let pressAt = {x: 0, y: 0}, strayed = false;
+        /** The `contextmenu` that came while a mouse button is down: it fires after `mouseup`, as in MapLibre GL JS (#6043). Chromium sends it at the
+         * press on Linux and macOS, and after the release on Windows. `noMenu`: the press has become a gesture, which opens no menu. */
+        let menu: MouseEvent | undefined, noMenu = false;
         /** True after the first finger of a pinch has lifted, until the last one has. */
         let pinched = false, lastMid = {x: 0, y: 0}, lastFollow = false;
         /** True after a pinch has ended at the lift of its first finger, while the other finger stays down (#2651). */
@@ -3647,6 +3650,7 @@ export class Map {
             if (e.pointerType === 'touch') fingers.add(e.pointerId);
             afterPinch = false;
             suppressClick = pointers.size > 1;
+            menu = undefined; noMenu = false;
             if (pointers.size === 1) { touches = {two: false, t: now}; pressAt = p; strayed = false; panOff = null; }
             else touches.two = true;
             rotating = e.button === 2 || (e.ctrlKey && this.dragRotate.isEnabled()); // as in MapLibre GL JS, Ctrl + drag pans when rotation is off
@@ -3671,6 +3675,7 @@ export class Map {
                 pressed = this.scrollZoom.active ? 0 : this.seq;
                 // (As in MapLibre, a mouse button that is down makes `dragPan` active before the pointer moves.)
                 this.dragPan.active = e.pointerType === 'mouse' && !rotating && this.dragPan.isEnabled();
+                noMenu = this.dragPan.active && !e.ctrlKey;
                 // A second tap landing soon after and near the first starts a double-tap (or tap-and-drag zoom).
                 tapDrag = e.pointerType === 'touch' && secondTap(p, now) ? {x: p.x, y: p.y, zoomed: false} : null;
             } else if (pointers.size === 2 || pointers.size === 3 && this.gated) {
@@ -3826,11 +3831,11 @@ export class Map {
                     const list = pinchSamples;
                     pinchFrame ||= requestAnimationFrame(() => { pinchFrame = 0; list.push({t: performance.now(), x: pinchZ, y: pinchB}); });
                 }
-            } else if (rotating) { if (turnOff || !strayed && e.pointerType !== 'touch') return; endStopped(); if (!this.removed) { const from = this.dragRotate.active ? prev : pressAt, dy = p.y - from.y; this.dragRotate.active = true; const b = ctrlRight ? 0 : turn(from, p), t = performance.now(); aim = {b: aim.b + b, p: Math.max(this.tr.minPitch, Math.min(this.tr.maxPitch, aim.p - dy * 0.5))}; addTurnSample(samples, {t, x: aim.b, y: aim.p}); postTurn({type: 'rotate', delta: b, pitch: -dy * 0.5, ...rolls && {roll: (p.x - from.x) * (p.y < this.tr.cy ? -.3 : .3)}}); } } // right- or ctrl-drag: turn and tilt (of a mouse from 3 px, where the first step has the whole way from the press, as in MapLibre GL JS, #6042)
+            } else if (rotating) { if (turnOff || !strayed && e.pointerType !== 'touch') return; endStopped(); if (!this.removed) { const from = this.dragRotate.active ? prev : pressAt, dy = p.y - from.y; this.dragRotate.active = noMenu = true; const b = ctrlRight ? 0 : turn(from, p), t = performance.now(); aim = {b: aim.b + b, p: Math.max(this.tr.minPitch, Math.min(this.tr.maxPitch, aim.p - dy * 0.5))}; addTurnSample(samples, {t, x: aim.b, y: aim.p}); postTurn({type: 'rotate', delta: b, pitch: -dy * 0.5, ...rolls && {roll: (p.x - from.x) * (p.y < this.tr.cy ? -.3 : .3)}}); } } // right- or ctrl-drag: turn and tilt (of a mouse from 3 px, where the first step has the whole way from the press, as in MapLibre GL JS, #6042)
             else if (moved > 3 && pointers.size === 1 && !panOff && this.dragPan.isEnabled() && !(e.pointerType === 'touch' && this.gated && (solo(e), true))) {
                 const pan = () => {
                     if (!this.dragging) startDrag(e);
-                    this.dragging = this.dragged = this.dragPan.active = true;
+                    this.dragging = this.dragged = this.dragPan.active = noMenu = true;
                     // (With 3D terrain the page does not know the ground well enough, and the engine moves the camera alone.)
                     // On the globe, as in MapLibre GL JS (handler_manager), the moves of one frame are applied together, once,
                     // in the frame: one turn from the first pointer to the last differs from several small turns (#479). On a
@@ -3928,7 +3933,10 @@ export class Map {
             // older reports of the engine do not move it back: the inertia then starts from there (#2151).
             catchUp(pointers.get(e.pointerId));
             rest();
+            noMenu ||= inert || !!box;
             if (e.type !== 'blur') pointerEvent(e.type === 'pointerup' ? 'end' : 'cancel', e);
+            if (menu && !noMenu && e.type === 'pointerup' && !this.removed) mouseEvent('contextmenu', menu);
+            menu = undefined;
             pointers.delete(e.pointerId); fingers.delete(e.pointerId);
             if (goesOn) return;
             if (inert) {
@@ -4122,7 +4130,16 @@ export class Map {
             if (wheelKind && value) send(value);
         }, {passive: false});
         listen('dblclick', e => inTurn(e, () => { if (lastPointerType === 'touch') return; /* touch double-taps are handled above, uniformly across browsers */ const p = pos(e); mouseEvent('dblclick', e, {}, () => { if (this.doubleClickZoom.isEnabled()) zoomStep(e.shiftKey ? -1 : 1, p.x, p.y); }); }));
-        listen('contextmenu', e => { e.preventDefault(); inTurn(e, () => mouseEvent('contextmenu', e)); });
+        listen('contextmenu', e => {
+            e.preventDefault();
+            inTurn(e, () => {
+                if (pointers.size && lastPointerType === 'mouse') menu = e;
+                // (The key for the menu has no button: its event fires also after a turn.)
+                else if (!noMenu || e.button !== 2) mouseEvent('contextmenu', e);
+            });
+        });
+        // (A draggable marker stops its `pointerdown`, and its menu does not belong to the press before it.)
+        near('pointerdown', () => { noMenu = false; }, window);
         // A marker: it lies in the container above the canvas, so a gesture that starts on it reaches these handlers here,
         // as in MapLibre GL JS, where the handlers listen on the canvas container (#4310). A draggable marker stops its own
         // `pointerdown`, so its drag stays its own. The pointer is not captured at the start, because a capture would send the
