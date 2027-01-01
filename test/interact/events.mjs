@@ -1131,4 +1131,62 @@ export default async function events({page, mode, workerCan}) {
     }, mode);
     check(`[${mode}] maplibre-compat: loaded() is true in a render event before idle after a repaint, a resize, a paint value, new data, an ease and a jump, and not while a tile is missing (#6095)`, !Object.keys(seen.wrong).length, JSON.stringify(seen));
     check(`[${mode}] maplibre-compat: loaded() stays true while the page calls triggerRepaint() in each frame (#6095)`, seen.renders > 5 && seen.loaded >= 0.9 * seen.renders, JSON.stringify(seen));
+
+    // #6095: the picture of the first `render` with `loaded()` true is the one at rest. Each case changes the map, reads the canvas in that event and again when the map
+    // rests, and counts the pixels that differ. A canvas source comes to maps of its own, as the code of such sources has loaded after the first one. The custom layers
+    // come last: they move a map of the worker to the main renderer.
+    const early = await page.evaluate(async renderer => {
+        const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), W = 300, H = 220, frame = () => new Promise(r => requestAnimationFrame(r)), wait = ms => new Promise(r => setTimeout(r, ms));
+        const plain = (color, size) => { const c = Object.assign(document.createElement('canvas'), {width: size, height: size}), g = c.getContext('2d'); g.fillStyle = color; g.fillRect(0, 0, size, size); return c; };
+        const g = Object.assign(document.createElement('canvas'), {width: W, height: H}).getContext('2d', {willReadFrequently: true}), out = {};
+        let map, el;
+        const read = () => { g.clearRect(0, 0, W, H); g.drawImage(map.getCanvas(), 0, 0, W, H); return new Uint8ClampedArray(g.getImageData(0, 0, W, H).data); };
+        const rest = () => Promise.race([new Promise(r => map.once('idle', r)), wait(8000)]);
+        const open = async (sources, layers) => {
+            el = document.body.appendChild(Object.assign(document.createElement('div'), {style: `position:fixed;left:0;top:0;width:${W}px;height:${H}px;z-index:60`}));
+            map = new mod.Map({container: el, renderer, center: [10, 45], zoom: 4, attributionControl: false, style: {version: 8, sources, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, ...layers]}});
+            map.once('style.load', () => map.addImage('dot', plain('#c00', 24).getContext('2d').getImageData(0, 0, 24, 24)));
+            await rest(); await wait(300);
+        };
+        // (`loop`: the page calls triggerRepaint() in each frame meanwhile.)
+        const one = async (name, act, loop) => {
+            let on = loop, listen;
+            if (loop) { (async () => { while (on) { map.triggerRepaint(); await frame(); } })(); await wait(100); }
+            const first = new Promise(r => { map.on('render', listen = () => { if (map.loaded()) { map.off('render', listen); r(read()); } }); });
+            act();
+            const seen = await Promise.race([first, wait(8000)]);
+            await wait(200);
+            on = false;
+            const rested = rest();
+            map.triggerRepaint(); await rested; await wait(300);
+            const end = await new Promise(r => { map.once('render', () => r(read())); map.triggerRepaint(); });
+            let n = 0;
+            if (seen) for (let i = 0; i < end.length; i += 4) if ([0, 1, 2].some(k => Math.abs(end[i + k] - seen[i + k]) > 24)) n++;
+            out[name] = seen ? n : 'no render';
+        };
+        for (const name of ['canvas', 'canvas on a second map', 'on a third', 'on a fourth']) {
+            await open({}, []);
+            await one(name, () => { map.addSource('canvas', {type: 'canvas', canvas: plain('#080', 64), animate: false, coordinates: [[5, 50], [15, 50], [15, 40], [5, 40]]}); map.addLayer({id: 'canvas', type: 'raster', source: 'canvas'}); }, name === 'canvas');
+            map.remove(); el.remove();
+        }
+        const scheme = 'tilejson' + renderer, tile = plain('#0a0', 256).toDataURL();
+        mod.addProtocol(scheme, async () => { await wait(300); return {data: {tilejson: '3.0.0', tiles: [tile]}}; });
+        const points = lng => Array.from({length: 8}, (_, i) => ({type: 'Feature', properties: {i: i % 2}, geometry: {type: 'Point', coordinates: [lng - 6 + i % 4 * 4, 42 + (i >> 2) * 4]}}));
+        const box = (id, x) => ({id, type: 'custom', render(gl) { gl.enable(gl.SCISSOR_TEST); gl.scissor(x, 20, 80, 80); gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT); gl.disable(gl.SCISSOR_TEST); }});
+        await open({land: {type: 'geojson', data: {type: 'Polygon', coordinates: [[[-60, 0], [60, 0], [60, 70], [-60, 70], [-60, 0]]]}}, dots: {type: 'geojson', data: {type: 'FeatureCollection', features: [...points(10), ...points(60)]}}},
+            [{id: 'land', type: 'fill', source: 'land', paint: {'fill-color': '#ccf'}}, {id: 'dots', type: 'symbol', source: 'dots', layout: {'icon-image': 'dot', 'text-field': '国', 'text-size': 24, 'text-offset': [0, 1.5]}}]);
+        // (After a plain jump `loaded()` is true once the jump is drawn, also while labels fade, as in MapLibre GL JS.)
+        map.jumpTo({zoom: 1}); await rest(); await wait(300);
+        await one('globe', () => map.setProjection({type: 'globe'}));
+        await one('mercator', () => map.setProjection({type: 'mercator'}));
+        await one('labels that fade in', () => map.jumpTo({zoom: 4}));
+        await one('filter', () => map.setFilter('dots', ['==', 'i', 1]));
+        await one('fitBounds', () => map.fitBounds([[50, 38], [70, 52]], {duration: 0}));
+        await one('TileJSON', () => { map.addSource('late', {type: 'raster', url: scheme + '://a', tileSize: 256}); map.addLayer({id: 'late', type: 'raster', source: 'late', paint: {'raster-opacity': 0.5}}, 'dots'); });
+        await one('custom layer', () => map.addLayer(box('one', 20)));
+        await one('second custom layer', () => map.addLayer(box('two', 180)));
+        map.remove(); el.remove(); mod.removeProtocol(scheme);
+        return out;
+    }, mode);
+    check(`[${mode}] maplibre-compat: the first render with loaded() true has the picture of the map at rest, after a canvas source, the globe, labels that fade, a TileJSON and a custom layer (#6095)`, Object.values(early).every(n => n < 60), JSON.stringify(early));
 }

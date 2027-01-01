@@ -1289,6 +1289,10 @@ export class Map {
     }
     /** The compat entry holds `idle` while a custom layer has not started: its first frame is not drawn yet (#2134), and until a wheel zoom ends (#5064). */
     protected holdIdle(_e: EngineEvent) { return false; }
+    /** Whether a style or a source is on its way to the engine, or a part of the map has not started: the report `e` is not about the whole map. */
+    private unsettled(e: EngineEvent) { return this.restyled !== this.restyles || this.resolved?.waiting || this.styleLoading || this.holdIdle(e); }
+    /** `loaded()` became true at a `render`: the `idle` after it still calls `firstRead`. */
+    private unread = false;
     /** Whether the zoom of the report `e` is a change that fires the events of the zoom. (The compat entry leaves out the one of a drag on the globe, #6060.) */
     protected zoomed(e: {lat: number; zoom: number}, was: {lat: number; zoom: number}) { return e.zoom !== was.zoom; }
     /** @internal */
@@ -1380,7 +1384,7 @@ export class Map {
             this.drew = true; // (an engine reports its first frame also when the page did not ask for frames)
             this.jumpEnd(e.seq >= this.jumpSeq);
             // (As in MapLibre GL JS, `loaded()` is true in the `render` of a frame that has everything, and not only at `idle`: a page waits for it there, #6095.)
-            if (e.whole && this.isLoaded && e.seq >= Math.max(this.nonJumpSeq, this.geoSeq) && !this.geoPending.size && !this.dataAborts.size && !this.awaitsImages()) this.tilesLoaded = true;
+            if (e.whole && !this.tilesLoaded && this.isLoaded && !this.unsettled(e) && e.seq >= Math.max(this.nonJumpSeq, this.geoSeq) && !this.geoPending.size && !this.dataAborts.size && !this.awaitsImages()) this.tilesLoaded = this.unread = true;
             this.fire('render');
             // (The engine worker sends the next `frame` after this answer, #4063: see `emit` in worker.ts. The answer is the time
             // of the page, so that the worker knows how fast the page answers, #4621.)
@@ -1410,7 +1414,7 @@ export class Map {
             // (While a style of `setStyle` loads, the map is not idle: its `idle` comes after that style; #1167.)
             // (`part`: the engine has newer data than it draws. That can be enough for `load`, and is not for `idle`.)
             const part = !this.isLoaded && (e.part || e.seq < this.geoSeq);
-            if ((e.part || e.seq !== this.seq) && (this.isLoaded || e.seq < this.nonJumpSeq) || this.restyled !== this.restyles || this.resolved?.waiting || this.styleLoading || this.holdIdle(e)) return;
+            if ((e.part || e.seq !== this.seq) && (this.isLoaded || e.seq < this.nonJumpSeq) || this.unsettled(e)) return;
             // (Images are part of the picture. With slow frames, `idle` fired after each of them. This line holds `load` and
             // `idle`; the map does not wait for the file of an image that has a URL.)
             if (this.holdsForImages(e) || part && this.dataLate(e.seq)) return;
@@ -1422,7 +1426,8 @@ export class Map {
             // after that resize, and checks it in each frame of the page and with a timer, as a hidden page runs no frames.
             // (The engine reports that size: the browser clamps a large canvas.)
             if (this.renderer === 'worker' && this.shown !== e) {
-                this.firstRead();
+                if (!this.tilesLoaded || this.unread) this.firstRead();
+                this.unread = false;
                 let done = false;
                 const c = this.canvas;
                 const go = () => {

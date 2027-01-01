@@ -175,7 +175,7 @@ export type EngineEvent =
     | {type: 'stats'; fps: number; frameMs: number; labels: number}
     /** The layers that the last style hides, also by a `visibility` expression of the global state. */
     | {type: 'hidden'; layers: string[]}
-    | {type: 'frame'; /** The last command before the frame. */ seq: number; /** The frame has each tile, label and image that the map needs, as at `idle`. Labels can still fade and a transition can run. */ whole: boolean}
+    | {type: 'frame'; /** The last command before the frame. */ seq: number; /** The frame has the whole picture, as at `idle`. Only the camera can still move, and a paint transition run. */ whole: boolean}
     /** `images`: the images that the tiles of the last frame and the patterns of its layers use (an image with `render()` that no layer uses is not rendered, as in MapLibre GL JS; #2236). */
     | {type: 'beforeFrame'; images: string[]}
     /** The tile workers have indexed the data of the last `geojson` command for this source. The page sends the next data then. */
@@ -3518,12 +3518,14 @@ export class Engine {
         // (A map that only waits for elevation tiles is not idle, and it draws no frame for the wait: each tile that arrives or
         // fails asks for one. With a frame in each animation frame, software WebGL can leave the tile workers no time, #5703.)
         const demWaits = !!terrain && this.demLoading;
-        const late = this.iconsRev !== this.iconsDone || behind || this.renderer.iconsBehind || !!terrain && (this.meshBehind || !this.terrainCode && !!this.terrainPart) || centreWaits && !demWaits;
-        const work = late || labelWork && !this.followOnly || clockAt < this.transitionEnd;
+        const late = labelWork && !this.followOnly || this.iconsRev !== this.iconsDone || behind || this.renderer.iconsBehind || !!terrain && (this.meshBehind || !this.terrainCode && !!this.terrainPart) || centreWaits && !demWaits;
+        const work = late || clockAt < this.transitionEnd;
         const draws = work || animating && !this.followOnly && !this.holding, busy = draws || this.holding || demWaits;
         // (The first `idle` that reaches the page does not wait for the camera to settle: MapLibre GL JS fires `load` and `idle` while the page moves the camera in each frame, #4477. In a worker a jump of the page can come before the task of `send` and cancel it: the next frame sends it, #4543.)
         const has = complete && !this.spritePending && !this.skyWaits && !this.contourWait && !this.atlas.loading, settledDraw = has && !busy && (!settling || !this.idleSent), idle = settledDraw && dataSeq === Infinity;
-        const whole = has && !late && !this.holding && !demWaits && dataSeq === Infinity && (!this.placeDirty && !this.placeJob || !!this.followOnly);
+        const whole = has && !late && !this.holding && !demWaits && dataSeq === Infinity
+            // (Not the frame in which the map switched to the globe: it still drew the flat map. Nor one without the first picture of a canvas or video source.)
+            && tr.globeness === globeness && !this.layers.some(l => l.visible && this.style.sources[l.source!]?.coordinates && !this.style.sources[l.source!].url && !this.pictures.get(l.source!)?.gl);
         // (The frame for the map at rest comes when the 200 ms are over, not 200 ms after this frame.)
         if (settling && !draws) setTimeout(() => this.repaint(), 200 - (began - this.cameraMovedAt));
         // (Also after a follow: its frames keep the map idle, so the timer is not one for each frame.)
