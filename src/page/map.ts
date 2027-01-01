@@ -4,7 +4,7 @@ import {protocolListeners, protocols, toBytes} from './protocols.ts';
 import {LngLat, LngLatBounds, lngLat, boundsOf, type LngLatBoundsInput} from '../geo/lnglat.ts';
 import type {FilterSpecification} from '../compat/compat-types.ts';
 import {projectionWait} from './projection-stubs.ts';
-import {MAX_PITCH, aboveSeaLevel, MERCATOR, Transform, bezier, fitBox, addTurnSample, turnInertia, flatName, flats, globeStops, typeOf, groundHeight, inertiaSpan, pinchInertia, heightsChanged, mercX, mercY, projectionOf, sides, toLngLat, type HeightGrid, type LngLatLike} from '../geo/geo.ts';
+import {MAX_PITCH, aboveSeaLevel, MERCATOR, Transform, bezier, fitBox, addTurnSample, turnInertia, flatName, flats, globeStops, typeOf, groundHeight, inertiaSpan, pinchInertia, heightsChanged, clamp, mercX, mercY, projectionOf, sides, toLngLat, type HeightGrid, type LngLatLike} from '../geo/geo.ts';
 import {DEFAULT_FONT, absolute, asked, baseOf, before, fromApp, fromPage, derefLayers, failed, fontFaces, kept, share, resolveStyle, type FontFaces, type ResolvedStyle} from '../style/resolve.ts';
 import {layerRules} from '../engine/rules.ts';
 import {canvasDistorted} from '../tiles/distorted.ts';
@@ -1755,7 +1755,8 @@ export class Map {
      */
     protected beside(x: number, y: number) {
         const tr = this.tr;
-        if (tr.globeness) return this.unproject([tr.cx + x, tr.cy + y]);
+        // (On the globe, as there, the turn that puts the old center at that point, and at the edge of the map at the farthest. The place at the other side differs, #6078.)
+        if (tr.globeness) { const to = Object.assign(new Transform(), tr); to.setLocationAt(tr.lng, tr.lat, clamp(tr.cx - x, 0, tr.width), clamp(tr.cy - y, 0, tr.height)); return lngLat(to.lng, to.lat); }
         const [mx, my] = tr.screenToMerc(tr.cx - x, tr.cy - y, 0), [lng, lat] = tr.toLngLat(2 * tr.mx - mx, 2 * tr.my - my);
         return lngLat(lng, lat);
     }

@@ -297,6 +297,19 @@ export default async function cameraEvents({page, mode}) {
                 check(`[${mode}] ${wheel ? 'a wheel zoom during ' : ''}a pan of the globe with an arrow key fires ${wheel ? 'its' : 'no'} zoom events, as in MapLibre GL JS${wheel ? '' : ', and the main API fires them'} (#6071)`,
                     wheel ? [ours, ml].every(r => /^movestart (moveend movestart )?zoomstart zoom zoomend moveend$/.test(r[2])) : ours + '' === ml + '' && ml[2] === 'movestart moveend' && ml[0] > 35 && api[2] === 'movestart zoomstart zoom zoomend moveend', JSON.stringify({ours, ml, api}));
             }
+            // Each arrow key pans the globe to the center of MapLibre GL JS, which turns the old center to the point 100 px beside the middle of the map (#6078).
+            for (const key of ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown']) {
+                const panned = async lib => {
+                    await open(lib, true);
+                    await page.evaluate(() => [...document.querySelectorAll('canvas')].at(-1).focus());
+                    await page.keyboard.press(key);
+                    await logged('moveend');
+                    return page.evaluate(() => { const d = window.dragLog, at = d.m.getCenter ? d.m.getCenter().toArray() : d.m.state.get().view.center; d.end(); return [...at]; });
+                };
+                const ours = await panned('ours'), ml = await panned('ml'), api = await panned('main API');
+                check(`[${mode}] ${key} pans the globe to the center of MapLibre GL JS (#6078)`,
+                    Math.hypot(ml[0] - 10, ml[1] - 30) > 5 && [ours, api].every(r => r.every((v, i) => Math.abs(v - ml[i]) < 1e-4)), JSON.stringify({ours, ml, api}));
+            }
             // A press with the right button lets an ease go on until the pointer has moved 3 px, and a turn then ends the ease before its own movement, as in
             // MapLibre GL JS (#6061). (An ease that ended before the press, on a loaded machine, runs again.)
             for (const turns of [false, true]) {
