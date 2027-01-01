@@ -61,23 +61,25 @@ function surrounded(cs: string[], vu: number[]): number[] {
  * horizontal text while it waits for a glyph file.
  */
 function column(this: any, text: string, font: string, spacingEm: number, lineHeightEm: number, sizePx: number, screenPx?: number): Shaped | null {
-    const h: Shaped = this.shape(text, font, 1e3, spacingEm, lineHeightEm, sizePx, screenPx), n = h.lines[0].chars.length, va: number[] = [], vu: number[] = [];
+    const h: Shaped = this.shape(text, font, 1e3, spacingEm, lineHeightEm, sizePx, screenPx), inked = h.lines.filter(l => l.chars.length), row = inked[0], n = row?.chars.length, va: number[] = [], vu: number[] = [];
     if (h.wait || h.column) return h.column ?? h;
     // (The text keeps its glyphs one for one, so that the steps of the column hold for it.)
     const shape = (t: string): Shaped | null => {
         const v: Shaped = this.shape(t, font, 1e3, spacingEm, lineHeightEm, sizePx, screenPx);
         return v.wait || v.lines.length === 1 && v.lines[0].chars.length === n ? v : null;
     };
-    if (h.lines.length > 1 || h.lines[0].scale) return columnsLength(h, spacingEm);
-    let v = shape(verticalize(h.lines[0].chars.join('')));
+    if (!row) return null;
+    // (An empty line has no column: text with one line that has glyphs stands in a column as that line does, #6064.)
+    if (inked[1] || row.scale) return columnsLength(h, spacingEm);
+    let v = shape(verticalize(row.chars.join('')));
     if (!v || v.wait || !columnSteps(v.lines[0], va, vu)) return v;
     const cs = v.lines[0].chars.slice(), up = surrounded(cs, vu);
     if (up.length && (!(v = shape(cs.join(''))) || v.wait)) return v;
     const line = {...v!.lines[0], up, column: undefined};
     // (The glyphs of the vertical forms take their places in the atlas now, as `commit` puts those of a label that is placed:
     // the other glyphs of the column are those of the horizontal text.)
-    this.commit?.({lines: [{glyphs: line.glyphs?.filter((g, i) => g !== h.lines[0].glyphs?.[i])}]});
-    return h.column = {...v!, width: line.advances.reduce((w, a, i) => w + (vu[i] ? EM : a), spacingEm * EM * (n - 1)), lines: [h.lines[0].column = line], column: undefined};
+    this.commit?.({lines: [{glyphs: line.glyphs?.filter((g, i) => g !== row.glyphs?.[i])}]});
+    return h.column = {...h, width: line.advances.reduce((w, a, i) => w + (vu[i] ? EM : a), spacingEm * EM * (n - 1)), lines: h.lines.map(l => l === row ? row.column = line : l)};
 }
 
 /**
