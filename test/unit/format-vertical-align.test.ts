@@ -89,7 +89,7 @@ test('format: the baseline of text is at the place of MapLibre GL JS at each fon
 // The server shapes with `EstimateShaper`, whose lines have no glyphs when no section has a style.
 test('format: an empty line does not decide how the block is centered, on the map and on the server (#6046)', async () => {
     const {lineMiddle, EstimateShaper} = await import('../../src/labels/text.ts');
-    for (const lineHeight of [1, 1.2, 1.8]) for (const scale of [0.5, 1]) for (const text of ['\n\nab', 'a\n\nb', 'ab\n\n']) for (const shaper1 of [shaper(), new EstimateShaper()]) {
+    for (const lineHeight of [1, 1.2, 1.8]) for (const scale of [0.5, 1]) for (const text of ['\n\nab', 'a\n\nb', 'ab\n\n\n']) for (const shaper1 of [shaper(), new EstimateShaper()]) {
         const s = shaper1.shape(String(compileExpr(['format', text, {'font-scale': scale}], 0 as any)({} as any)), '400\u0000Noto Sans', 100, 0, lineHeight, 24), half = lineHeight * EM / 2;
         assert.equal(s.lines.length, 3);
         const first = s.lines[0].chars.length ? scale : 1;

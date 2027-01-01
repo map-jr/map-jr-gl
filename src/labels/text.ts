@@ -359,6 +359,8 @@ function wrap(text: string, maxWidth: number, measure: (s: string) => number, rt
     if (bidi) text = text.replace(/[\x1C-\x1E\x85\u2029]/g, PS);
     text = text.replace(/\r\n/g, '\n').replace(/[\x00-\x08\x0E-\x1F\x7F]/g, '');
     const lines: string[] = [], paras = text.split('\n');
+    // (A line break at the end of the text adds no line, as in MapLibre GL JS, also in a section of `format`; #6053.)
+    if (paras.length > 1 && !paras[paras.length - 1]) paras.pop();
     // (The even width comes from the whole text, also when it has line breaks of its own: a name over a short second
     // line stays on one line although it is a little wider than the limit, as in MapLibre.)
     let total = 0;
@@ -373,7 +375,8 @@ function wrap(text: string, maxWidth: number, measure: (s: string) => number, rt
         const dirs = (bidi ? para.split(PS) : [para]).map(p => { if (!/[\u0590-\u08ff\u200f\ufb1d-\ufeff\ud802\ud803\ud83a\ud83b]/.test(p)) return false; for (const ch of outsideIsolates(p)) { const k = bidiClass(ch); if (k < 2 || k > 7) return k > 0; } return false; });
         // (The number of lines comes from the full width, spaces included; the break positions from widths without them.)
         const widths = words.map(w => measure(w.trim()));
-        if (!words.length) { lines.push(''); rtl.push(dirs[0]); continue; }
+        // (A line of only whitespace is an empty line, which keeps its height.)
+        if (!para.replace(STYLE_CHARS, '').trim()) { lines.push(''); rtl.push(dirs[0]); continue; }
         // best[i]: the least "badness" of any way of breaking before word i, and which earlier break it follows.
         const best: {badness: number; prev: number; x: number}[] = [{badness: 0, prev: -1, x: 0}];
         let x = 0;
