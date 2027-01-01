@@ -1449,7 +1449,7 @@ export class Map extends CoreMap {
      * this command fire no events.
      */
     override stop() {
-        super.stop();
+        super.stop(true);
         this.hushed = this.jumped; this.seen = this.unsent = undefined; this.hushedAt = pose(this.tr);
         // (A zoom of the wheel is a gesture too: in a listener of it, `moveend` comes after the listeners, #5887.)
         if (this.byGesture() || this.report && !this.run && this.scrollZoom.isActive()) this.endGesture(); else this.halt();
