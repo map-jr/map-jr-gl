@@ -2131,6 +2131,22 @@ export default async function compatCamera({page, mode}) {
             return {sync, got};
         }, mode);
         check(`[${mode}] maplibre-compat: loaded() is false after a jumpTo and true at a render event (#4431)`, r.sync === false && r.got === true, JSON.stringify(r));
+        // #6094: a page that jumps in each frame got two `render` events for each drawn frame. MapLibre GL JS 6.23 fires 60 for 60 jumps, each with loaded() = true. (A frame of the worker can come after the next jump, and the map is not loaded then.)
+        const twice = await page.evaluate(async renderer => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px'}));
+            const m = new mod.Map({container: el, renderer, center: [10, 45], zoom: 4, style: {version: 8, sources: {line: {type: 'geojson', data: {type: 'LineString', coordinates: [[9, 44], [11, 46]]}}}, layers: [{id: 'bg', type: 'background'}, {id: 'line', type: 'line', source: 'line'}]}});
+            await new Promise(r => m.once('load', r));
+            await new Promise(r => m.loaded() && !m.isMoving() ? r() : m.once('idle', r));
+            let renders = 0, loaded = 0;
+            m.on('render', () => { renders++; if (m.loaded()) loaded++; });
+            await new Promise(r => setTimeout(r, 300));
+            renders = loaded = 0;
+            for (let i = 0; i < 60; i++) { m.jumpTo({center: [10 + (i % 2) * 1e-3, 45]}); await new Promise(r => requestAnimationFrame(r)); }
+            m.remove(); el.remove();
+            return {renders, loaded};
+        }, mode);
+        check(`[${mode}] maplibre-compat: a jumpTo in each of 60 frames fires about one render for each, and loaded() is true in them (#6094)`, twice.renders > 0 && twice.renders <= 72 && twice.loaded >= (mode === 'main' ? 0.8 : 0.1) * twice.renders, JSON.stringify(twice));
         // #4263: getMaxBounds() is a LngLatBounds and cameraForBounds().center is a LngLat, as in MapLibre GL JS.
         const types = await page.evaluate(async () => {
             const mod = await import('/dist/map-jr-gl-maplibre-compat.js');

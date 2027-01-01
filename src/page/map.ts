@@ -473,11 +473,11 @@ export class Map {
      * report of the jump itself: the report of a worker takes more than a frame, and a page that jumps in each frame would see a map that is not loaded in about 4 of 10 frames (#5298).
      */
     private jumpFrame = false;
+    /** The number of that jump. The `render` of its own frame ends the flag first, so that a page that waits for `loaded()` on `render` goes on (#4431, #6094). */
+    private jumpSeq = 0;
     private jumpEnd(force?: boolean) {
         if (!this.jumpDirty || !force && !this.jumpFrame) return;
         this.jumpDirty = false;
-        // (The end fires `render` when the map is loaded now, as the render of MapLibre GL JS does: a page that waits for `loaded()` on `render` goes on.)
-        if (!this.removed && this.loaded()) this.fire('render');
     }
     /** The `seq` of the last new data in that case: the report of an older camera does not tell that its tiles have loaded. */
     private dataSeq = 0;
@@ -1133,7 +1133,7 @@ export class Map {
         if (this.asleep) this.pause();
         // (A command that changes or reads the images goes after the updates of this task. A repaint does not wait.)
         if (c.type === 'style' || c.type === 'templates' || c.type === 'removeImage' || c.type === 'snapshot' || c.type === 'image' && !c.update) this.sendUpdates();
-        if (!QUIET.test(c.type)) { this.flushRelease(); this.drawnAll = false; if (c.type !== 'stop') this.awaitingRest = false; if (c.type === 'jump' && !this.jumpDirty) { this.jumpDirty = true; this.jumpFrame = false; requestAnimationFrame(() => { this.jumpFrame = true; this.jumpEnd(); }); setTimeout(() => this.jumpEnd(true), 250); }
+        if (!QUIET.test(c.type)) { this.flushRelease(); this.drawnAll = false; if (c.type !== 'stop') this.awaitingRest = false; if (c.type === 'jump' && !this.jumpDirty) { this.jumpDirty = true; this.jumpFrame = false; this.jumpSeq = this.seq + 1; requestAnimationFrame(() => { this.jumpFrame = true; this.jumpEnd(); }); setTimeout(() => this.jumpEnd(true), 250); }
         if ((c.type === 'jump' || c.type === 'geojson') && (this.tilesLoaded || this.onlyJumps)) { this.onlyJumps = true; if (c.type === 'geojson') { this.tilesLoaded = false; this.dataSeq = this.seq + 1; } } else if (c.type !== 'stop') this.tilesLoaded = this.onlyJumps = false; (c as {seq?: number}).seq = ++this.seq; if (live) this.geoSeq = this.seq; else if (!passing) this.nonJumpSeq = this.seq; if (/^(wheel|pan|fling|zoom|rotate)$/.test(c.type)) this.inputSeq = this.seq; }
         if (c.type === 'wheel') this.wheels.push(c); else if (/^(ease|zoom|stop)$/.test(c.type) || c.type === 'jump' && !c.on && !c.fov && c.wheel === undefined) this.wheels = [];
         else if (c.type === 'jump' && c.wheel !== undefined) {
@@ -1373,6 +1373,7 @@ export class Map {
         } else if (e.type === 'frame') {
             if (!this.drew) { this.firstRead(); setTimeout(() => engineChange().catch(() => {})); } // (after the picture is on the screen)
             this.drew = true; // (an engine reports its first frame also when the page did not ask for frames)
+            this.jumpEnd(e.seq >= this.jumpSeq);
             this.fire('render');
             // (The engine worker sends the next `frame` after this answer, #4063: see `emit` in worker.ts. The answer is the time
             // of the page, so that the worker knows how fast the page answers, #4621.)
