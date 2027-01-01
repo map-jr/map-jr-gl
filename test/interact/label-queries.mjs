@@ -369,6 +369,27 @@ export default async function labelQueries({page, mode, workerCan}) {
         }
         check('[main] compat: an image inside text along a line has soft edges where the line is not level, without the color of the next image of the sprite, in both renderers (#5938)',
             Object.entries(imageEdges).every(([name, n]) => n.red > 200 && !n.green && (name.startsWith('level') ? !n.soft : n.soft > 30)), JSON.stringify(imageEdges));
+        // The same for an image inside text at a point (#6063): its edges fade into the ground on a tilted map and in text that is turned
+        // on the ground. In level text on a map without a tilt the image keeps its 600 pixels. `soft`, `red` and `green` are as above.
+        const pointEdges = {}, turnedOnMap = {'text-rotate': 30, 'text-rotation-alignment': 'map', 'text-pitch-alignment': 'map'};
+        for (const projection of ['mercator', 'globe', 'equal-earth']) for (const renderer of projection === 'mercator' ? ['main', 'worker'] : ['main']) for (const pitch of [0, 60]) for (const [name, layout] of [['level', {}], ['turned', turnedOnMap]]) {
+            await page.evaluate(async ([projection, renderer, pitch, layout]) => {
+                const {Map} = await import('/dist/map-jr-gl-maplibre-compat.js');
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:300px;z-index:10'}));
+                const m = window.imageMap = new Map({container: el, renderer, center: [30, 30], zoom: 3, pitch, attributionControl: false, fadeDuration: 0, pixelRatio: 1, style: {version: 8, projection: {type: projection}, glyphs: location.origin + '/test-glyphs-2942/{fontstack}/{range}.pbf', sprite: location.origin + '/sprite-5938',
+                    sources: {p: {type: 'geojson', data: {type: 'Point', coordinates: [33.3, 31.7]}}}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}},
+                        {id: 't', type: 'symbol', source: 'p', layout: {'text-size': 40, 'text-font': ['Open Sans Semibold,Arial Unicode MS Bold'], 'text-field': ['format', 'AB', {}, ['image', 'red'], {}, 'CD', {}], ...layout}}]}});
+                await new Promise((r, no) => { m.once('idle', r); setTimeout(() => no(new Error('no idle in 30 s')), 30000); });
+            }, [projection, renderer, pitch, layout]);
+            const {data} = PNG.sync.read(await page.screenshot({clip: {x: 0, y: 0, width: 300, height: 300}})), n = pointEdges[`${projection} ${renderer} ${pitch} ${name}`] = {red: 0, soft: 0, green: 0};
+            for (let i = 0; i < data.length; i += 4) {
+                const [r, g, b] = data.subarray(i, i + 3);
+                if (r > 250 && g < 5 && b < 5) n.red++; else if (r > 250 && g < 250 && Math.abs(g - b) < 8) n.soft++; else if (g > r + 20 && g > b + 20) n.green++;
+            }
+            await page.evaluate(() => { window.imageMap.getContainer().remove(); window.imageMap.remove(); delete window.imageMap; });
+        }
+        check('[main] compat: an image inside text at a point has soft edges on a tilted map and in text that is turned on the ground, and keeps its pixels in level text on a map without a tilt, in both renderers (#6063)',
+            Object.entries(pointEdges).every(([name, n]) => !n.green && (name.endsWith(' 0 level') ? n.red === 600 && !n.soft : n.red > 200 && n.soft > 25)), JSON.stringify(pointEdges));
         // An image beside text with a font-scale of 0.5, 1 and 2 (the rows) is at the height of MapLibre GL JS, at a point (the left column) and
         // along a line (the right one). `y` is the middle of each red image, in pixels (#5945).
         const scaledImages = {};
