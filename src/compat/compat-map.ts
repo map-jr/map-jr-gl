@@ -145,7 +145,7 @@ const repeats = (v: any, drawn: any) => Object.keys(v).every(k => JSON.stringify
 type EventData = Record<string, unknown>;
 type XY = {x: number; y: number};
 /** An ease: its `easeId`. For one with no duration, also the `ownJump` of its events and whether the events of its frame have fired. */
-type Ease = {id?: string; own?: boolean; done?: boolean};
+type Ease = {id?: string; own?: boolean; done?: boolean; /** It gives the zoom that the map has: on the globe, its steps change the zoom on the way and fire no zoom events (#6071). */ level?: boolean};
 /** The axes of the camera, and what says that each one moves. */
 const MOVES = {zoom: 'zooming', rotate: 'rotating', pitch: 'pitching', roll: 'rolling'} as const;
 /** The camera of a transform or of a report of the engine: the longitude, latitude, zoom, bearing, pitch and roll. */
@@ -693,10 +693,11 @@ export class Map extends CoreMap {
     declare private idleHeld?: EngineEvent;
     /**
      * As in MapLibre GL JS, a drag on the globe fires no events of the zoom, which changes with the latitude so that the globe keeps its
-     * size (#6060). A wheel or a pinch during the drag changes that size too. (At `maxZoom` a drag to the equator makes the globe smaller.)
+     * size (#6060), and neither does an ease to the zoom that the map has, such as the pan of an arrow key (#6071). A wheel or a pinch during the drag changes that size too. (At `maxZoom` a drag to the equator makes the globe smaller.)
      */
     protected override zoomed(e: {lat: number; zoom: number; moving?: boolean}, was: {lat: number; zoom: number}) {
         const {tr} = this;
+        if (this.forMapLibre && tr.globeness && this.run?.level) return false;
         if (!this.forMapLibre || !tr.globeness || !this.dragging && (!this.awaitingInertia || e.moving)) return super.zoomed(e, was);
         const by = e.zoom - was.zoom - keepSize(tr.scaleLat(was.lat), tr.scaleLat(e.lat));
         return by > 1e-9 || by < -1e-9 && e.zoom < tr.maxZoom;
@@ -838,7 +839,7 @@ export class Map extends CoreMap {
     protected override post(c: Command, transfer?: Transferable[]) {
         // (An ease that a listener starts, see `unsent`.)
         if (c.type === 'ease' && this.waiting) { c.at = Date.now(); this.unsent = c; return; }
-        if (c.type === 'wheel') { c.rates = this.wheelRates; if (this.wheelRest) this.endWheel(1000); /* (at the limit of the zoom, the map does not move again) */ if (this.zoomSnap > 0) { c.snap = this.zoomSnap; c.from = this.zoomSnapOffset; } }
+        if (c.type === 'wheel') { if (this.run) this.run.level = false; c.rates = this.wheelRates; if (this.wheelRest) this.endWheel(1000); /* (at the limit of the zoom, the map does not move again) */ if (this.zoomSnap > 0) { c.snap = this.zoomSnap; c.from = this.zoomSnapOffset; } }
         if (c.type === 'jump' && this.ofStyle) c.wheel = this.tr.zoom - this.ofStyle[1];
         // (The report of a worker comes later than the frame, and a style before it must not replace the camera of the user, #5623. At the limit of the zoom, a wheel moves nothing.)
         if (this.forMapLibre && !this.cameraChanged && (c.type === 'pan' || c.type === 'rotate' || (c.type === 'wheel' || c.type === 'zoom') && (c.delta > 0 ? this.tr.zoom < this.tr.maxZoom : this.tr.zoom > this.tr.zoomFloor))) requestAnimationFrame(() => { this.cameraChanged = true; });
@@ -1597,7 +1598,7 @@ export class Map extends CoreMap {
     protected override easeStarted(c: Extract<Command, {type: 'ease'}>) {
         this.yields = this.forMapLibre && !!this.fresh && !this.nullPadding && !this.atStart();
         if (this.forMapLibre && !this.yields && !this.nullPadding) requestAnimationFrame(() => { if (this.isMoving() && !this.yields) this.cameraChanged = true; });
-        this.run = {id: this.easeId};
+        this.run = {id: this.easeId, level: !c.fly && c.zoom === this.tr.zoom};
         this.startAxes(c, on => { if (this.byGesture()) this.beginDuringDrag(on); else this.begin(on); });
     }
     /** The last ease has `padding: null`, which throws in MapLibre GL JS: it counts as a camera of the page only when it moves the map. */

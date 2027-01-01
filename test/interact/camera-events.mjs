@@ -262,6 +262,21 @@ export default async function cameraEvents({page, mode}) {
             const ours = await turned('ours'), ml = await turned('ml'), api = await turned('main API');
             check(`[${mode}] a drag on the globe to another latitude fires no zoom events, as in MapLibre GL JS, and the main API fires them (#6060)`,
                 ours + '' === ml + '' && ml[2] === 'movestart dragstart dragend moveend' && ml[1] < 2.45 && api[1] === ml[1] && /zoomstart zoom .*zoomend/.test(api[2]), JSON.stringify({ours, ml, api}));
+            // The same for a pan of the globe with an arrow key, which keeps the zoom (#6071). A wheel zoom during that pan fires its events.
+            for (const wheel of [false, true]) {
+                const keyed = async lib => {
+                    await open(lib, true); await page.mouse.move(200, 150);
+                    await page.evaluate(() => [...document.querySelectorAll('canvas')].at(-1).focus());
+                    await page.keyboard.press('ArrowUp');
+                    if (wheel) await page.mouse.wheel(0, -200);
+                    await logged(wheel ? 'zoomend' : 'moveend');
+                    return drop();
+                };
+                const ours = await keyed('ours'), ml = await keyed('ml'), api = wheel ? [] : await keyed('main API');
+                // (Whether the pan has ended before the zoom begins depends on the time.)
+                check(`[${mode}] ${wheel ? 'a wheel zoom during ' : ''}a pan of the globe with an arrow key fires ${wheel ? 'its' : 'no'} zoom events, as in MapLibre GL JS${wheel ? '' : ', and the main API fires them'} (#6071)`,
+                    wheel ? [ours, ml].every(r => /^movestart (moveend movestart )?zoomstart zoom zoomend moveend$/.test(r[2])) : ours + '' === ml + '' && ml[2] === 'movestart moveend' && ml[0] > 35 && api[2] === 'movestart zoomstart zoom zoomend moveend', JSON.stringify({ours, ml, api}));
+            }
             // A press with the right button lets an ease go on until the pointer has moved 3 px, and a turn then ends the ease before its own movement, as in
             // MapLibre GL JS (#6061). (An ease that ended before the press, on a loaded machine, runs again.)
             for (const turns of [false, true]) {
