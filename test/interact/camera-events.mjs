@@ -249,7 +249,7 @@ export default async function cameraEvents({page, mode}) {
                 }
                 await new Promise(r => { on('idle', r); });
                 for (const t of ['movestart', 'moveend', 'zoomstart', 'zoom', 'zoomend', 'dragstart', 'dragend']) on(t, () => { if (log.at(-1) !== t) log.push(t); });
-                window.dragLog = {log, place, end: () => { if (m.remove) m.remove(); else m.destroy(); el.remove(); return [...place.at ?? [], log.join(' ')]; }};
+                window.dragLog = {log, place, on, stopMap: () => m.stop(), repaint: () => m.triggerRepaint(), end: () => { if (m.remove) m.remove(); else m.destroy(); el.remove(); return [...place.at ?? [], log.join(' ')]; }};
             }, [lib, mode, globe]);
             const logged = type => page.waitForFunction(t => window.dragLog.log.includes(t), type, {timeout: 8000, polling: 20}).then(() => true, () => false);
             const pull = async () => { await page.mouse.move(200, 150); await page.mouse.down(); for (let i = 1; i <= 10; i++) { await page.mouse.move(200, 150 + 8 * i); await page.waitForTimeout(16); } return logged('dragstart'); };
@@ -261,6 +261,27 @@ export default async function cameraEvents({page, mode}) {
             const ours = await turned('ours'), ml = await turned('ml'), api = await turned('main API');
             check(`[${mode}] a drag on the globe to another latitude fires no zoom events, as in MapLibre GL JS, and the main API fires them (#6060)`,
                 ours + '' === ml + '' && ml[2] === 'movestart dragstart dragend moveend' && ml[1] < 2.45 && api[1] === ml[1] && /zoomstart zoom .*zoomend/.test(api[2]), JSON.stringify({ours, ml, api}));
+            // A drag that stays down after its wheel zoom keeps the `idle` that the map waited with, and `stop()` in that `zoomend` ends the movement (#6044).
+            // For the `idle` check, the wait of 200 ms is made longer and a repaint during it gives the `idle` that the map holds.
+            const held = async (lib, stop) => {
+                await open(lib, false);
+                await page.evaluate(stop => { const {log, on, stopMap} = window.dragLog; on('idle', () => log.push('idle')); if (stop) on('zoomend', stopMap); }, stop);
+                await pull();
+                if (!stop) await page.evaluate(() => { const set = window.setTimeout; window.setTimeout = (f, ms, ...a) => set(f, ms === 200 ? 2000 : ms, ...a); window.restoreTimeout = () => { window.setTimeout = set; }; });
+                await page.mouse.wheel(0, -200);
+                if (!stop) { await page.waitForTimeout(1300); await page.evaluate(() => window.dragLog.repaint()); }
+                await logged('zoomend');
+                await page.evaluate(() => window.restoreTimeout?.());
+                await page.waitForTimeout(500);
+                await page.mouse.up();
+                if (!stop) await page.waitForFunction(() => { const {log} = window.dragLog, i = log.indexOf('moveend'); return i >= 0 && log.indexOf('idle', i) > 0; }, null, {timeout: 4000, polling: 50}).catch(() => {});
+                else await page.waitForTimeout(800);
+                return page.evaluate(() => window.dragLog.end().at(-1).replace(/ zoom\b/g, ''));
+            };
+            const rests = await held('ours', false), stopped = await held('ours', true), stoppedMl = await held('ml', true);
+            check(`[${mode}] an idle follows the moveend of a drag whose wheel zoom ended while the button was down (#6044)`, /zoomend .*moveend.* idle/.test(rests), rests);
+            check(`[${mode}] stop() in the zoomend of a wheel zoom during a drag fires one moveend, as in MapLibre GL JS (#6044)`,
+                [stopped, stoppedMl].every(r => r.split('moveend').length === 2 && /zoomend .*dragend .*moveend/.test(r)), JSON.stringify({stopped, stoppedMl}));
             // A wheel zoom that a drag begins in, or that begins in a drag, ends during the drag, as in MapLibre GL JS (#6044). `moving`: the drag begins while the
             // zoom moves. `arrived`: it begins after the zoom reached its end, and before `zoomend`. (A loaded machine can be too late for that: then again.)
             for (const globe of [false, true]) for (const when of ['moving', 'arrived', 'in the drag']) {
