@@ -1928,6 +1928,16 @@ The layer "<id>": "ref" names "<ref>", which is not a layer that has no "ref" of
 <method>("<image name>"): the data has <length> values, but an image of <width>×<height> needs <expected> (width × height × 4, RGBA). Pass an array of that length.
 ```
 
+## E6033
+
+`Warning` `Server renderer`
+
+A tile that only a `symbol-height-offset` from the data needs failed. The render goes on without it. The message is shown once for each source of a render.
+
+```text
+server render: the tile <url> of the source "<source>" for a raised symbol was not loaded, so the render can lack that symbol. Check the "tiles" or "url" of the source and "allowHosts". The error: <reason>
+```
+
 ## E1634
 
 `Warning` `Both entries`

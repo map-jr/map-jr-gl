@@ -800,10 +800,16 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
     let req = 0, sprite: Sprite | null = null;
     const pictures: SVGScene['pictures'] = new Map(), views: SVGScene['views'] = new Map();
     const tooMany = (source: string) => new Error(`[map-jr-gl] E3243 server render: the view needs more than the "maxTiles" of ${tr.maxTiles} tiles from the source "${source}". Pass a smaller "width", "height" or "pitch", a higher "zoom", or a larger "maxTiles" (0 sets no limit).`);
-    // (Also the tiles out of view whose symbols `symbol-height-offset` raises into view, as in the map (#6025, #6032). A height from the
-    // data is not known before the tiles are built, so it brings no tile here.)
-    const aloft = (source: string, tiles: TileID[], minzoom: number, maxzoom: number, tileSize: number) => !(tr.flat && tr.globeness) ? withRaised(tr, tiles, Math.max(0, ...layers.map(l => l.type === 'symbol' && l.source === source && l.visible && tr.zoom >= l.minzoom && tr.zoom < l.maxzoom && !l.p.lift.dd && +l.p.lift.eval(tr.zoom) || 0)), minzoom, maxzoom, tileSize) : tiles;
-    const cover = (source: string, minzoom: number, maxzoom: number, tileSize: number, round?: boolean) => { try { return aloft(source, tr.tileCover(minzoom, maxzoom, tileSize, round), minzoom, maxzoom, tileSize); } catch (e) { if (e instanceof RangeError && e.message === 'tiles') throw tooMany(source); throw e; } };
+    // (Also the tiles out of view whose symbols `symbol-height-offset` raises into view, as in the map (#6025, #6032). `high` is the
+    // highest offset of the data that the built tiles of the source had (#6033).)
+    const symbols = (source: string) => layers.filter(l => l.type === 'symbol' && l.source === source && l.visible && tr.zoom >= l.minzoom && tr.zoom < l.maxzoom);
+    const aloft = (source: string, tiles: TileID[], minzoom: number, maxzoom: number, tileSize: number, high: number) => {
+        if (tr.flat && tr.globeness) return tiles;
+        const all = withRaised(tr, tiles, Math.max(high, ...symbols(source).map(l => !l.p.lift.dd && +l.p.lift.eval(tr.zoom) || 0)), minzoom, maxzoom, tileSize);
+        if (all.length > tiles.length && all.length > (tr.maxTiles ?? Infinity)) throw new RangeError('tiles');
+        return all;
+    };
+    const cover = (source: string, minzoom: number, maxzoom: number, tileSize: number, round?: boolean, high = 0) => { try { return aloft(source, tr.tileCover(minzoom, maxzoom, tileSize, round), minzoom, maxzoom, tileSize, high); } catch (e) { if (e instanceof RangeError && e.message === 'tiles') throw tooMany(source); throw e; } };
     // A tile outside the `bounds` of its source is empty and is not requested, as in the map (`request` of the engine; #3679).
     const outside = ({bounds: b}: {bounds?: number[]}, z: number, x: number, y: number, n = 2 ** z, P = tr.proj) => !!b && (x + 1 <= P.x(b[0], b[3]) * n || x >= P.x(b[2], b[1]) * n || y + 1 <= P.y(b[0], b[3]) * n || y >= P.y(b[2], b[1]) * n);
     // 3D terrain (#3212): the heights of the elevation tiles of the view, as the map has them at rest. The tiles are those that
@@ -953,7 +959,9 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
         // (The source of 3D terrain has the tiles of the ground, one level less detailed than the map, as in the map.)
         const v = src.type === 'vector', maxzoom = v ? Math.max(src.minzoom, Math.min(src.maxzoom, Math.floor(tr.zoom) - dz)) : src.maxzoom, ground = dem && terrain.source === source;
         const pixels = src.type === 'raster' || src.type === 'raster-dem';
-        const ideal = cover(source, src.minzoom, maxzoom, v && dz < 0 ? src.tileSize * 2 ** dz : ground ? src.tileSize * 2 : src.tileSize, pixels && !ground), loaded = new Map<string, TileIR | TileImage>();
+        const idealAt = (high?: number) => cover(source, src.minzoom, maxzoom, v && dz < 0 ? src.tileSize * 2 ** dz : ground ? src.tileSize * 2 : src.tileSize, pixels && !ground, high);
+        let ideal = idealAt();
+        const loaded = new Map<string, TileIR | TileImage>(), asked = new Set<string>();
         // (`tiles` of the result are those that the live map requests, at the zoom of the render, whatever `tileZoomOffset` is.)
         // (Not the tiles of a PMTiles archive: a page cannot request a `pmtiles://` URL.)
         if (v || pixels) for (const id of v && dz ? cover(source, src.minzoom, src.maxzoom, src.tileSize) : ideal) if (!outside(src, id.z, id.x, id.y)) { const url = tileURL(src, id.z, id.x, id.y, o.highDensity ? 2 : 1); if (!url.startsWith(PM_PREFIX)) urls.push(url); }
@@ -974,7 +982,10 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
             tileBytes.set(t, bytes);
             return t;
         };
-        await Promise.all(ideal.filter((id, i) => ideal.findIndex(o => o.key === id.key) === i && !outside(src, id.z, id.x, id.y)).map(async id => {
+        // (`added`: a tile of a height from the data. Its request can fail without stopping the render, which then lacks its symbols.)
+        let lost = false;
+        const load = async (id: TileID, added?: boolean) => {
+            asked.add(id.key);
             const url = tileURL(src, id.z, id.x, id.y, o.highDensity ? 2 : 1);
             // A raster tile of a PMTiles archive is read from the archive and always embedded, because a browser cannot load a
             // `pmtiles://` URL. A tile that the archive or the server does not have, or that is empty, gets no image.
@@ -998,7 +1009,15 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
                 return;
             }
             const ask = (url: string, cut?: [number, number, number], again?: boolean) => builder.loadIR({id: req++, source, url, at: [id.z, id.x, id.y], cut, again, z: id.z, overscaled: (id.z >= maxzoom || dz < 0) && Math.floor(tr.zoom), maxZoom: v ? tr.maxZoom : undefined});
-            let ir = await ask(url), redo = () => ask(url, undefined, true);
+            const built = await ask(url).catch(e => {
+                if (!added) throw e;
+                // E6033: A tile that only a `symbol-height-offset` from the data needs failed. The render goes on without it. The message is shown once for each source of a render.
+                const reason = (e as Error)?.message ?? e;
+                if (!lost) warn(`[map-jr-gl] E6033 server render: the tile ${show(url)} of the source "${source}" for a raised symbol was not loaded, so the render can lack that symbol. Check the "tiles" or "url" of the source and "allowHosts". The error: ${reason}`);
+                lost = true;
+            });
+            if (!built) return;
+            let ir = built, redo = () => ask(url, undefined, true);
             // A vector tile of a `sparse` source that the server does not have (404, or none in a PMTiles archive) is built from
             // its nearest ancestor that the server has, cut to the tile and laid out at the zoom of the tile, as the map does
             // (`standIn` in engine.ts). Each ancestor is requested once for all of its children, within `maxTiles`. An ancestor
@@ -1023,7 +1042,23 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
             loaded.set(id.key, ir);
             useTile(ir);
             rebuilds.push(async () => { Object.assign(ir, await redo()); });
-        }));
+        };
+        const loadAll = (ids: TileID[], added?: boolean) => Promise.all(ids.filter((id, i) => !asked.has(id.key) && ids.findIndex(o => o.key === id.key) === i && !outside(src, id.z, id.x, id.y)).map(id => load(id, added)));
+        await loadAll(ideal);
+        // A height from the data is known once a tile is built (`coverRaised` of the engine). The render reads the highest one and
+        // loads the tiles that it needs, at most twice: the second time for a higher one in a tile of the first. It stops before
+        // that when no built tile has a higher one (#6033).
+        const data = pixels ? [] : symbols(source).filter(l => l.p.lift.dd || l.p.lift.zoom);
+        let high = 0;
+        for (let pass = 0; pass < 2 && data.length; pass++) {
+            const before = high;
+            for (const t of loaded.values()) for (const L of data) for (const l of (t as TileIR).labels[L.id] ?? []) if (l.lift! > high) high = l.lift!;
+            if (high === before) break;
+            ideal = idealAt(high);
+            await loadAll(ideal, true);
+        }
+        // (The live map requests those tiles too.)
+        if (high) for (const id of dz ? cover(source, src.minzoom, src.maxzoom, src.tileSize, undefined, high) : ideal) if (!outside(src, id.z, id.x, id.y)) { const url = tileURL(src, id.z, id.x, id.y, o.highDensity ? 2 : 1); if (!url.startsWith(PM_PREFIX) && !urls.includes(url)) urls.push(url); }
         const list = renderItems(tr, ideal, k => loaded.get(k));
         // A raster tile reaches a pixel under its neighbors, and in a turned or tilted view, on 3D terrain and on the globe its
         // cells are triangles whose clips overlap: a tile with alpha drew those parts twice, as dark lines (#3633, #3578). Its
