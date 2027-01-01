@@ -462,8 +462,9 @@ function underIcon(this: any, L: CompiledLayer, q: FoundFeature, box: number[], 
     if (own.length) return false;
     const points = g?.type === 'Point' ? [g.coordinates as number[]] : g?.type === 'MultiPoint' ? g.coordinates as number[][] : null;
     // (A `{name}` token of the text is replaced as the tiles replace it, so that the text is the one that is drawn: a name that
-    // every object has, such as `constructor`, is a property only when the feature has it. #4268.)
-    const field = textOf(L.p.field.eval(z, f), where), text = L.p.field.tokens ? field.replace(/\{([^}]+)\}/g, (_, k) => textOf(ownProperty(f.properties, k), where, true)) : field;
+    // every object has, such as `constructor`, is a property only when the feature has it. #4268. A text of only whitespace is no text,
+    // as in the tiles, which can draw its icon apart from the labels: #6065.)
+    const field = textOf(L.p.field.eval(z, f), where), text = (L.p.field.tokens ? field.replace(/\{([^}]+)\}/g, (_, k) => textOf(ownProperty(f.properties, k), where, true)) : field).trim();
     const name = pickImage(textOf(L.p.icon.eval(z, f), where, true), n => imageNamed.call(this, n.split(VARIANT)[0])).split(VARIANT)[0];
     const image = imageNamed.call(this, (L.p.icon.tokens ? name.replace(/\{([^}]+)\}/g, (_, k) => textOf(ownProperty(f.properties, k), where, true)) : name).trim());
     // (A line or a polygon with an icon and no text is found only on its shown labels, as in MapLibre GL JS: its icon is always

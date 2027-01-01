@@ -1681,6 +1681,30 @@ export default async function labelQueries({page, mode, workerCan}) {
         });
         check('[compat] a query finds text with several rows on a line up to both ends of its longest row, and not beside it, with both renderers (#6069)',
             Object.keys(longRow).length === 12 && Object.values(longRow).every(r => r.on > 40 && r.beside > 200 && !r.missed && !r.wrong), JSON.stringify(longRow));
+        // A query finds the icon of a label at a point whose `text-field` has only whitespace, with and without `icon-allow-overlap`, as in MapLibre GL JS (#6065).
+        const spaceText = await page.evaluate(async () => {
+            const out = {};
+            for (const [lib, renderer] of [['ml'], ['ours', 'main'], ['ours', 'worker']]) {
+                const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
+                if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:400px;height:200px'}));
+                // (At zoom 4 the world is 8192 px wide, and the middle of the map is at 0, 0.)
+                const at = k => [(k * 100 - 150) / 8192 * 360, 0], texts = ['  ', ' \n\t', '{name}', ['get', 'name']];
+                const m = new mod.Map({container: el, ...renderer && {renderer}, center: [0, 0], zoom: 4, attributionControl: false, fadeDuration: 0, style: {version: 8, glyphs: location.origin + '/test-glyphs-2942/{fontstack}/{range}.pbf',
+                    sources: {p: {type: 'geojson', data: {type: 'FeatureCollection', features: texts.map((_, k) => ({type: 'Feature', properties: {k, name: '   '}, geometry: {type: 'Point', coordinates: at(k)}}))}}},
+                    layers: [true, false].flatMap(overlap => texts.map((text, k) => ({id: `${overlap}${k}`, type: 'symbol', source: 'p', filter: ['==', ['get', 'k'], k], layout: {'icon-image': 'dot', 'text-field': text, 'text-font': ['Open Sans Semibold,Arial Unicode MS Bold'], 'icon-allow-overlap': overlap, 'icon-ignore-placement': overlap}})))}});
+                m.once('style.load', () => m.addImage('dot', {width: 20, height: 20, data: new Uint8Array(1600).fill(200)}));
+                try {
+                    await new Promise((ok, no) => { m.once('idle', ok); setTimeout(() => no(Error('no idle')), 30000); });
+                    const ids = async y => (await Promise.all(texts.map((_, k) => m.queryRenderedFeatures([50 + k * 100, y])))).map(f => f.map(f => f.layer.id).sort().join()).join(' ');
+                    out[renderer ?? lib] = {on: await ids(106), beside: await ids(130)};
+                } catch (e) { out[renderer ?? lib] = e.message; }
+                m.remove(); el.remove();
+            }
+            return out;
+        });
+        check('[compat] a query finds the icon of a point label with a text-field of only whitespace, with and without icon-allow-overlap, as in MapLibre GL JS, with both renderers (#6065)',
+            ['ml', 'main', 'worker'].every(r => spaceText[r].on === 'false0,true0 false1,true1 false2,true2 false3,true3' && !spaceText[r].beside.trim()), JSON.stringify(spaceText));
         // After a transition of `text-translate` or `icon-translate` on a map at rest, a query finds the symbol where it is drawn, and not where the
         // placement before the end of the transition had it (#5980): a label of text, a label of an icon, and an icon that may overlap, which the query
         // asked during the transition. The map is idle once after each change.
