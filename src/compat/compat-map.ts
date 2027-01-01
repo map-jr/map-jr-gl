@@ -1450,9 +1450,12 @@ export class Map extends CoreMap {
      */
     override stop() {
         super.stop(true);
-        this.hushed = this.jumped; this.seen = this.unsent = undefined; this.hushedAt = pose(this.tr);
         // (A zoom of the wheel is a gesture too: in a listener of it, `moveend` comes after the listeners, #5887.)
-        if (this.byGesture() || this.report && !this.run && this.scrollZoom.isActive()) this.endGesture(); else this.halt();
+        const gesture = this.byGesture() || this.report && !this.run && this.scrollZoom.isActive();
+        // (As in MapLibre GL JS, the moves that have no frame yet do not count: an ease that follows would report them as its own, #6081.)
+        if (gesture) this.goBack();
+        this.hushed = this.jumped; this.seen = this.unsent = undefined; this.hushedAt = pose(this.tr);
+        if (gesture) this.endGesture(); else this.halt();
         return this;
     }
     /**
@@ -1488,7 +1491,7 @@ export class Map extends CoreMap {
         this.ofMovement = e.moving || this.isMoving();
         if (!super.loud(e)) return false;
         const at = pose(e);
-        if (this.hushed <= this.jumped && e.seq! <= this.hushed || !e.moving && this.hushedAt?.every((v, i) => v === at[i])) return false;
+        if (this.hushed <= this.jumped && e.seq! <= this.hushed || !e.moving && this.hushedAt?.every((v, i) => v === at[i])) { this.seen = undefined; return false; } // (the next report is compared with the camera of the page, #6081)
         this.hushedAt = undefined;
         this.report = {of: this.run};
         return true;
