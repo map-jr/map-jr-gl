@@ -489,6 +489,8 @@ export class Engine {
     private lastView = '';
     private wasIdle = false;
     private inResize = false;
+    /** The last frame is the one that a resize drew at once, and no command has come since. */
+    private drawnSize = false;
     /** The map has been idle once: the overview tiles wait for that (#326). */
     private wentIdle = false;
     /** Whether an `idle` has gone to the page. A first `idle` that a command of the page canceled in its task (`send` below) is owed to it (#4543). */
@@ -1499,7 +1501,8 @@ export class Engine {
         // container both send the size after one change. It gets no new canvas and no frame at once.)
         const cv = this.canvas, sameSize = c.type === 'resize' && c.width === tr.width && c.height === tr.height && c.dpr === this.dpr && !!c.width && !!c.height
             && cv.width === Math.max(1, Math.round(c.width * c.dpr)) && cv.height === Math.max(1, Math.round(c.height * c.dpr)) && !this.lost;
-        if (c.type !== 'query' && c.type !== 'elevation' && c.type !== 'queryRendered' && c.type !== 'ping' && c.type !== 'tileReport' && c.type !== 'tileLoads' && c.type !== 'pause') { this.wasIdle = false; if (!DATA.test(c.type)) this.rest = false; }
+        const sized = this.drawnSize, was = this.wasIdle;
+        if (c.type !== 'query' && c.type !== 'elevation' && c.type !== 'queryRendered' && c.type !== 'ping' && c.type !== 'tileReport' && c.type !== 'tileLoads' && c.type !== 'pause') { this.wasIdle = this.drawnSize = false; if (!DATA.test(c.type)) this.rest = false; }
         // (The page numbers its commands. `idle` and `source` carry the last number, so that the page can tell a report
         // about a state from before its last command.)
         const seq = (c as {seq?: number}).seq;
@@ -1511,9 +1514,10 @@ export class Engine {
         switch (c.type) {
             case 'resize':
                 if (sameSize) {
-                    // (The page still gets its answer, a frame, and `idle` after that frame, as after any resize.)
-                    this.wasIdle = false;
-                    this.repaint();
+                    // (The page still gets its answer, a frame, and `idle` after that frame, as after any resize. When the last thing that
+                    // the engine did was to draw the frame of this size, for the other of the two, that frame counts for both, #6067.)
+                    if (!sized || this.wants !== this.served || !was && this.dataOwed) this.repaint();
+                    else if (was) { this.wasIdle = true; this.idleSoon(); }
                     this.emit({type: 'resized', width: c.width, height: c.height, dpr: c.dpr, buffer: [this.renderer.gl.drawingBufferWidth, this.renderer.gl.drawingBufferHeight]});
                     return;
                 }
@@ -1525,6 +1529,7 @@ export class Engine {
                 // map, for example) must not change the layout in that callback (#751).
                 this.inResize = true;
                 try { this.frame(); } finally { this.inResize = false; }
+                this.drawnSize = true;
                 this.emit({type: 'resized', width: c.width, height: c.height, dpr: c.dpr, buffer: [this.renderer.gl.drawingBufferWidth, this.renderer.gl.drawingBufferHeight]});
                 return;
             case 'jump': // (A change of the field of view alone keeps a running animation, as in MapLibre GL JS; #1858.)
@@ -2163,6 +2168,13 @@ export class Engine {
     }
     /** The `idle` of the last frame, waiting for the task after the frame (see `frame`). */
     private idleSend?: () => void;
+    /** Sends `idle` in a task after this one. */
+    private idleSoon() {
+        const seq = this.seq;
+        // (Not after the loss of the context: the page would fire `idle` before the new engine has the images, #5631.)
+        const send = this.idleSend = () => { if (this.idleSend === send) { this.idleSend = undefined; if (this.wasIdle && !this.lost && seq === this.seq) { this.idleSent = this.rest = true; this.emit({type: 'idle', seq}); } } };
+        setTimeout(send);
+    }
 
     /** The only movement is one that waits for its tiles (see `hold` of `Ease`). */
     private holding = false;
@@ -2816,7 +2828,7 @@ export class Engine {
         const calls = this.cameraCalls;
         const tr = this.tr, frameNo = ++this.frameNo, began = performance.now(), now = began, skipPre = this.skipPreFrame, frozen = this.frozen, clockAt = frozen ?? began;
         if (this.terrainPart && !this.terrainCode && this.renderer.linked('terrain')) this.terrainCode = this.terrainPart;
-        this.skipPreFrame = false;
+        this.skipPreFrame = this.drawnSize = false;
         this.served = this.wants;
         // (After the last paint transition the layers get their new values back, and a frame does no work for them, #960. A translate of
         // a symbol layer that ends has moved its symbols: the labels are placed again, #5980.)
@@ -3564,12 +3576,7 @@ export class Engine {
             clearTimeout(this.restTimer);
             if (this.terrainCode) this.restTimer = setTimeout(() => { if (this.wasIdle && !this.lost) this.terrainCode!.freeUnseen.call(this.renderer); }, 10000);
             if (typeof document !== 'undefined' && !this.inResize) { this.idleSent = true; this.rest = !moved; this.emit({type: 'idle', seq: this.seq}); }
-            else {
-                const seq = this.seq;
-                // (Not after the loss of the context: the page would fire `idle` before the new engine has the images, #5631.)
-                const send = this.idleSend = () => { if (this.idleSend === send) { this.idleSend = undefined; if (this.wasIdle && !this.lost && seq === this.seq) { this.idleSent = this.rest = true; this.emit({type: 'idle', seq}); } } };
-                setTimeout(send);
-            }
+            else this.idleSoon();
         }
         // (The page sets data in each frame before `load`: the tiles are never those of the newest data. The page decides whether this picture is enough, #5698.)
         if (settledDraw && !idle && !this.inResize) {
