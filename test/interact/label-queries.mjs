@@ -2,6 +2,7 @@
 // renderer). test/interact.mjs runs them in each renderer, on the page of the demo (see docs/development.md).
 import {browser, check, origin} from './setup.mjs';
 import {readFileSync} from 'node:fs';
+import {PNG} from 'pngjs';
 import {browserName} from '../launch.mjs';
 
 export default async function labelQueries({page, mode, workerCan}) {
@@ -343,6 +344,31 @@ export default async function labelQueries({page, mode, workerCan}) {
         const off = [0, 60].flatMap(p => ['main', 'worker'].flatMap(r => imagePlaces[`${p} ${r}`].map((a, i) => { const b = imagePlaces[`${p} ml`][i]; return a.n > 50 && b.n > 50 ? Math.round(Math.hypot(a.x - b.x, a.y - b.y) * 10) / 10 : 99; })));
         check('[main] compat: an image inside text along a line is at the place of MapLibre GL JS, at two sizes of the text, flat and tilted, in both renderers (#5936)',
             off.every(d => d < 1), JSON.stringify(off));
+        // The edges of an image inside text along a line that is not level fade into the ground, as in MapLibre GL JS (#5938). `soft` is the
+        // number of pixels between the red of the image and the white ground. `green` is the number of pixels with the color of the image
+        // that is beside it in the sprite sheet. On a level line the image has no soft pixels.
+        const sheet = new PNG({width: 60, height: 40}), imageEdges = {};
+        for (let i = 0; i < 2400; i++) sheet.data.set(i % 60 < 30 && i < 1200 ? [255, 0, 0, 255] : [0, 255, 0, 255], i * 4);
+        await page.route(/\/sprite-5938\./, route => route.request().url().includes('.json')
+            ? route.fulfill({json: {red: {x: 0, y: 0, width: 30, height: 20, pixelRatio: 1}}}) : route.fulfill({contentType: 'image/png', body: PNG.sync.write(sheet)}));
+        for (const [name, line, pitch] of [['level', [[20, 30], [40, 30]], 0], ['slope', [[24, 28], [36, 32]], 0], ['tilted', [[24, 28], [36, 32]], 60]]) for (const renderer of ['main', 'worker']) {
+            await page.evaluate(async ([line, pitch, renderer]) => {
+                const {Map} = await import('/dist/map-jr-gl-maplibre-compat.js');
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:300px;z-index:10'}));
+                const m = window.imageMap = new Map({container: el, renderer, center: [30, 30], zoom: 4, pitch, attributionControl: false, fadeDuration: 0, pixelRatio: 1, style: {version: 8, glyphs: location.origin + '/test-glyphs-2942/{fontstack}/{range}.pbf', sprite: location.origin + '/sprite-5938',
+                    sources: {l: {type: 'geojson', data: {type: 'LineString', coordinates: line}}}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}},
+                        {id: 't', type: 'symbol', source: 'l', layout: {'symbol-placement': 'line-center', 'text-size': 40, 'text-font': ['Open Sans Semibold,Arial Unicode MS Bold'], 'text-field': ['format', 'AB', {}, ['image', 'red'], {}, 'CD', {}]}}]}});
+                await new Promise((r, no) => { m.once('idle', r); setTimeout(() => no(new Error('no idle in 30 s')), 30000); });
+            }, [line, pitch, renderer]);
+            const {data} = PNG.sync.read(await page.screenshot({clip: {x: 0, y: 0, width: 300, height: 300}})), n = imageEdges[`${name} ${renderer}`] = {red: 0, soft: 0, green: 0};
+            for (let i = 0; i < data.length; i += 4) {
+                const [r, g, b] = data.subarray(i, i + 3);
+                if (r > 250 && g < 5 && b < 5) n.red++; else if (r > 250 && g < 250 && Math.abs(g - b) < 8) n.soft++; else if (g > r + 20 && g > b + 20) n.green++;
+            }
+            await page.evaluate(() => { window.imageMap.getContainer().remove(); window.imageMap.remove(); delete window.imageMap; });
+        }
+        check('[main] compat: an image inside text along a line has soft edges where the line is not level, without the color of the next image of the sprite, in both renderers (#5938)',
+            Object.entries(imageEdges).every(([name, n]) => n.red > 200 && !n.green && (name.startsWith('level') ? !n.soft : n.soft > 30)), JSON.stringify(imageEdges));
         // An image beside text with a font-scale of 0.5, 1 and 2 (the rows) is at the height of MapLibre GL JS, at a point (the left column) and
         // along a line (the right one). `y` is the middle of each red image, in pixels (#5945).
         const scaledImages = {};
