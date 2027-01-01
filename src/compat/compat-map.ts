@@ -2,7 +2,7 @@
 // These methods are here, and not in the core, because the main entry does not need them: other names for a camera
 // change, values that are fixed in this library, methods that only frameworks for MapLibre GL JS read, and query
 // results that are arrays and promises at the same time.
-import {Map as CoreMap, canvasPixels, plain, type CameraInput, type PointLike, type RenderedFeature, type RenderedQueryOptions, type PaddingInput, type ImageOptions, type FlyOptions} from '../page/map.ts';
+import {Map as CoreMap, canvasPixels, plain, reduced, type CameraInput, type PointLike, type RenderedFeature, type RenderedQueryOptions, type PaddingInput, type ImageOptions, type FlyOptions} from '../page/map.ts';
 import type {QueriedFeature} from '../tiles/query.ts';
 import type {Command, EngineEvent} from '../engine/engine.ts';
 import {GPUInitializationError} from './gpu-error.ts';
@@ -145,7 +145,7 @@ const repeats = (v: any, drawn: any) => Object.keys(v).every(k => JSON.stringify
 type EventData = Record<string, unknown>;
 type XY = {x: number; y: number};
 /** An ease: its `easeId`. For one with no duration, also the `ownJump` of its events and whether the events of its frame have fired. */
-type Ease = {id?: string; own?: boolean; done?: boolean};
+type Ease = {id?: string; own?: boolean; done?: boolean; /** It gives the zoom that the map has: on the globe, its steps change the zoom on the way and fire no zoom events (#6071). */ level?: boolean};
 /** The axes of the camera, and what says that each one moves. */
 const MOVES = {zoom: 'zooming', rotate: 'rotating', pitch: 'pitching', roll: 'rolling'} as const;
 /** The camera of a transform or of a report of the engine: the longitude, latitude, zoom, bearing, pitch and roll. */
@@ -693,10 +693,11 @@ export class Map extends CoreMap {
     declare private idleHeld?: EngineEvent;
     /**
      * As in MapLibre GL JS, a drag on the globe fires no events of the zoom, which changes with the latitude so that the globe keeps its
-     * size (#6060). A wheel or a pinch during the drag changes that size too. (At `maxZoom` a drag to the equator makes the globe smaller.)
+     * size (#6060), and neither does an ease to the zoom that the map has, such as the pan of an arrow key (#6071). A wheel or a pinch during the drag changes that size too. (At `maxZoom` a drag to the equator makes the globe smaller.)
      */
     protected override zoomed(e: {lat: number; zoom: number; moving?: boolean}, was: {lat: number; zoom: number}) {
         const {tr} = this;
+        if (this.forMapLibre && tr.globeness && this.run?.level) return false;
         if (!this.forMapLibre || !tr.globeness || !this.dragging && (!this.awaitingInertia || e.moving)) return super.zoomed(e, was);
         const by = e.zoom - was.zoom - keepSize(tr.scaleLat(was.lat), tr.scaleLat(e.lat));
         return by > 1e-9 || by < -1e-9 && e.zoom < tr.maxZoom;
@@ -838,7 +839,7 @@ export class Map extends CoreMap {
     protected override post(c: Command, transfer?: Transferable[]) {
         // (An ease that a listener starts, see `unsent`.)
         if (c.type === 'ease' && this.waiting) { c.at = Date.now(); this.unsent = c; return; }
-        if (c.type === 'wheel') { c.rates = this.wheelRates; if (this.wheelRest) this.endWheel(1000); /* (at the limit of the zoom, the map does not move again) */ if (this.zoomSnap > 0) { c.snap = this.zoomSnap; c.from = this.zoomSnapOffset; } }
+        if (c.type === 'wheel') { if (this.run) this.run.level = false; c.rates = this.wheelRates; if (this.wheelRest) this.endWheel(1000); /* (at the limit of the zoom, the map does not move again) */ if (this.zoomSnap > 0) { c.snap = this.zoomSnap; c.from = this.zoomSnapOffset; } }
         if (c.type === 'jump' && this.ofStyle) c.wheel = this.tr.zoom - this.ofStyle[1];
         // (The report of a worker comes later than the frame, and a style before it must not replace the camera of the user, #5623. At the limit of the zoom, a wheel moves nothing.)
         if (this.forMapLibre && !this.cameraChanged && (c.type === 'pan' || c.type === 'rotate' || (c.type === 'wheel' || c.type === 'zoom') && (c.delta > 0 ? this.tr.zoom < this.tr.maxZoom : this.tr.zoom > this.tr.zoomFloor))) requestAnimationFrame(() => { this.cameraChanged = true; });
@@ -1399,7 +1400,9 @@ export class Map extends CoreMap {
         if (this.forMapLibre && (some || (o.center ?? o.zoom ?? o.bearing ?? o.pitch ?? o.roll ?? padding) != null && view !== this.view())) this.cameraChanged = true;
         // (Here, before the events: a camera call of a listener is not the camera that the style made. It keeps no wheel zoom either.)
         if (this.ofStyle) { this.place(this.ofStyle[0]); this.ofStyle = undefined; }
-        const now = this.hushedAt = pose(this.tr), axes = (Object.keys(MOVES) as (keyof typeof MOVES)[]).filter((_, i) => was[i + 2] !== now[i + 2]);
+        const now = this.hushedAt = pose(this.tr), flies = (o as {flies?: boolean}).flies && Math.hypot(now[0] - was[0], now[1] - was[1]) > 1e-9;
+        // (As in MapLibre GL JS, a flight to another center counts as a zoom, also with no duration, #5882.)
+        const axes = (Object.keys(MOVES) as (keyof typeof MOVES)[]).filter((_, i) => !i && flies || was[i + 2] !== now[i + 2]);
         // (A later report compares its camera with the camera of the jump, which the page has.)
         this.hushed = this.jumped; this.seen = undefined;
         if (ease) {
@@ -1448,7 +1451,8 @@ export class Map extends CoreMap {
     override stop() {
         super.stop();
         this.hushed = this.jumped; this.seen = this.unsent = undefined; this.hushedAt = pose(this.tr);
-        if (this.byGesture()) this.endGesture(); else this.halt();
+        // (A zoom of the wheel is a gesture too: in a listener of it, `moveend` comes after the listeners, #5887.)
+        if (this.byGesture() || this.report && !this.run && this.scrollZoom.isActive()) this.endGesture(); else this.halt();
         return this;
     }
     /**
@@ -1463,7 +1467,7 @@ export class Map extends CoreMap {
         this.endEase();
         const axes = [this.zooming, this.rotating, this.pitching, this.rolling];
         this.dragging = this.moving = this.zooming = this.rotating = this.pitching = this.rolling = false;
-        this.awaitingInertia = false;
+        this.awaitingInertia = this.scrollZoom.active = false;
         this.dropGesture?.();
         // (A listener of a report of the turn: the rest of its events do not start the turn again.)
         if (this.report) { this.report.left = []; this.report.ended = own; }
@@ -1599,7 +1603,7 @@ export class Map extends CoreMap {
     protected override easeStarted(c: Extract<Command, {type: 'ease'}>) {
         this.yields = this.forMapLibre && !!this.fresh && !this.nullPadding && !this.atStart();
         if (this.forMapLibre && !this.yields && !this.nullPadding) requestAnimationFrame(() => { if (this.isMoving() && !this.yields) this.cameraChanged = true; });
-        this.run = {id: this.easeId};
+        this.run = {id: this.easeId, level: !c.fly && c.zoom === this.tr.zoom};
         this.startAxes(c, on => { if (this.byGesture()) this.beginDuringDrag(on); else this.begin(on); });
     }
     /** The last ease has `padding: null`, which throws in MapLibre GL JS: it counts as a camera of the page only when it moves the map. */
@@ -1700,7 +1704,7 @@ export class Map extends CoreMap {
     protected override fireResize = true;
     flyTo(o: EaseToOptions & FlyOptions, eventData?: EventData) {
         this.preloading(o, 'flyTo');
-        return this.interrupting({}, () => this.camera(eventData, () => super.flyTo(this.snapped(this.anchored(o)))));
+        return this.interrupting({}, () => this.camera(eventData, () => super.flyTo({...this.snapped(this.anchored(o)), flies: !reduced(o)} as EaseToOptions)));
     }
     protected override observed(first: boolean) {
         // As in MapLibre GL JS, the first call of the observer is for the size that the map has, and does nothing.
@@ -1818,6 +1822,8 @@ export class Map extends CoreMap {
             const parts = location.hash.slice(1).split('&'), rest = (hash === true ? parts.slice(1) : parts.filter(p => p.split('=')[0] !== hash)).join('&');
             history.replaceState(history.state, '', location.href.replace(/(#.*)?$/, rest && '#' + rest));
         }
+        // (After `stop()` in a listener of a gesture, whose `moveend` waits for the listeners, #5887.)
+        if (this.report?.ended) { this.report.ended = false; this.fire('moveend'); if (this.removed) return; }
         super.remove(); this.unfollowClock(); this.getContainer().classList.remove('maplibregl-map');
     }
     /** The engine takes the time of `setNow` for its animations while the time is frozen (#3141). */
