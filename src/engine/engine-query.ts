@@ -328,7 +328,8 @@ function circleTouchesRect(b: number[], box: number[]) {
  * they are those of the last placement.
  * MapLibre GL JS asks the boxes of its last placement, at their places on the screen of that placement. A label far from `q`, or one
  * that has no place at this camera, keeps the boxes of its placement, moved with its point.
- * An icon that is fitted to text with another alignment has the shape in which it is drawn, and not its collision box (see `drawnIcon`).
+ * Text on a line that turns over has its circles where it is drawn, and not where it takes space (#5787).
+ * An icon that is fitted to text with another alignment, or that turns over with it, has the shape in which it is drawn, and not its collision box (see `drawnIcon`).
  * `x`, `y`: the point of the label on the screen now; `of`: its feature (see `labelOf`); `line`: a label along a line.
  */
 export function labelBoxes(this: any, L: CompiledLayer, q: number[]) {
@@ -351,11 +352,15 @@ export function labelBoxes(this: any, L: CompiledLayer, q: number[]) {
         if (!target || !key.startsWith(L.id + '|')) continue;
         const [x, y, depth] = this.tr.projectTile(p.tile, p.src.x, p.src.y, liftOf(this.tr, p.tile, p.src), at);
         all.push([p, x, y, p.iconBox && drawnIcon.call(this, p, x, y, depth, mine, q)]);
-        if (still) continue;
+        // (Text on a line that turned over takes space elsewhere than where it is drawn, as in MapLibre GL JS, so its boxes for a query are made here, once
+        // for each placement (`drawn`): #5787.)
+        if (still && (!p.over || p.drawn)) continue;
         // (A label is near when `q` is within twice the farthest reach of its boxes from its point, or from where a translate
-        // moves that point now, and 32 pixels: a label does not grow more between two placements. To place a label again takes about 10 µs, and a hover asks for each move of the pointer.)
+        // moves that point now, and 32 pixels: a label does not grow more between two placements. Text on one side of its anchor on a line can turn over,
+        // to the other end of its `text-offset`: that is within four times the reach. To place a label again takes about 10 µs, and a hover asks for each move of the pointer.)
+        const times = p.curve && /left|right/.test(p.src.anchor) ? 4 : 2;
         let far = 32;
-        for (const b of [...p.boxes ?? [], p.iconBox ?? []]) for (let i = 0; i < b.length; i++) if (i < 4) far = Math.max(far, 32 + 2 * Math.abs(b[i] - (i % 2 ? p.ay : p.ax)));
+        for (const b of [...p.boxes ?? [], p.iconBox ?? []]) for (let i = 0; i < b.length; i++) if (i < 4) far = Math.max(far, 32 + times * Math.abs(b[i] - (i % 2 ? p.ay : p.ax)));
         const near = ([mx, my]: number[]) => x + mx >= q[0] - far && x + mx <= q[2] + far && y + my >= q[1] - far && y + my <= q[3] + far;
         if (!near([0, 0]) && !leads.some(t => near(offset(p, t, x, y)))) continue;
         now.set(p, null);
@@ -370,7 +375,8 @@ export function labelBoxes(this: any, L: CompiledLayer, q: number[]) {
             const [mx, my] = was && n === null ? offset(p, t, x, y).map((v, i) => v - was[i]) : [0, 0];
             return dx || dy || mx || my ? b.map((v, i) => i > 3 ? v : v + (i % 2 ? dy + my : dx + mx)) : b;
         };
-        if (p.shaped) for (const box of n?.boxes ?? p.boxes?.map(b => move(b, mine[0], p.move)) ?? []) out.push({x, y, line, text: p.src.text, of, box});
+        if (still && n) p.drawn = n.boxes;
+        if (p.shaped) for (const box of (still ? p.drawn : n?.boxes) ?? p.boxes?.map(b => move(b, mine[0], p.move)) ?? []) out.push({x, y, line, text: p.src.text, of, box});
         if (p.iconBox) out.push({x, y, line, icon: true, of, quad, box: n?.iconBox ?? move(p.iconBox, mine[1], p.icon?.tt && p.icon.move), m: [(p.tile.x + p.src.x / EXTENT) / 2 ** p.tile.z, (p.tile.y + p.src.y / EXTENT) / 2 ** p.tile.z]});
     }
     return out;
@@ -379,14 +385,16 @@ export function labelBoxes(this: any, L: CompiledLayer, q: number[]) {
 /**
  * The corners on the screen of the icon of the shown label `p` as it is drawn at the camera of the question, when it is fitted to text
  * and does not turn or lie on the ground as that text does. Its collision box follows the text, as in MapLibre GL JS, and misses a part
- * of the icon (#5807). (x, y) is the point of the label and `depth` its distance from the camera, and `now` is that of `moveLabel`.
- * An icon far from the rectangle `q` of the question has none: `moveLabel` takes some µs, and a hover asks for each move of the pointer.
+ * of the icon (#5807). So does that of an icon that turned over with its text on a line (#5787). (x, y) is the point of the label and `depth` its distance from the camera, and `now` is that of `moveLabel`.
+ * An icon far from the rectangle `q` of the question has no corners, and is not found: `moveLabel` takes some µs, and a hover asks for each move of the pointer.
  */
 function drawnIcon(this: any, p: Placed, x: number, y: number, depth: number, now: any[][], q: number[]): number[][] | undefined {
     const tr = this.tr, l = p.src, c = l.icon!;
-    if (!l.text || c.fit === 'none' || c.upright === l.upright && c.flat === l.flat) return;
+    // (Whether the icon turned over with its text on a line: see `along` in placement.ts.)
+    const over = p.line !== undefined && Math.abs(p.line) > Math.PI / 2 && l.keepUpright && !l.upright && !p.glyphsUp;
+    if (!l.text || c.fit === 'none' || c.upright === l.upright && c.flat === l.flat && !over) return;
     const o = p.icon!, t = now[0][0], e = now[1][0], far = 32 + o.w + o.h + Math.abs(o.x - p.ax) + Math.abs(o.y - p.ay) + Math.abs(t[0]) + Math.abs(t[1]) + Math.abs(e[0]) + Math.abs(e[1]);
-    if (!touches([x - far, y - far, x + far, y + far], q)) return;
+    if (!touches([x - far, y - far, x + far, y + far], q)) return [];
     // (`moveLabel` writes into the lists of the copy, and those of the placement stay as they are.)
     const i: PlacedIcon = {...o, gx: undefined, gy: undefined};
     moveLabel(tr, p, {icon: i} as Placed, x, y, depth, -tr.turn * Math.PI / 180 - this.placeAngle, false, now);
@@ -400,8 +408,8 @@ function drawnIcon(this: any, p: Placed, x: number, y: number, depth: number, no
     });
 }
 
-/** A grid in which no label is in the way of another. */
-class NoGrid extends CollisionGrid { hitsBox() { return false; } insertBox() {} }
+/** A grid in which no label is in the way of another, for the boxes of a query (`drawn`). */
+class NoGrid extends CollisionGrid { drawn = true; hitsBox() { return false; } insertBox() {} }
 
 /**
  * Places the shown labels `list` of the tile `id` of the layer `L` again, at the camera of the question: each alone, with the text and the

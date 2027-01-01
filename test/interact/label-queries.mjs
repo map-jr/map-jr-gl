@@ -1401,6 +1401,39 @@ export default async function labelQueries({page, mode, workerCan}) {
         });
         check('[compat] a query finds an icon that is fitted to text with another alignment where it is drawn, and not beside it, with both renderers (#5807)',
             Object.keys(fittedIcons).length === 12 && Object.values(fittedIcons).every(r => r.icon > 15 && r.beside > 500 && !r.missed && !r.wrong), JSON.stringify(fittedIcons));
+        // Text on a line that runs to the left turns over (`text-keep-upright`). A query finds it, and the icon that is fitted to it, at the points where they
+        // are drawn and not beside them, as for text that does not turn over (#5787). The picture tells where they are. In a case with an icon the text is transparent.
+        const turnedOver = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), out = {}, fit = {'icon-image': 'blue', 'icon-text-fit': 'both', 'icon-rotation-alignment': 'map'};
+            const g = Object.assign(document.createElement('canvas'), {width: 600, height: 400}).getContext('2d', {willReadFrequently: true});
+            const cases = [['text', {}, {}], ['text right', {'text-anchor': 'right', 'text-offset': [-2, 1]}, {}], ['icon', {...fit, 'text-offset': [3, 0]}, {}], ['tilted', {'text-offset': [1, 0], 'text-pitch-alignment': 'viewport'}, {pitch: 60}],
+                ['globe', {}, {projection: 'globe'}], ['not turned', {...fit, 'text-offset': [3, 0]}, {right: true}]];
+            for (const renderer of ['main', 'worker']) for (const [name, layout, {projection = 'mercator', right, ...view}] of cases) {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:600px;height:400px'}));
+                const m = new mod.Map({container: el, renderer, center: [20, 20], zoom: 4, ...view, attributionControl: false, fadeDuration: 0, pixelRatio: 1, canvasContextAttributes: {preserveDrawingBuffer: true}, style: {version: 8, projection: {type: projection}, sources: {l: {type: 'geojson', data: {type: 'LineString', coordinates: right ? [[0, 20], [40, 20]] : [[40, 20], [0, 20]]}}},
+                    layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, {id: 's', type: 'symbol', source: 'l', layout: {'symbol-placement': 'line-center', 'text-field': 'MMMMMMi', 'text-size': 18, 'text-anchor': 'left', ...layout}, paint: {'text-color': '#00f', 'text-opacity': layout['icon-image'] ? 0 : 1}}]}});
+                const event = name => new Promise((ok, no) => { m.once(name, ok); setTimeout(() => no(Error('no ' + name)), 30000); });
+                try {
+                    m.once('style.load', () => m.addImage('blue', {width: 10, height: 10, data: new Uint8Array(400).map((_, i) => i % 4 > 1 ? 255 : 0)}));
+                    await event('idle');
+                    const drawn = event('render').then(() => { g.fillStyle = '#fff'; g.fillRect(0, 0, 600, 400); g.drawImage(m.getCanvas(), 0, 0, 600, 400); });
+                    m.triggerRepaint(); await drawn;
+                    const px = g.getImageData(0, 0, 600, 400).data, r = {on: 0, missed: 0, beside: 0, wrong: 0}, asks = [];
+                    const near = (x, y, d) => { for (let b = y - d; b <= y + d; b++) for (let a = x - d; a <= x + d; a++) if (px[(b * 600 + a) * 4] < 128) return true; return false; };
+                    // (A point within 2 pixels of a letter is on the text, and a point of the icon is on the icon. The circles reach some pixels beyond it, so a point within 16 pixels is not beside it.)
+                    for (let y = 20; y < 380; y += 8) for (let x = 20; x < 580; x += 8) {
+                        const on = near(x, y, layout['icon-image'] ? 0 : 2);
+                        if (on || !near(x, y, 16)) asks.push(m.queryRenderedFeatures([x, y], {layers: ['s']}).then(f => { if (on) { r.on++; if (!f.length) r.missed++; } else { r.beside++; if (f.length) r.wrong++; } }));
+                    }
+                    await Promise.all(asks);
+                    out[`${renderer} ${name}`] = r;
+                } catch (e) { out[`${renderer} ${name}`] = e.message; }
+                m.remove(); el.remove();
+            }
+            return out;
+        });
+        check('[compat] a query finds text on a line that turned over, and the icon that is fitted to it, where they are drawn and not beside them, with both renderers (#5787)',
+            Object.keys(turnedOver).length === 12 && Object.values(turnedOver).every(r => r.on > 20 && r.beside > 1000 && r.missed * 6 <= r.on && !r.wrong), JSON.stringify(turnedOver));
         // After a transition of `text-translate` or `icon-translate` on a map at rest, a query finds the symbol where it is drawn, and not where the
         // placement before the end of the transition had it (#5980): a label of text, a label of an icon, and an icon that may overlap, which the query
         // asked during the transition. The map is idle once after each change.
