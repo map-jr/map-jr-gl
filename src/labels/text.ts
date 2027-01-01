@@ -494,6 +494,8 @@ abstract class BaseShaper implements Shaper {
             if (hasStyles || hasImages) {
                 // A line is as tall as its largest text, as in MapLibre. An image taller than that text adds its excess
                 // above the text of its line, so that it does not cover the line before it.
+                // (The block is as tall as its lines. `align` of MapLibre GL JS counts each line with the full line height, which puts lines with
+                // another "font-scale" up to 36 px above their point: our text stays at its point, by decision, #6047.)
                 height = 0;
                 let tallest = 0;
                 for (const l of lines) {
