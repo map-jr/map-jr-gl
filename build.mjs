@@ -132,6 +132,24 @@ const globalNames = {
 };
 
 /**
+ * The same for two chunks of the page that read a member of `Math` often: the engine for main-thread rendering, and the
+ * globe. Each has the names of its own, so that no chunk imports another for them. (In the page script it saves nothing
+ * after scripts/compact.mjs, #2861.)
+ */
+const chunkGlobals = {
+    name: 'chunk-globals',
+    renderChunk(code, chunk) {
+        if (!['engine-entry', 'globe'].includes(chunk.name)) return null;
+        const {edits, declaration} = aliasGlobals(code, chunk.fileName, 3);
+        const edited = new MagicString(code);
+        for (const [start, end, text] of edits) edited.overwrite(start, end, text);
+        // (After the imports: the minifier gives names in the order of the file, and the local names of the functions need the single letters.)
+        const at = Math.max(0, ...parseAst(code).body.filter(n => n.type === 'ImportDeclaration').map(n => n.end));
+        return withMap(edited.appendLeft(at, `\n${declaration}\n`), chunk.fileName);
+    },
+};
+
+/**
  * For a built file that contains everything (the worker, the server renderer): the style resolver loads the PMTiles
  * reader on demand, which is correct for the page script only. Here the reader is in the file anyway, so the import
  * becomes a normal one and the code that loads a module on demand is not needed.
@@ -409,7 +427,7 @@ const entries = {'map-jr-gl': 'src/index.ts', 'map-jr-gl-controls-more': 'src/co
 const compatCopy = {name: 'compat-copy', enforce: 'pre',
     resolveId: (id, importer) => /\/tile-cover\.ts$/.test(id) && /[\\/]src[\\/](compat[\\/]|geo[\\/]globe\.ts$)/.test(importer ?? '') ? path.resolve('src/geo/tile-cover.ts') + (/globe\.ts$/.test(importer) ? '?globe' : '?compat') : null};
 // (The production files keep the code of each message and its link, and not its text: scripts/message-codes.mjs, #2148.)
-await run(esm(entries), undefined, [messageCodes, controlCss, noColorsOnPage, compatCopy, engineFiles]);
+await run(esm(entries), undefined, [messageCodes, controlCss, noColorsOnPage, compatCopy, engineFiles, chunkGlobals]);
 // The development build of the same entries (`<name>.dev.js`, the `development` condition of package.json). It differs
 // from the build above in `__DEV__` only: it loads the checks for common mistakes (src/page/mistakes.ts) after the map has
 // started, and the build above has no code for that. The name of a chunk has a hash of its content, so a chunk that is
@@ -437,7 +455,7 @@ const workerTexts = {name: 'worker-texts', enforce: 'pre', transform(code, id) {
     const files = [...sources].filter(f => f.startsWith('../src/')).map(f => [path.resolve('dist', f), readFileSync(path.resolve('dist', f), 'utf8')]);
     return withMap(new MagicString(code).overwrite(at + line.length - 3, at + line.length - 1, JSON.stringify(developmentTexts(files))), id);
 }};
-await run(esm(entries, {entryFileNames: '[name].dev.js'}), {__WORKER_SRC__: '""', __DEV__: 'true'}, [controlCss, noColorsOnPage, workerTexts, compatCopy, engineFiles]);
+await run(esm(entries, {entryFileNames: '[name].dev.js'}), {__WORKER_SRC__: '""', __DEV__: 'true'}, [controlCss, noColorsOnPage, workerTexts, compatCopy, engineFiles, chunkGlobals]);
 for (const f in production) if (readFileSync('dist/' + f, 'utf8') !== production[f]) throw new Error(`The development build changed dist/${f}, a file of the production build.`);
 for (const {names, done} of compacting) (await done).forEach((r, i) => { writeFileSync('dist/' + names[i], r.code); if (r.map) writeFileSync(`dist/${names[i]}.map`, JSON.stringify(r.map)); });
 
