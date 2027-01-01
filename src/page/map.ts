@@ -3675,8 +3675,13 @@ export class Map {
             rolls = this.rollEnabled && ctrlRight; // MapLibre GL JS `rollEnabled`: Ctrl and the right button roll (and tilt) the map
             moved = pressed = 0; pinch = null; this.held = null; this.turned = 0;
             taken &&= pointers.size > 1;
+            const {listeners} = this;
             if (pointerEvent('start', e)) inert = taken = true;
             if (inert) return;
+            // (A press that moves nothing stops no ease: with another button, such as the middle one (#6075), or while `dragPan` is off (#6076). A fling that has not started goes on too: it needs its samples.)
+            const idle = !rotating && (e.button > 0 || e.pointerType === 'mouse' && !this.dragPan.isEnabled());
+            // (A listener of the press removed the map: as in MapLibre GL JS, the movement that this press stops still ends, with its events, #6102.)
+            if (this.removed) { if (!idle && !rotating) { this.listeners = listeners; this.silenced = this.seq; this.halt(); this.listeners = {}; } return; }
             // Shift and drag: a box to zoom to.
             if (e.shiftKey && e.button === 0 && e.pointerType === 'mouse' && this.boxZoom.isEnabled()) {
                 box = {x: p.x, y: p.y, el: this.container.appendChild(Object.assign(document.createElement('div'), {className: cls(this, 'boxzoom')}))};
@@ -3687,8 +3692,6 @@ export class Map {
             }
             flushPan();
             // (As in MapLibre GL JS, a press does not end a wheel zoom, #4274, and a press that can turn the map stops an ease only once it turns, #6061.)
-            // (Nor does a press that moves nothing: with another button, such as the middle one (#6075), or while `dragPan` is off (#6076). A fling that has not started goes on too: it needs its samples.)
-            const idle = !rotating && (e.button > 0 || e.pointerType === 'mouse' && !this.dragPan.isEnabled());
             if (!idle) samples = [];
             // (A press that stops a fling which has not started ends the movement here, as no report of the engine would.)
             if (pointers.size > 1 || !idle && (!rotating || this.awaitingInertia)) { stopAtPress(); if (this.awaitingInertia) endStopped(true); }
