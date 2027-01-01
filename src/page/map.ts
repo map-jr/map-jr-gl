@@ -1121,11 +1121,16 @@ export class Map {
         const last = this.wheels.filter(c => c.seq! <= seq).pop();
         if (last) this.wheels = [...target === undefined ? [] : [{...last, delta: 0, target}], ...this.wheels.filter(c => c.seq! > seq)];
     }
+    /** The size and the pixel ratio of the last `resize` command. */
+    private sentSize = '';
     /** @internal Sends a command to the engine. */
 
     protected post(c: Command, transfer?: Transferable[]) {
         if (c.type === 'live' || c.type === 'animations') this._shows = false;
         const live = isLive(c), passing = live || c.type === 'jump' || c.type === 'repaint';
+        // (The call of `resize` and the observer of the container both send the size, and the engine draws one frame for both, with the number of the first, #6067.)
+        const size = c.type === 'resize' ? [c.width, c.height, c.dpr] + '' : '', again = !!size && this.isLoaded && size === this.sentSize;
+        this.sentSize = size || this.sentSize;
         if (passing && !this.isLoaded) (c as {first?: boolean}).first = true; // (the engine owes the first `idle`, #5690, #5698, #5740)
         // (The changes of feature state of this task go before any other command, so that a query after them sees them.)
         const states = c.type === 'featureState';
@@ -1134,7 +1139,7 @@ export class Map {
         // (A command that changes or reads the images goes after the updates of this task. A repaint does not wait.)
         if (c.type === 'style' || c.type === 'templates' || c.type === 'removeImage' || c.type === 'snapshot' || c.type === 'image' && !c.update) this.sendUpdates();
         if (!QUIET.test(c.type)) { this.flushRelease(); this.drawnAll = false; if (c.type !== 'stop') this.awaitingRest = false; if (c.type === 'jump' && !this.jumpDirty) { this.jumpDirty = true; this.jumpFrame = false; this.jumpSeq = this.seq + 1; requestAnimationFrame(() => { this.jumpFrame = true; this.jumpEnd(); }); setTimeout(() => this.jumpEnd(true), 250); }
-        if ((c.type === 'jump' || c.type === 'geojson') && (this.tilesLoaded || this.onlyJumps)) { this.onlyJumps = true; if (c.type === 'geojson') { this.tilesLoaded = false; this.dataSeq = this.seq + 1; } } else if (c.type !== 'stop') this.tilesLoaded = this.onlyJumps = false; (c as {seq?: number}).seq = ++this.seq; if (live) this.geoSeq = this.seq; else if (!passing) this.nonJumpSeq = this.seq; if (/^(wheel|pan|fling|zoom|rotate)$/.test(c.type)) this.inputSeq = this.seq; }
+        if ((c.type === 'jump' || c.type === 'geojson') && (this.tilesLoaded || this.onlyJumps)) { this.onlyJumps = true; if (c.type === 'geojson') { this.tilesLoaded = false; this.dataSeq = this.seq + 1; } } else if (c.type !== 'stop' && c.type !== 'repaint' && !again) this.tilesLoaded = this.onlyJumps = false; (c as {seq?: number}).seq = ++this.seq; if (live) this.geoSeq = this.seq; else if (!passing && !again) this.nonJumpSeq = this.seq; if (/^(wheel|pan|fling|zoom|rotate)$/.test(c.type)) this.inputSeq = this.seq; }
         if (c.type === 'wheel') this.wheels.push(c); else if (/^(ease|zoom|stop)$/.test(c.type) || c.type === 'jump' && !c.on && !c.fov && c.wheel === undefined) this.wheels = [];
         else if (c.type === 'jump' && c.wheel !== undefined) {
             // (A copy: the queue can still have the turn itself, and the new engine adds the step to that one.)
@@ -1374,6 +1379,8 @@ export class Map {
             if (!this.drew) { this.firstRead(); setTimeout(() => engineChange().catch(() => {})); } // (after the picture is on the screen)
             this.drew = true; // (an engine reports its first frame also when the page did not ask for frames)
             this.jumpEnd(e.seq >= this.jumpSeq);
+            // (As in MapLibre GL JS, `loaded()` is true in the `render` of a frame that has everything, and not only at `idle`: a page waits for it there, #6095.)
+            if (e.whole && this.isLoaded && e.seq >= Math.max(this.nonJumpSeq, this.geoSeq) && !this.geoPending.size && !this.dataAborts.size && !this.awaitsImages()) this.tilesLoaded = true;
             this.fire('render');
             // (The engine worker sends the next `frame` after this answer, #4063: see `emit` in worker.ts. The answer is the time
             // of the page, so that the worker knows how fast the page answers, #4621.)
@@ -1415,7 +1422,7 @@ export class Map {
             // after that resize, and checks it in each frame of the page and with a timer, as a hidden page runs no frames.
             // (The engine reports that size: the browser clamps a large canvas.)
             if (this.renderer === 'worker' && this.shown !== e) {
-                if (!this.tilesLoaded) this.firstRead();
+                this.firstRead();
                 let done = false;
                 const c = this.canvas;
                 const go = () => {
