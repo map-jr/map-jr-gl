@@ -32,7 +32,7 @@ const inTwoFiles = (files: Iterable<string>) => { const all = [...files].filter(
 test('each file of src/ is in one file of all that a page can load, the parts on demand included, so that no state of a module is there twice', () => {
     for (const build of ['', '.dev']) for (const entry of ['map-jr-gl', 'map-jr-gl-maplibre-compat']) {
         const files = reached(`${entry}${build}.js`), names = [...files].join();
-        for (const part of ['engine-entry', 'parts', 'sky', 'space', 'dem', 'globe', 'layers-more', 'engine-query']) assert.match(names, new RegExp(`map-jr-gl-${part}-[\\w-]{8}\\.js`), `${entry}${build}.js loads no file for ${part}`);
+        for (const part of ['engine-entry', 'tile-fetch', 'sky', 'space', 'dem', 'globe', 'layers-more', 'engine-query']) assert.match(names, new RegExp(`map-jr-gl-${part}-[\\w-]{8}\\.js`), `${entry}${build}.js loads no file for ${part}`);
         // (The compat entry and the globe have copies of their own of the tile cover, which the page script of the main entry does not need: `compatCopy` in build.mjs.)
         assert.deepEqual(inTwoFiles(files), ['src/geo/tile-cover.ts'], entry + build);
     }
@@ -64,4 +64,13 @@ test('what the page loads without the engine does not bring the engine with it: 
 
 test('the source maps name files that exist, also for a file that the build copies', () => {
     for (const f of readdirSync('dist').filter(f => /^map-jr-gl-.*\.js\.map$/.test(f))) for (const s of JSON.parse(readFileSync('dist/' + f, 'utf8')).sources as string[]) if (s.startsWith('../src/')) assert.ok(existsSync('dist/' + s), `${f}: ${s}`);
+});
+
+test('the engine of the page has no code that only a worker runs, and the worker file has none of the page', () => {
+    const engines = readdirSync('dist').filter(f => /^map-jr-gl-engine-entry-[\w-]{8}\.js$/.test(f));
+    for (const f of engines) assert.doesNotMatch(readFileSync('dist/' + f, 'utf8'), /typeof document|fenceSync|convertToBlob/, f);
+    const worker = readFileSync('dist/map-jr-gl-worker.js', 'utf8');
+    assert.doesNotMatch(worker, /\bdocument\.|typeof document/);
+    assert.match(worker, /fenceSync/);
+    assert.match(worker, /convertToBlob/);
 });
