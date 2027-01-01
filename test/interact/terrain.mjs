@@ -232,11 +232,11 @@ export default async function terrain({page, mode}) {
             steps.length === 16 && steps.every(([, v]) => v.off <= 6 && v.moved > 25), JSON.stringify(Object.fromEntries(steps.map(([k, v]) => [k, v.off === undefined ? v : [v.off, v.moved]]))));
         // (Two times for a delay and a replaced change, which also draw the value before, and for a translate, which waits for the tiles around.)
         if (mode === 'main') check('[main] 3D terrain: a transition draws each picture of the ground once, none after idle, and the map is idle once (#5996)',
-            one > 0 && steps.every(([k, v]) => v.late === 0 && v.idles === 1 && v.made > 0 && (!k.startsWith('compat') || v.made <= one * (/translate|replaced|delay/.test(k) ? 2 : 1))), JSON.stringify(Object.fromEntries(steps.map(([k, v]) => [k, [v.made, v.late, v.idles]]))));
+            one > 0 && steps.every(([k, v]) => v.late === 0 && v.idles === 1 && (k === 'compat: circle' ? v.made === 0 : v.made > 0) && (!k.startsWith('compat') || v.made <= one * (/translate|replaced|delay/.test(k) ? 2 : 1))), JSON.stringify(Object.fromEntries(steps.map(([k, v]) => [k, [v.made, v.late, v.idles]]))));
     }
     // #6023: with 3D terrain on a map at rest, a changed paint value shows on the whole ground in one frame. Before, two ground tiles
-    // in each frame took the new color. Each drawn frame is read at 48 points. A change of a layer that is not on the ground draws at
-    // most two of the pictures of the ground in a frame (`above`, counted in the main renderer).
+    // in each frame took the new color. Each drawn frame is read at 48 points. A change of a circle, a symbol
+    // and a fill-extrusion layer draws none of the pictures of the ground (`above`, counted in the main renderer, #6004).
     {
         const r = await page.evaluate(async renderer => {
             const {Map} = await import('/dist/map-jr-gl-maplibre-compat.js');
@@ -245,7 +245,8 @@ export default async function terrain({page, mode}) {
             const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:900px;height:700px;z-index:60'}));
             const map = new Map({container: el, renderer, center: [0, 0], zoom: 4.9, attributionControl: false, fadeDuration: 0, style: {version: 8, terrain: {source: 'dem'},
                 sources: {dem: {type: 'raster-dem', tiles: [flat.toDataURL('image/png')], encoding: 'terrarium', tileSize: 256, maxzoom: 4}, dot: {type: 'geojson', data: {type: 'Point', coordinates: [0, 0]}}},
-                layers: [{id: 'bg', type: 'background', paint: {'background-color': '#f00', 'background-color-transition': {duration: 0}}}, {id: 'dot', type: 'circle', source: 'dot', paint: {'circle-radius': 1, 'circle-color': '#f00', 'circle-opacity': 0, 'circle-radius-transition': {duration: 0}}}]}});
+                layers: [{id: 'bg', type: 'background', paint: {'background-color': '#f00', 'background-color-transition': {duration: 0}}}, {id: 'dot', type: 'circle', source: 'dot', paint: {'circle-radius': 1, 'circle-color': '#f00', 'circle-opacity': 0, 'circle-radius-transition': {duration: 0}}},
+                    {id: 'name', type: 'symbol', source: 'dot', layout: {'text-field': ''}}, {id: 'house', type: 'fill-extrusion', source: 'dot'}]}});
             await new Promise(ok => map.once('idle', ok));
             const g = Object.assign(document.createElement('canvas'), {width: 8, height: 6}).getContext('2d', {willReadFrequently: true}), frames = [];
             g.imageSmoothingEnabled = false;
@@ -266,14 +267,13 @@ export default async function terrain({page, mode}) {
             let pictures = 0;
             P.generateMipmap = function (...a) { if (this.canvas === map.getCanvas()) pictures++; return mipmap.apply(this, a); };
             map.on('render', () => { above.push(pictures); pictures = 0; });
-            map.setPaintProperty('dot', 'circle-radius', 2);
-            await new Promise(ok => setTimeout(ok, 600));
+            for (const [id, key, value] of [['dot', 'circle-radius', 2], ['name', 'text-opacity', 0.5], ['house', 'fill-extrusion-color', '#00f']]) { map.setPaintProperty(id, key, value); await new Promise(ok => setTimeout(ok, 600)); }
             P.generateMipmap = mipmap;
             map.remove(); el.remove();
             return {all, above};
         }, mode);
         check(`[${mode}] 3D terrain: a changed color shows on the whole ground in one frame on a map at rest (#6023)`,
-            r.all.length === 3 && r.all.every((f, i) => f.at(-1) === (i % 2 ? 0 : 48) && f.every(n => n === 0 || n === 48)) && r.above.length > 0 && r.above.every(n => n <= 2), JSON.stringify(r));
+            r.all.length === 3 && r.all.every((f, i) => f.at(-1) === (i % 2 ? 0 : 48) && f.every(n => n === 0 || n === 48)) && r.above.length > 0 && r.above.every(n => n === 0), JSON.stringify(r));
     }
     await page.screenshot({path: `${out}/terrain-${mode}.png`});
 }

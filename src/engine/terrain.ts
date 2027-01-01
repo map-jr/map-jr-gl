@@ -150,7 +150,7 @@ export function groundSources(this: any, id: TileID, zt: number, stamp: string) 
     Object.assign(cover, {lng: view.lng, lat: view.lat});
     const items = new Map<string, RenderItem<GLTile>[]>(), around = new Map<string, RenderItem<GLTile>[]>();
     let complete = true, labels = '';
-    let signature = `${zt}|${this.styleVersion}`;
+    let signature = `${zt}|${this.groundVersion}|${this.styleVersion - this.styleSets}`;
     for (const source in this.style.sources) {
         const src = this.style.sources[source];
         if (!this.layers.some((l: CompiledLayer) => l.source === source && inPictures(l, zt))) continue;
@@ -223,12 +223,14 @@ const ABOVE = /^(symbol|fill-extrusion|circle|heatmap)$/;
 const inPictures = (l: CompiledLayer, zt: number) => !ABOVE.test(l.type) && !l.raised && l.visible && zt >= l.minzoom && zt < l.maxzoom;
 
 /**
- * Counts the changes of the layers in the pictures of the ground (`TerrainTile.style`). `styleVersion` also changes with a layer of
- * another type, an image and each frame of a video, for which a map at rest must not draw all the pictures again (#6023).
+ * Counts the changes of the layers in the pictures of the ground (`TerrainTile.style`), and of what else in the style they show. A change of
+ * a layer of another type draws no picture again (#6004). An image and each frame of a video count in `styleVersion`: the pictures are drawn
+ * again for them, and not all in one frame (#6023).
  */
 function groundStyle(this: any): number {
     if (this.style !== this.groundOf) {
-        const now = JSON.stringify([this.style.state, this.style.layers.filter((l: {type: string}) => !ABOVE.test(l.type))]);
+        const {state, projection, sources, layers} = this.style, ground = layers.filter((l: {type: string}) => !ABOVE.test(l.type)), used = new Set(ground.map((l: {source?: string}) => l.source));
+        const now = JSON.stringify([state, projection, ground, Object.keys(sources).filter(k => used.has(k)).map(k => [k, sources[k]])]);
         if (now !== this.groundJSON) { this.groundJSON = now; this.groundVersion++; }
         this.groundOf = this.style;
     }
@@ -289,7 +291,7 @@ export function terrainTiles(this: any, wanted: Set<string>): TerrainTile[] {
     // they were drawn at and are stretched. They are drawn again at the new zoom when the zoom has stopped for 200 ms
     // (MapLibre GL JS also keeps them while the map moves), or at once when the zoom reaches another level.
     if (this.frameTime - this.zoomMovedAt >= 200 || Math.floor(this.pictureZoom) !== Math.floor(tr.zoom)) this.pictureZoom = tr.zoom;
-    const zt = this.pictureZoom, moved = this.layers.filter((l: CompiledLayer) => moves(l, zt));
+    const zt = this.pictureZoom, style = groundStyle.call(this), look = `${style}|${this.styleVersion - this.styleSets}|${zt}`, moved = this.layers.filter((l: CompiledLayer) => moves(l, zt));
     const shift = moved.length ? `${tr.zoom}|${moved.some((l: CompiledLayer) => l.p.translateAnchor.eval(zt) === 'viewport') ? tr.bearing : ''}` : '';
     // The size of each picture follows the detail of MapLibre GL JS (#4564). It covers the ground with tiles of twice the
     // size of the elevation tiles and draws each into a picture of twice that size (`rttSize`). With elevation tiles of
@@ -308,7 +310,7 @@ export function terrainTiles(this: any, wanted: Set<string>): TerrainTile[] {
         // Which source tiles make the picture of this ground tile is much work for each of up to 96 tiles. The answer
         // changes only when a tile arrives or goes, the style changes, the zoom of the pictures changes, or (for
         // relief that is lit from the viewer's side) the map turns. Until then the last answer is used.
-        let stamp = `${this.styleVersion}|${zt}`;
+        let stamp = look;
         for (const source of this.imageSources) for (const t of this.viewCover(source)) if (touches(t, id)) stamp += '|' + t.key;
         let made = this.groundCache.get(tkey), revs = 0;
         if (made) for (const k of made.keys) { const t = this.tiles.get(k); if (t) { t.used = this.frameNo; revs += t.rev!; } else revs = NaN; }
@@ -374,7 +376,7 @@ export function terrainTiles(this: any, wanted: Set<string>): TerrainTile[] {
         // Relief shading that is lit from the viewer's side turns with the map: the picture is drawn again when the
         // map has turned a dozen degrees (the renderer waits until the map is still, see updateDrapes).
         const base = fine.has(tkey) && big-- > 0 ? 2048 : 1024;
-        out.push({id, key: tkey, base, size: pictureSize(base, zt, this.dpr), matrix: tr.tileMatrix4(id), view, items, signature, style: groundStyle.call(this), labels, light: viewLit ? Math.round(tr.bearing / 12) : 0, around, shift: around.size ? shift : '', complete, dem: demUnder.call(this, id), heights: mesh.data, heightsVersion: mesh.version});
+        out.push({id, key: tkey, base, size: pictureSize(base, zt, this.dpr), matrix: tr.tileMatrix4(id), view, items, signature, style, labels, light: viewLit ? Math.round(tr.bearing / 12) : 0, around, shift: around.size ? shift : '', complete, dem: demUnder.call(this, id), heights: mesh.data, heightsVersion: mesh.version});
     }
     return out;
 }

@@ -760,6 +760,8 @@ export class Engine {
     private exaggeration = 0;
     /** Counts changes to the style and its images, so cached terrain pictures know when they are out of date. */
     private styleVersion = 0;
+    /** The part of `styleVersion` that new styles raised: what a style changes on the ground of 3D terrain is in `groundVersion`. */
+    private styleSets = 0;
     /** Counts changes to the layers on the ground of 3D terrain (see `groundStyle` in terrain.ts), with the style and its layers that it was counted for. */
     private groundVersion = 0;
     private groundOf?: ResolvedStyle;
@@ -1157,7 +1159,7 @@ export class Engine {
         this.style = style;
         // The picture of an image or video source that the style no longer has is freed with its texture (#1450).
         for (const [id, st] of this.pictures) if (!style.sources[id]) { if (st.gl) this.renderer.destroyTile(st.gl); this.pictures.delete(id); }
-        this.styleVersion++;
+        this.styleVersion++; this.styleSets++;
         this.states.g = style.state ?? {};
         compileFor(this.states);
         const olds = new Map(this.layers.map(l => [l.id, l])), lit = this.light, at = this.clock();
