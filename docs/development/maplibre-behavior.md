@@ -328,7 +328,7 @@ This library keeps the heights of 3D terrain as 16-bit numbers, which take half 
 ### A changed paint value of the ground with 3D terrain
 
 - **MapLibre GL JS 6.23:** The ground (`background`, `fill`, `line`, `raster`, `hillshade` and `color-relief` layers) is drawn at the start of the transition and not again, so it keeps the old value until something else draws it again. With the duration 0 it takes the new value.
-- **This library:** The ground takes the new value at once, or after the `delay` of the transition, with no steps between. Each step would draw every tile of the ground in view again. The other layers move to their new values as without terrain.
+- **This library:** The ground takes the new value at once, or after the `delay` of the transition, with no steps between. Each step would draw every tile of the ground in view again. On a map at rest, the whole ground changes in one frame. While the camera moves, one or two tiles change in each frame, so that the movement stays smooth. The other layers move to their new values as without terrain.
 
 ### The tiles of the ground with 3D terrain
 

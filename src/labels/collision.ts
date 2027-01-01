@@ -3,6 +3,8 @@
  * are those of text along a line, as in MapLibre GL JS's `GridIndex`.
  */
 export class CollisionGrid {
+    /** Whether the boxes are for a query: those of text along a line lie where it is drawn (see `followLine`). */
+    drawn = false;
     private cells = new Map<number, number[]>();
     /** Five numbers for each entry: its bound, and the radius of a circle (0 for a box). */
     private boxes: number[] = [];

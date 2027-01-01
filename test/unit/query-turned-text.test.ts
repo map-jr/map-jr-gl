@@ -1,0 +1,77 @@
+// A query finds text on a line that `text-keep-upright` turned over, and the icon that is fitted to it, where they are drawn (#5787). The
+// circles that keep other labels away stay on the other side of the anchor, as in MapLibre GL JS.
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {EngineTransform as Transform} from '../../src/geo/engine-transform.ts';
+import * as globe from '../../src/geo/globe.ts';
+import {of} from '../../src/geo/reproject.ts';
+import {compileLayer} from '../../src/style/style.ts';
+import {buildTile} from '../../src/tiles/tile.ts';
+import {prepareGeoJSON, sliceGeoJSON} from '../../src/tiles/geojson.ts';
+import {CollisionGrid, placeLabels, renderItems} from '../../src/labels/placement.ts';
+import {EstimateShaper} from '../../src/labels/text.ts';
+import {labelBoxes} from '../../src/engine/engine-query.ts';
+
+const z = 3, x = 4, y = 2, n = 2 ** z, id = {z, x, y, w: 0, key: `${z}/${x}/${y}`};
+const at = (u: number, v: number): [number, number] => [(x + u) / n * 360 - 180, Math.atan(Math.sinh(Math.PI * (1 - 2 * (y + v) / n))) * 180 / Math.PI];
+const icon = (() => ({x: 0, y: 0, width: 20, height: 20, pixelRatio: 1})) as any;
+
+/** The label on a line that runs to the left (or to the right), placed with the camera at `[pitch, bearing]`. */
+function place(layout: any, projection: string, [pitch, bearing]: number[], left = true) {
+    const layer = compileLayer({id: 's', type: 'symbol', source: 'g', layout: {'symbol-placement': 'line-center', 'text-field': 'Main Street', 'text-size': 16, ...layout}} as any)!;
+    const coordinates = [at(0.02, 0.5), at(0.5, 0.5), at(0.98, 0.5)];
+    const {labels} = buildTile(sliceGeoJSON(prepareGeoJSON({type: 'Feature', properties: {}, geometry: {type: 'LineString', coordinates: left ? coordinates.reverse() : coordinates}} as any), z, x, y), z, [layer], false);
+    const tr = new Transform();
+    tr.width = 800; tr.height = 600;
+    if (projection !== 'mercator') { tr.globe = (projection === 'globe' ? globe : {...globe, ...of(projection)}) as unknown as Transform['globe']; tr.globeStops = [0, 1]; }
+    tr.set(at(0.5, 0.5), z + 0.5, bearing, pitch);
+    const [p] = placeLabels(tr, renderItems(tr, [id], () => ({labels})), [layer], new EstimateShaper(), new CollisionGrid(), icon);
+    return {tr, p, layer};
+}
+/** What a question at the camera `tr` tests for the label of `a`. With `still`, no placement is due. */
+const asked = (a: ReturnType<typeof place>, tr: Transform, still: boolean, q = [-1e4, -1e4, 1e4, 1e4]) =>
+    labelBoxes.call({tr, labels: new Map([[a.p.key, {placed: a.p, target: 1}]]), layers: [a.layer], tiles: new Map(), icon, placeDirty: !still, lastCamera: tr.cameraKey(1), exaggeration: 1, placeAngle: -a.tr.turn * Math.PI / 180}, a.layer, q);
+/** The range of the circles along x from the anchor, and that of the starts of the glyphs. */
+const range = (boxes: number[][], ax: number) => [Math.min(...boxes.map(b => b[0])) - ax, Math.max(...boxes.map(b => b[2])) - ax];
+const starts = (curve: number[]) => { const xs = curve.filter((_, i) => i % 3 === 0); return [Math.min(...xs), Math.max(...xs)]; };
+
+for (const projection of ['mercator', 'globe', 'equal-earth']) test(`a query tests the circles of text that turned over where it is drawn: ${projection} (#5787)`, () => {
+    for (const pitch of [0, 60]) for (const anchor of ['left', 'right']) for (const offset of [[0, 0], [2, 0], [-4, 1]]) for (const ground of ['map', 'viewport']) {
+        const a = place({'text-anchor': anchor, 'text-offset': offset, 'text-pitch-alignment': ground}, projection, [pitch, 0]), what = `pitch ${pitch}, ${anchor}, ${offset}, ${ground}`;
+        assert.ok(a.p.over, what);
+        const [g0, g1] = starts(a.p.curve!), before = structuredClone(a.p.boxes);
+        for (const still of [true, true, false]) {
+            const [q0, q1] = range(asked(a, a.tr, still).map(t => t.box), a.p.ax);
+            assert.ok(Math.abs(q0 - g0) < 16 && q1 > g1 && q1 - g1 < 32, `${what}: the text starts at ${g0} to ${g1}, and the query tests ${q0} to ${q1}`);
+        }
+        const [c0, c1] = range(a.p.boxes as unknown as number[][], a.p.ax), d = anchor === 'left' ? 1 : -1;
+        assert.ok(((g0 + g1) / 2 - (c0 + c1) / 2) * d > 30, `${what}: the circles of the collision stay on the other side`);
+        assert.deepEqual(a.p.boxes, before);
+    }
+});
+
+test('a query finds text that turns over while the map rotates, also at the far end of its offset (#5787)', () => {
+    for (const offset of [[0, 0], [-5, 0], [5, 0]]) for (const left of [true, false]) {
+        const layout = {'text-anchor': 'left', 'text-offset': offset}, a = place(layout, 'mercator', [0, 0], left), b = place(layout, 'mercator', [0, 170], left), xs = b.p.curve!.slice(-3);
+        const px = b.p.ax + xs[0], py = b.p.ay + xs[1], q = [px - 8, py - 8, px + 8, py + 8];
+        const near = (t: {box: number[]}) => t.box[0] <= q[2] && t.box[2] >= q[0] && t.box[1] <= q[3] && t.box[3] >= q[1];
+        assert.ok(asked(a, b.tr, false, q).some(near), `offset ${offset}, left ${left}`);
+    }
+});
+
+test('a query tests the drawn shape of a fitted icon that turned over with its text, and nothing far from it (#5787)', () => {
+    const layout = {'text-field': 'Main Street North Side', 'text-anchor': 'left', 'text-offset': [5.5, 0], 'icon-image': 'a', 'icon-text-fit': 'both'}, a = place(layout, 'mercator', [0, 0]), i = a.p.icon!;
+    const quad = asked(a, a.tr, true).find(t => t.icon)!.quad!;
+    assert.ok(Math.abs(quad.reduce((s, c) => s + c[0] / 4, 0) - i.x) < 0.01 && Math.abs(Math.max(...quad.map(c => c[0])) - Math.min(...quad.map(c => c[0])) - i.w) < 0.01);
+    const b = a.p.iconBox!;
+    assert.deepEqual(asked(a, a.tr, true, [b[2] - 1, b[1], b[2], b[3]]).find(t => t.icon)!.quad, [], 'its collision box is not asked');
+});
+
+test('a query keeps the boxes of the placement for text that does not turn over (#5787)', () => {
+    for (const [extra, left] of [[{}, false], [{'text-keep-upright': false}, true]] as const) {
+        const a = place({'text-anchor': 'left', 'text-offset': [2, 0], 'icon-image': 'a', 'icon-text-fit': 'both', ...extra}, 'mercator', [0, 0], left), t = asked(a, a.tr, true);
+        assert.equal(a.p.over, undefined);
+        assert.deepEqual(t.map(s => s.box), [...a.p.boxes!, a.p.iconBox]);
+        assert.ok(t.every(s => !s.quad));
+    }
+});
