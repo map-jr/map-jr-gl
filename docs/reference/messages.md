@@ -121,11 +121,7 @@ server render: the image source "<source>" is not drawn, because the request for
 `Warning` `Server renderer`
 
 ```text
-<fn>(): the option "<field>" is not known and has no effect. Did you mean "<near>"? Remove it or write one of the documented options.
-```
-
-```text
-<fn>(): the option "<field>" is not known and has no effect. Remove it or write one of the documented options.
+<fn>(): the option "<field>" is not known and has no effect.<hint> Remove it or write one of the documented options.
 ```
 
 ## E13303
@@ -1932,10 +1928,10 @@ The layer "<id>": "ref" names "<ref>", which is not a layer that has no "ref" of
 
 `Warning` `Server renderer`
 
-A tile that only a `symbol-height-offset` from the data needs failed. The render goes on without it. The message is shown once for each source of a render.
+A tile that only `symbol-height-offset` needs does not fit into "maxTiles", or its request fails. The render goes on without it. The message is shown once for each source of a render.
 
 ```text
-server render: the tile <url> of the source "<source>" for a raised symbol was not loaded, so the render can lack that symbol. Check the "tiles" or "url" of the source and "allowHosts". The error: <reason>
+server render: a tile of the source "<source>" that only "symbol-height-offset" needs is left out, so the render can lack a raised symbol: <reason>. Pass a larger "maxTiles" (0 sets no limit), or check the "tiles" or "url" of the source and "allowHosts".
 ```
 
 ## E1634

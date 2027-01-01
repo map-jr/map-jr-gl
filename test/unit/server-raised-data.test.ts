@@ -25,14 +25,15 @@ const merc = ([lng, lat]: number[]) => [(lng + 180) / 360, (1 - Math.asinh(Math.
 const flat = {center: [2.56, 46.052], zoom: 10, bearing: 46, pitch: 80, maxPitch: 85, place: [2.25, 45.82]};
 const globe = {center: [2.3522, 52.0566], zoom: 4.3, bearing: 179.9, pitch: 95, maxPitch: 179, place: [2.3522, 45.9188]};
 
-type Opts = {view?: typeof flat; off?: unknown; h?: number | string; other?: (z: number, x: number, y: number) => number | string; fail?: (url: string) => boolean; extra?: object};
+type Opts = {view?: typeof flat; off?: unknown; h?: number | string; other?: (z: number, x: number, y: number) => number | string; fail?: (url: string) => boolean; missing?: (url: string) => boolean; sparse?: boolean; extra?: object};
 /** Each tile has a point "o" at its middle, with the height `other` (that of "X" by default), and the tile of the place has "X" too. */
-const render = async ({view = flat, off = ['get', 'h'], h = 5000, other = () => h, fail, extra}: Opts) => {
+const render = async ({view = flat, off = ['get', 'h'], h = 5000, other = () => h, fail, missing, sparse, extra}: Opts) => {
     const {place, ...camera} = view;
     const asked: string[] = [], warnings: string[] = [], warn = console.warn;
     const fetch = (async (url: string) => {
         asked.push(url);
         if (fail?.(url)) return new Response('', {status: 500});
+        if (missing?.(url)) return new Response('', {status: 404});
         const [z, x, y] = url.match(/\d+/g)!.map(Number), n = 2 ** z, [mx, my] = merc(place);
         const points: [string, number | string, number, number][] = [['o', other(z, x, y), 2048, 2048]];
         if (Math.floor(mx * n) === x && Math.floor(my * n) === y) points.push(['X', h, Math.floor((mx * n - x) * 4096), Math.floor((my * n - y) * 4096)]);
@@ -42,7 +43,7 @@ const render = async ({view = flat, off = ['get', 'h'], h = 5000, other = () => 
     try {
         const {svg, tiles} = await renderToSVG({width: 500, height: 500, fetch, ...camera, ...extra, style: {
             version: 8, ...view === globe && {projection: {type: 'globe'}},
-            sources: {s: {type: 'vector', tiles: ['https://t.test/{z}/{x}/{y}.pbf'], maxzoom: 18}},
+            sources: {s: {type: 'vector', tiles: ['https://t.test/{z}/{x}/{y}.pbf'], maxzoom: 18, sparse}},
             layers: [{id: 'air', type: 'symbol', source: 's', 'source-layer': 'p', layout: {'text-field': ['get', 'n'], 'text-font': ['Arial'], 'text-allow-overlap': true, 'symbol-height-offset': off, 'symbol-height-anchor': 'absolute'}}],
         }} as never);
         return {x: />X</.test(svg), asked, tiles, warnings};
@@ -76,14 +77,37 @@ test('server render: a height that is no number, or below the ground, adds no ti
     for (const view of [flat, globe]) assert.deepEqual((await render({view, h: 1e12})).warnings, []);
 });
 
-test('server render: the tiles of a height from the data count for "maxTiles" (#6033)', async () => {
-    const low = await render({h: 0});
-    await assert.rejects(render({h: 5000, extra: {maxTiles: low.asked.length}}), /E3243 .*"maxTiles" of \d+ tiles from the source "s"/);
+for (const [name, view, h] of [['a flat map with a pitch', flat, 5000], ['the globe', globe, 5e5]] as const) {
+    test(`server render on ${name}: the tiles of a raised symbol past "maxTiles" are left out, with one warning (#6033)`, async () => {
+        const inView = (await render({view, h: 0})).asked;
+        for (const height of [h, 1e12]) for (const off of [['get', 'h'], height]) {
+            // (The height of the data is in the tiles of the view, and a fixed height is in the style.)
+            const got = await render({view, h: height, off, extra: {maxTiles: inView.length}});
+            assert.deepEqual(got.asked, inView, `${height} ${off}`);
+            assert.equal(got.warnings.length, 1, String(got.warnings));
+            assert.match(got.warnings[0], /^\[map-jr-gl\] E6033 .*the source "s".*"maxTiles" of \d+ tiles.*Pass a larger "maxTiles"/);
+            const one = await render({view, h: height, off, extra: {maxTiles: inView.length + 1}});
+            assert.equal(one.asked.length, inView.length + 1);
+            assert.ok(one.warnings.length <= 1, String(one.warnings));
+        }
+        // (E3243 stays for the tiles in view. The cover of the globe takes lower levels instead.)
+        if (view === flat) await assert.rejects(render({view, h, extra: {maxTiles: inView.length - 1}}), /E3243 .*"maxTiles" of \d+ tiles from the source "s"/);
+    });
+}
+
+test('server render: a tile that only a raised symbol needs and that fails leaves the render, with one warning (#6033)', async () => {
+    const inView = (await render({h: 0})).asked;
+    for (const off of [['get', 'h'], 5000]) {
+        const got = await render({off, fail: url => !inView.includes(url)});
+        assert.equal(got.x, false);
+        assert.equal(got.warnings.length, 1, String(got.warnings));
+        assert.match(got.warnings[0], /^\[map-jr-gl\] E6033 .*https:\/\/t\.test\/.*HTTP 500/);
+    }
 });
 
-test('server render: a tile of a height from the data that fails leaves the render, with one warning (#6033)', async () => {
-    const low = await render({h: 0}), got = await render({fail: url => !low.asked.includes(url)});
-    assert.equal(got.x, false);
-    assert.equal(got.warnings.length, 1);
-    assert.match(got.warnings[0], /^\[map-jr-gl\] E6033 .*https:\/\/t\.test\/.*HTTP 500/);
+test('server render: the missing ancestors of a raised tile of a "sparse" source do not pass "maxTiles" (#6033)', async () => {
+    const inView = (await render({h: 0})).asked, sparse = true;
+    // (The raised tile answers 404, and its ancestor is a tile of the view or one request more.)
+    const got = await render({h: 5000, sparse, missing: url => !inView.includes(url), extra: {maxTiles: inView.length + 1}});
+    assert.equal(got.asked.length, inView.length + 1);
 });
