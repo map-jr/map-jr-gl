@@ -28,6 +28,33 @@ export default async function globe({page, mode, workerCan}) {
         check(`[${mode}] the globe: a marker of overlay() on the far side takes occludedOpacity (default 0.2), and one on the near side is whole (#4104)`,
             JSON.stringify(r) === '["0.5","1","0.2","0.3"]', JSON.stringify(r));
     }
+    // #5895: on the globe, cameraForBounds gives the camera of MapLibre GL JS for a box of any width, with bearing, padding, offset and
+    // maxZoom, also of a pitched map with a padding of its own and in the zooms that mix the globe with Mercator, and fitBounds ends there.
+    if (mode === 'main') {
+        const r = await page.evaluate(async () => {
+            const style = {version: 8, projection: {type: 'globe'}, sources: {}, layers: [{id: 'bg', type: 'background'}]}, out = {};
+            for (const lib of ['ml', 'mj']) {
+                const L = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js'), o = out[lib] = [];
+                if (lib === 'ml') L.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+                for (const [width, height] of [[400, 400], [800, 600]]) {
+                    const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: `position:fixed;left:0;top:0;width:${width}px;height:${height}px`}));
+                    const m = new L.Map({container: el, renderer: 'main', style, center: [-74, 40.7], zoom: 2, fadeDuration: 0, attributionControl: false});
+                    await new Promise(res => m.once('load', res));
+                    const cam = c => o.push([((c.center.lng + 540) % 360) - 180, c.center.lat, c.zoom, c.bearing]);
+                    const boxes = [1, 20, 67, 120, 240, 340].map(w => [[-w / 2, 10], [w / 2, 50]]), rest = [{bearing: 60}, {padding: {top: 20, right: 60, bottom: 100, left: 10}}, {offset: [40, -30], bearing: -135}, {maxZoom: 1}];
+                    for (const box of boxes) for (const options of [{}, ...rest]) cam(m.cameraForBounds(box, options));
+                    cam(m.cameraForBounds([[170, -40], [-160, 10]]));
+                    m.fitBounds(boxes[5], {duration: 0}); cam({center: m.getCenter(), zoom: m.getZoom(), bearing: m.getBearing()});
+                    m.jumpTo({center: [10, 40], zoom: 11.5, pitch: 50, bearing: 30, padding: {top: 0, right: 100, bottom: 0, left: 20}});
+                    for (const box of boxes) cam(m.cameraForBounds(box, {padding: 10}));
+                    m.remove(); el.remove();
+                }
+            }
+            return out;
+        }).catch(e => ({error: String(e)}));
+        const off = r.error ? [r.error] : r.ml.flatMap((a, i) => a.every((v, k) => Math.abs(v - r.mj[i][k]) < 1e-3) ? [] : [[i, a, r.mj[i]]]);
+        check(`[${mode}] the globe: cameraForBounds and fitBounds give the camera of MapLibre GL JS for boxes 1 to 340 degrees wide (#5895)`, !off.length && r.ml.length === 76, JSON.stringify([off.length, r.ml?.length, off.slice(0, 5)]));
+    }
     // #5204: a layer without `minzoom` or `maxzoom` is drawn, queried and attributed at every zoom, as in MapLibre GL JS
     // 6.23. A `minzoom` of 0 is no limit there either, and a `maxzoom` of 24 still hides the layer above it.
     {

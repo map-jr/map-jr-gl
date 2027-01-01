@@ -460,7 +460,7 @@ export function transition(l: CompiledLayer, json: LayerJSON, was: CompiledLayer
         // (A transition that has ended starts from its last value: it does not keep the one before it, #4406.)
         let start: Prop = k === 'outline' && l.type === 'fill' && !was.outlined && !was.p.color.dd ? was.p.color : from;
         if ((start as any).end <= now) start = (start as any).to;
-        l.p[k] = {dd: false, zoom: true, tokens: to.tokens, end, to, eval(zoom, f) {
+        l.p[k] = {dd: false, zoom: true, tokens: to.tokens, begin, end, to, eval(zoom, f) {
             const t = clock();
             // (As `prior = null` of MapLibre GL JS: the value before goes once the transition has ended.)
             if (t >= end) { start = to; return to.eval(zoom, f); }

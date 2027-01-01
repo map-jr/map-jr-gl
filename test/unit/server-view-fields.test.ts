@@ -25,6 +25,14 @@ test('the center of the view is in the middle of the part that viewPadding leave
     near(circles(svg)[0], [300 + 250, 200], 'the center of the view');
 });
 
+test('on the globe, a fit to a wide box in the north is in the middle of the part that viewPadding leaves free (#5895)', async () => {
+    const {svg} = await renderToSVG({style: {...styleOf([0, 10], [0, 50], [-30, 10], [30, 10]), projection: {type: 'globe'}} as any, bounds: [-30, 10, 30, 50], padding: 20, width: 800, height: 400, viewPadding: {left: 300}, fetch});
+    const at = circles(svg), xs = at.map(p => p[0]), ys = at.map(p => p[1]);
+    near([Math.min(...xs) + Math.max(...xs), 0], [2 * 550, 0], 'the middle between the west and the east corner');
+    // (The parallel bows: the south edge is lowest at the middle, and the north edge is highest at its corners.)
+    assert.ok(Math.max(...ys) < 381 && Math.max(...ys) > 379, `the south edge is at ${Math.max(...ys)}`);
+});
+
 test('a fit to bounds fits into the part that viewPadding leaves free, with fitPadding inside it (#3184)', async () => {
     const {svg} = await renderToSVG({style: styleOf([-10, 0], [10, 0]), bounds: [-10, -1, 10, 1], padding: 20, width: 800, height: 400, viewPadding: {left: 300}, fetch});
     const [west, east] = circles(svg).sort((a, b) => a[0] - b[0]);

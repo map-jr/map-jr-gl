@@ -97,40 +97,38 @@ export function partUrls(o: LoadOptions): Record<string, string> | undefined {
     // A workerUrl that has no folder (a blob: or data: URL) takes the parts next to this module.
     let base: URL | undefined;
     try { base = url ? new URL(url, page) : undefined; } catch { /* the default below */ }
-    // (Next.js replaces `new URL(file, import.meta.url)` by an object with a path of the site and no protocol, so `page` completes it.)
-    const at = (name: string, own: () => URL) => {
-        try { const u = base && folder(base) ? new URL(`map-jr-gl-worker-${name}.js`, base) : new URL(own(), page); return folder(u) ? u.href : undefined; } catch { return undefined; }
-    };
     // (Each URL is written out, so that a bundler finds it. The marker comment stops this library's own build from rewriting the line.
     // `?no-inline` keeps Vite from putting a file under 4 KB into the page script as a `data:` URL; a server ignores it.)
-    const out = {
-        geojson: at('geojson', () => new URL(/* @vite-ignore */ './map-jr-gl-worker-geojson.js?no-inline', import.meta.url)),
-        dem: at('dem', () => new URL(/* @vite-ignore */ './map-jr-gl-worker-dem.js?no-inline', import.meta.url)),
-        pmtiles: at('pmtiles', () => new URL(/* @vite-ignore */ './map-jr-gl-worker-pmtiles.js?no-inline', import.meta.url)),
-        within: at('within', () => new URL(/* @vite-ignore */ './map-jr-gl-worker-within.js?no-inline', import.meta.url)),
-        globe: at('globe', () => new URL(/* @vite-ignore */ './map-jr-gl-worker-globe.js?no-inline', import.meta.url)),
-        reproject: at('reproject', () => new URL(/* @vite-ignore */ './map-jr-gl-worker-reproject.js?no-inline', import.meta.url)),
-        subdivide: at('subdivide', () => new URL(/* @vite-ignore */ './map-jr-gl-worker-subdivide.js?no-inline', import.meta.url)),
-        layers: at('layers', () => new URL(/* @vite-ignore */ './map-jr-gl-worker-layers.js?no-inline', import.meta.url)),
-        query: at('query', () => new URL(/* @vite-ignore */ './map-jr-gl-worker-query.js?no-inline', import.meta.url)),
-        raised: at('raised', () => new URL(/* @vite-ignore */ './map-jr-gl-worker-raised.js?no-inline', import.meta.url)),
-        colors: at('colors', () => new URL(/* @vite-ignore */ './map-jr-gl-worker-colors.js?no-inline', import.meta.url)),
-        mlt: at('mlt', () => new URL(/* @vite-ignore */ './map-jr-gl-worker-mlt.js?no-inline', import.meta.url)),
-        crs: at('crs', () => new URL(/* @vite-ignore */ './map-jr-gl-worker-crs.js?no-inline', import.meta.url)),
-        debug: at('debug', () => new URL(/* @vite-ignore */ './map-jr-gl-worker-debug.js?no-inline', import.meta.url)),
-        corners: at('corners', () => new URL(/* @vite-ignore */ './map-jr-gl-worker-corners.js?no-inline', import.meta.url)),
-        roofs: at('roofs', () => new URL(/* @vite-ignore */ './map-jr-gl-worker-roofs.js?no-inline', import.meta.url)),
-        vertical: at('vertical', () => new URL(/* @vite-ignore */ './map-jr-gl-worker-vertical.js?no-inline', import.meta.url)),
-        space: at('space', () => new URL(/* @vite-ignore */ './map-jr-gl-worker-space.js?no-inline', import.meta.url)),
-        sky: at('sky', () => new URL(/* @vite-ignore */ './map-jr-gl-worker-sky.js?no-inline', import.meta.url)),
-        animate: at('animate', () => new URL(/* @vite-ignore */ './map-jr-gl-worker-animate.js?no-inline', import.meta.url)),
-        webp: at('webp', () => new URL(/* @vite-ignore */ './map-jr-gl-worker-webp.js?no-inline', import.meta.url)),
-    };
+    const own: Record<string, () => URL> = {
+        geojson: () => new URL(/* @vite-ignore */ './map-jr-gl-worker-geojson.js?no-inline', import.meta.url),
+        dem: () => new URL(/* @vite-ignore */ './map-jr-gl-worker-dem.js?no-inline', import.meta.url),
+        pmtiles: () => new URL(/* @vite-ignore */ './map-jr-gl-worker-pmtiles.js?no-inline', import.meta.url),
+        within: () => new URL(/* @vite-ignore */ './map-jr-gl-worker-within.js?no-inline', import.meta.url),
+        globe: () => new URL(/* @vite-ignore */ './map-jr-gl-worker-globe.js?no-inline', import.meta.url),
+        reproject: () => new URL(/* @vite-ignore */ './map-jr-gl-worker-reproject.js?no-inline', import.meta.url),
+        subdivide: () => new URL(/* @vite-ignore */ './map-jr-gl-worker-subdivide.js?no-inline', import.meta.url),
+        layers: () => new URL(/* @vite-ignore */ './map-jr-gl-worker-layers.js?no-inline', import.meta.url),
+        query: () => new URL(/* @vite-ignore */ './map-jr-gl-worker-query.js?no-inline', import.meta.url),
+        raised: () => new URL(/* @vite-ignore */ './map-jr-gl-worker-raised.js?no-inline', import.meta.url),
+        colors: () => new URL(/* @vite-ignore */ './map-jr-gl-worker-colors.js?no-inline', import.meta.url),
+        mlt: () => new URL(/* @vite-ignore */ './map-jr-gl-worker-mlt.js?no-inline', import.meta.url),
+        crs: () => new URL(/* @vite-ignore */ './map-jr-gl-worker-crs.js?no-inline', import.meta.url),
+        debug: () => new URL(/* @vite-ignore */ './map-jr-gl-worker-debug.js?no-inline', import.meta.url),
+        corners: () => new URL(/* @vite-ignore */ './map-jr-gl-worker-corners.js?no-inline', import.meta.url),
+        roofs: () => new URL(/* @vite-ignore */ './map-jr-gl-worker-roofs.js?no-inline', import.meta.url),
+        vertical: () => new URL(/* @vite-ignore */ './map-jr-gl-worker-vertical.js?no-inline', import.meta.url),
+        space: () => new URL(/* @vite-ignore */ './map-jr-gl-worker-space.js?no-inline', import.meta.url),
+        sky: () => new URL(/* @vite-ignore */ './map-jr-gl-worker-sky.js?no-inline', import.meta.url),
+        animate: () => new URL(/* @vite-ignore */ './map-jr-gl-worker-animate.js?no-inline', import.meta.url),
+        webp: () => new URL(/* @vite-ignore */ './map-jr-gl-worker-webp.js?no-inline', import.meta.url),
+    }, out: Record<string, string> = {};
+    // (Next.js replaces `new URL(file, import.meta.url)` by an object with a path of the site and no protocol, so `page` completes it.)
+    for (const name in own) try { const u = base && folder(base) ? new URL(`map-jr-gl-worker-${name}.js`, base) : new URL(own[name](), page); if (folder(u)) out[name] = u.href; } catch { /* a part without a URL */ }
     if (!out.geojson && !warnedParts) {
         warnedParts = true;
         console.warn('[map-jr-gl] E1846 workerUrl: the parts of the worker (map-jr-gl-worker-*.js) have no URL, because neither workerUrl nor the module of the library is a URL of a folder. A map with a GeoJSON, contour, PMTiles or MLT source, with 3D terrain, with a globe or with a heatmap, hillshade or color-relief layer cannot draw it, and no map can answer a query of features. Set workerUrl to an http(s) URL of map-jr-gl-worker.js, with the parts in the same folder.');
     }
-    return out as Record<string, string>;
+    return out;
 }
 let warnedParts = false;
 

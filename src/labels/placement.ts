@@ -50,7 +50,7 @@ export interface PlacedIcon {
      */
     merc?: number[];
     /** An icon on the ground of the globe in this frame: see `groundCorners`. It takes the place of `frame` in drawing. */
-    corners?: number[];
+    corners?: Float64Array;
     /** Drawn without the perspective ratio (see `CompiledLayer.fixedSize`). */
     fixedSize?: boolean;
     /** The `icon-translate` and `icon-translate-anchor` of the placement (see `moveLabel`), or undefined for an icon that moves with its text. */

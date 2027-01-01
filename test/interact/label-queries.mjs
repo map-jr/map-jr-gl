@@ -343,6 +343,36 @@ export default async function labelQueries({page, mode, workerCan}) {
         const off = [0, 60].flatMap(p => ['main', 'worker'].flatMap(r => imagePlaces[`${p} ${r}`].map((a, i) => { const b = imagePlaces[`${p} ml`][i]; return a.n > 50 && b.n > 50 ? Math.round(Math.hypot(a.x - b.x, a.y - b.y) * 10) / 10 : 99; })));
         check('[main] compat: an image inside text along a line is at the place of MapLibre GL JS, at two sizes of the text, flat and tilted, in both renderers (#5936)',
             off.every(d => d < 1), JSON.stringify(off));
+        // An image beside text with a font-scale of 0.5, 1 and 2 (the rows) is at the height of MapLibre GL JS, at a point (the left column) and
+        // along a line (the right one). `y` is the middle of each red image, in pixels (#5945).
+        const scaledImages = {};
+        for (const [lib, renderer] of [['ml'], ['ours', 'main'], ['ours', 'worker']]) {
+            await page.evaluate(async ([lib, renderer]) => {
+                const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
+                if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:300px;z-index:10'}));
+                const features = [0.5, 1, 2].flatMap((s, i) => { const lat = [33.7, 30, 26.1][i]; return [{type: 'Point', coordinates: [26.7, lat]}, {type: 'LineString', coordinates: [[30.3, lat], [36.3, lat]]}].map(geometry => ({type: 'Feature', properties: {s}, geometry})); });
+                const layer = (id, placement, type) => ({id, type: 'symbol', source: 'l', filter: ['==', ['geometry-type'], type], layout: {'symbol-placement': placement, 'text-size': 24, 'text-allow-overlap': true, 'text-font': ['Open Sans Semibold,Arial Unicode MS Bold'], 'text-field': ['format', 'A', {'font-scale': ['get', 's']}, ['image', 'red'], {}]}});
+                const m = new mod.Map({container: el, ...renderer && {renderer}, center: [30, 30], zoom: 4, attributionControl: false, fadeDuration: 0, pixelRatio: 1, style: {version: 8, glyphs: location.origin + '/test-glyphs-2942/{fontstack}/{range}.pbf',
+                    sources: {l: {type: 'geojson', data: {type: 'FeatureCollection', features}}}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, layer('p', 'point', 'Point'), layer('l', 'line-center', 'LineString')]}});
+                m.once('style.load', () => m.addImage('red', {width: 30, height: 20, data: new Uint8Array(2400).map((_, i) => i % 4 === 0 || i % 4 === 3 ? 255 : 0)}));
+                await new Promise((r, no) => { m.once('idle', r); setTimeout(() => no(new Error(`no idle of ${lib} in 30 s`)), 30000); });
+                window.imageMap = m;
+            }, [lib, renderer]);
+            const png = (await page.screenshot({clip: {x: 0, y: 0, width: 300, height: 300}})).toString('base64');
+            scaledImages[renderer ?? lib] = await page.evaluate(async png => {
+                window.imageMap.getContainer().remove(); window.imageMap.remove(); delete window.imageMap;
+                const c = Object.assign(document.createElement('canvas'), {width: 300, height: 300}).getContext('2d', {willReadFrequently: true});
+                c.drawImage(await createImageBitmap(await (await fetch('data:image/png;base64,' + png)).blob()), 0, 0);
+                return [0, 1, 2, 3, 4, 5].map(k => {
+                    let y = 0, n = 0;
+                    c.getImageData(k % 2 * 150, (k >> 1) * 100, 150, 100).data.forEach((v, i, d) => { if (i % 4 === 0 && v > 150 && d[i + 1] < 100 && d[i + 2] < 100) { y += Math.floor(i / 600); n++; } });
+                    return {y: Math.round(y / n * 10) / 10, n};
+                });
+            }, png);
+        }
+        check('[main] compat: an image inside text beside a font-scale of 0.5, 1 and 2 is at the height of MapLibre GL JS, at a point and along a line, in both renderers (#5945)',
+            ['main', 'worker'].every(r => scaledImages[r].every((a, i) => { const b = scaledImages.ml[i]; return a.n > 400 && b.n > 400 && Math.abs(a.y - b.y) < 1; })), JSON.stringify(scaledImages));
         // The collision box of a size that depends on the zoom has the size at the zoom of the tile plus 1, as in MapLibre GL JS
         // (#5464). Each row has two symbols, half a pixel farther apart than in the row before: `at` is the number of the first
         // row that shows both. The labels are queried with their icons, on the ground and with a property in the size too.
@@ -1281,6 +1311,57 @@ export default async function labelQueries({page, mode, workerCan}) {
         });
         check('[compat] while the map tilts, a query finds text on the ground and an icon with a translate where they are drawn, with both renderers (#5858)',
             Object.values(tiltQuery).length === 4 && Object.values(tiltQuery).every(r => r.rest === 1 && r.there === 1 && r.before === 0 && r.moved > 25), JSON.stringify(tiltQuery));
+        // After a transition of `text-translate` or `icon-translate` on a map at rest, a query finds the symbol where it is drawn, and not where the
+        // placement before the end of the transition had it (#5980): a label of text, a label of an icon, and an icon that may overlap, which the query
+        // asked during the transition. The map is idle once after each change.
+        const moved = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), out = {};
+            for (const renderer of ['main', 'worker']) {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:600px;height:500px'}));
+                const ids = {text: 'text-translate', icon: 'icon-translate', over: 'icon-translate'}, xs = {text: 150, icon: 300, over: 450};
+                const m = new mod.Map({container: el, renderer, center: [0, 0], zoom: 4, attributionControl: false, fadeDuration: 0, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color-transition': {duration: 400}}}]}});
+                const idle = () => new Promise((ok, no) => { m.once('idle', ok); setTimeout(() => no(Error('no idle')), 30000); });
+                try {
+                    await idle();
+                    m.addImage('w', {width: 20, height: 20, data: new Uint8Array(1600).fill(255)});
+                    for (const id in ids) {
+                        const c = m.unproject([xs[id], 250]);
+                        m.addSource(id, {type: 'geojson', data: {type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: [c.lng, c.lat]}}});
+                        m.addLayer({id, type: 'symbol', source: id, paint: {[ids[id] + '-transition']: {duration: 600}},
+                            layout: id === 'text' ? {'text-field': 'MM', 'text-size': 20} : {'icon-image': 'w', ...id === 'over' && {'icon-allow-overlap': true, 'icon-ignore-placement': true}}});
+                    }
+                    await idle();
+                    const ask = async move => {
+                        const found = [];
+                        for (const id in ids) found.push((await m.queryRenderedFeatures([xs[id] + move[0], 250 + move[1]], {layers: [id]})).length);
+                        return found.join('');
+                    };
+                    let idles = 0;
+                    m.on('idle', () => idles++);
+                    const set = move => { for (const id in ids) m.setPaintProperty(id, ids[id], move); };
+                    // (`at`: where the symbols are after the change, `was`: where they were before it.)
+                    const change = async (name, change, at, was) => {
+                        // (The queries before can end with an `idle` of their own.)
+                        await new Promise(r => setTimeout(r, 1000));
+                        idles = 0;
+                        const next = idle();
+                        await change();
+                        await next;
+                        await new Promise(r => setTimeout(r, 1500));
+                        const n = idles;
+                        out[`${renderer} ${name}`] = `${await ask(at)} ${was ? await ask(was) : '000'} ${n}`;
+                    };
+                    await change('moved', async () => { set([0, 100]); await ask([0, 0]); }, [0, 100], [0, 0]);
+                    await change('same', () => set([0, 100]), [0, 100]);
+                    await change('replaced', async () => { set([0, -100]); await new Promise(r => setTimeout(r, 150)); await ask([0, 0]); set([60, 0]); }, [60, 0], [0, -100]);
+                    await change('other', () => m.setPaintProperty('bg', 'background-color', '#123456'), [60, 0]);
+                } catch (e) { out[`${renderer} error`] = e.message; }
+                m.remove(); el.remove();
+            }
+            return out;
+        });
+        check('[compat] after a transition of text-translate or icon-translate, a query finds the symbol at its new place, and the map is idle once, with both renderers (#5980)',
+            Object.keys(moved).length === 8 && Object.values(moved).every(v => v === '111 000 1'), JSON.stringify(moved));
         // The array that the compat queryRenderedFeatures returns at once has the features of a symbol layer of a GeoJSON
         // source from the answer of the engine, which knows placement: of 384 labels with text-padding 20 it has the 75 or
         // so that are shown and not the others, and a map-aligned icon of 60 pixels on the globe at pitch 30 is found at
