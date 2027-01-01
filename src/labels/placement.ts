@@ -93,6 +93,10 @@ export interface Placed {
     alpha?: number;
     /** Text following a line: for each glyph, where its baseline starts relative to the label's anchor, and its rotation (x, y, angle triples). */
     curve?: number[];
+    /** Text following a line that `text-keep-upright` turned over, or that `text-anchor` puts above or below the line, or that `text-rotate` turns: a query finds it at other circles than `boxes` (see `drawn` of `followLine`). */
+    over?: boolean;
+    /** With `over`, those circles at the camera of this placement, once a query has asked for them (see `labelBoxes` in engine-query.ts). */
+    drawn?: Placed['boxes'];
     /** The glyphs of `curve` stay upright on the screen (`text-rotation-alignment: viewport-glyph`): their angle, and on the ground their axes of `ground`, stay as placed when the map turns. Also set for an icon on a line without text, which does not turn with the line then. */
     glyphsUp?: boolean;
     /**
@@ -310,7 +314,7 @@ function groundFrame(tr: Transform, it: RenderItem<unknown>, x: number, y: numbe
  * first order is that of `f` at (u, v), and where (u, v) goes on the screen from the anchor. A frame without a second
  * order (`groundFrame` off the globe) is the same at every point.
  */
-const frameAt = (f: number[], u: number, v: number): [number[], number, number] => {
+export const frameAt = (f: number[], u: number, v: number): [number[], number, number] => {
     const x = u * f[0] + v * f[2], y = u * f[1] + v * f[3];
     if (f.length < 10 || !u && !v) return [f, x, y];
     return [[f[0] + 2 * f[4] * u + f[6] * v, f[1] + 2 * f[5] * u + f[7] * v, f[2] + f[6] * u + 2 * f[8] * v, f[3] + f[7] * u + 2 * f[9] * v, f[4], f[5], f[6], f[7], f[8], f[9]],
@@ -1534,7 +1538,7 @@ export function* placing(
                         // (`u_is_offset`), and keeps its place on the line, which has the ratio (#2188). On the ground the
                         // glyph has the size of the text then, and else the size of the text without the ratio.)
                         const ground = !!(tr.pitch || tr.globeness) && l.flat, up = glyphsUp, fit = ground ? persp * (L.fixedSize ? 1 : gk) : L.fixedSize ? 1 / persp : 1;
-                        let curved = followLine(tr, it, l, shaped!, s, ax, ay, w, ground ? s / persp / persp : 0, fit, up, lines, K);
+                        let curved = followLine(tr, it, l, shaped!, s, ax, ay, w, ground ? s / persp / persp : 0, fit, up, lines, K, shared.drawn);
                         // (`text-translate` moves the whole text and its boxes, as MapLibre GL JS moves each point of the line by it.)
                         if (textless || textMoves && behindCamera(tr, it.id, l, tt)) curved = null;
                         const tm = textMoves ? translateAt(tr, it.id, l, ax, ay, tt) : NO_MOVE, mx = tm[0], my = tm[1];
@@ -1546,7 +1550,7 @@ export function* placing(
                         // (Its boxes go into the grid after its icon is placed: as in MapLibre, an icon is not blocked by its own text.)
                         bentBoxes = !curved || l.ignore || twin ? NO_CIRCLES : curved.boxes;
                         const key = labelKey(L.id, l, it.id, true);
-                        if (curved) bent = {x: ax + mx, y: ay + my, angle: 0, size: (curved.ground ? size / persp / persp : size) * fit, shaped, src: l, curve: curved.curve, glyphsUp: up || undefined, ground: curved.ground, second: curved.second, behind: behind || undefined, stays, key, layer: L.id, tile: it.id, ax, ay, depth, cam: camOf(tr), line: lineAngle, follow: size / persp, opacity: 1, alpha, fixedSize: L.fixedSize || undefined, tt, move: tm, boxes: twin ? twin.boxes : curved.boxes, grows: zoomed ? {sizes, px, sz: 0, still: NO_MOVE} : undefined};
+                        if (curved) bent = {x: ax + mx, y: ay + my, angle: 0, size: (curved.ground ? size / persp / persp : size) * fit, shaped, src: l, curve: curved.curve, glyphsUp: up || undefined, over: curved.over || undefined, ground: curved.ground, second: curved.second, behind: behind || undefined, stays, key, layer: L.id, tile: it.id, ax, ay, depth, cam: camOf(tr), line: lineAngle, follow: size / persp, opacity: 1, alpha, fixedSize: L.fixedSize || undefined, tt, move: tm, boxes: twin ? twin.boxes : curved.boxes, grows: zoomed ? {sizes, px, sz: 0, still: NO_MOVE} : undefined};
                         // (No icon: the text is all. With an icon, the icon is found below, as for other text.)
                         if (!meta) { if (shaper.commit?.(shaped!) === false) continue; for (let i = 0; i < bentBoxes.length; i++) own.insertBox(bentBoxes[i], !!l.overlap); if (!of) twins?.set(l, {i: -1, boxes: bent!.boxes, icon: null}); out.push(bent!); continue; }
                     } else if (behind) continue;
@@ -2034,11 +2038,13 @@ function stretchOf(tr: Transform, id: TileID, l: LabelSrc, need: number): [numbe
  * `circles` is how many times as large as `s` the text of the circles is (see `K` in `placing`): with 0 the result has no
  * circles (a frame between placements, see `moveLabel`). Where the text stands in a column, it is `line.column` when there is one
  * (the text with the vertical form of its punctuation), and `col` is true.
+ * With `drawn`, for a query, the circles lie where the text is drawn, and not where they take space, for text that turns over (#5787) or
+ * that `text-anchor` puts above or below the line (#6052) or that `text-rotate` turns: `over` is whether the text does one of these.
  */
 function followLine(
     tr: Transform, it: RenderItem<unknown>, l: LabelSrc, sh: Shaped, s: number, ax: number, ay: number, w: number, flat = 0, fit = 1, up = false,
-    F = new LineLists(), circles = 1,
-): {curve: number[]; ground?: number[]; second?: number[]; boxes: Circle[]; nc?: number; ng?: number; col: boolean} | null {
+    F = new LineLists(), circles = 1, drawn = false,
+): {curve: number[]; ground?: number[]; second?: number[]; boxes: Circle[]; nc?: number; ng?: number; col: boolean; over?: boolean} | null {
     // (On the globe, and not in a flat projection, the path of the text is divided as in MapLibre GL JS: see `globePath` in globe.ts.
     // Text on the screen is then spaced along the curve of the sphere, and not along the chords between the points of the
     // line (#4799). The glyphs of text on the ground also have the second order of the sphere: see `glyphSecond` in globe.ts.)
@@ -2181,8 +2187,10 @@ function followLine(
     // large; `text-offset` is a part of the spacing, as in MapLibre GL JS.)
     // (The vertical part of `text-anchor` moves the text across the line by half a line height, as `shapeText` of
     // MapLibre GL JS does with its vertical alignment: "bottom" puts the text above the line (#3155). The circles stay
-    // on the line, as in MapLibre GL JS, where this shift is a part of the glyphs and not of the line offset.)
-    const v = side(l.anchor, .5, true);
+    // on the line, as in MapLibre GL JS, where this shift is a part of the glyphs and not of the line offset. Those of a query, `seen`, move with the text.)
+    // (`text-rotate` turns each glyph about a point 17 units above the middle of its row (see `textQuads` in gl.ts), which moves
+    // its middle by (`turnX`, `turnY`) along and across the glyph. The circles of a query move so too.)
+    const v = side(l.anchor, .5, true), over = flip || !!v || !!l.rotate, seen = drawn && over;
     // (A line of rich text puts its baseline where the same line at a point has it (`lineMiddle`): a line with a larger
     // "font-scale" is taller, and its baseline is lower, as in MapLibre GL JS (`shapeLines`, `align`; #4143).)
     let drop = 0, away = 0, row = 0, next = 0;
@@ -2272,6 +2280,18 @@ function followLine(
         // baseline and its half advance on the axes of the screen.)
         // (On the ground its baseline and its half advance are on the axes of `upright`.)
         let gx = upright ? upright[0] : dx, gy = upright ? upright[1] : dy, hx = upright ? upright[2] : bx, hy = upright ? upright[3] : by;
+        if (seen) {
+            // (The middle of the whole text at this glyph. A glyph that stands upright in a column moves along the line with `text-anchor`: see `dn` below.)
+            const d = (v * sh.height * size - away) * fit, along = col && F.vu[i];
+            mids[nm++] = cx + (along ? gx : up && !k ? 0 : hx) * d; mids[nm++] = cy + (along ? gy : up && !k ? 1 : hy) * d;
+            if (l.rotate) {
+                // (The axes of the glyph: a glyph that stands upright in a column is a quarter turn back from the line.)
+                const level = up && !k, turnX = -17 * Math.sin(l.rotate) * size * fit, turnY = -17 * (1 - Math.cos(l.rotate)) * size * fit;
+                mids[nm - 2] += (along ? -hx : level ? 1 : gx) * turnX + (along ? gx : level ? 0 : hx) * turnY;
+                mids[nm - 1] += (along ? -hy : level ? 0 : gy) * turnX + (along ? gy : level ? 1 : hy) * turnY;
+            }
+        } else { mids[nm++] = away ? mx : cx; mids[nm++] = away ? my : cy; }
+        at[i] = mid;
         if (up && !k) { curve[nc++] = cx - a / 2 * fit - ax; curve[nc++] = cy + drop * fit - ay; curve[nc++] = 0; }
         else if (col && F.vu[i]) {
             // (A glyph that stands upright in a column is turned a quarter turn back from the line: its baseline runs against
@@ -2292,7 +2312,6 @@ function followLine(
         }
         if (k && !(col && F.vu[i])) { ground[ng++] = hidden ? 0 : hypot(gx, gy); ground[ng++] = hx; ground[ng++] = hy; }
         if (bend && !(col && F.vu[i])) for (let q = 6; q < 12; q++) second[ns++] = upright || hidden ? 0 : SG[q];
-        mids[nm++] = away ? mx : cx; mids[nm++] = away ? my : cy; at[i] = mid;
         pen += a + spacing;
     }
     // (Here `text-padding` stays in pixels of the screen, as MapLibre GL JS adds it to the radius of the circles.)
@@ -2308,10 +2327,10 @@ function followLine(
     // along the line in the direction of the tile: the advances of the horizontal text from the anchor, `text-anchor` and
     // the `text-offset` along the line. Text that runs the other way thus has its circles moved along the line by half of
     // the difference between the advances of its first and its last glyph (#4142). Where that path does not fit the line,
-    // MapLibre GL JS does not place the text.
+    // MapLibre GL JS does not place the text. (A query asks for the middles of the drawn glyphs instead: see `seen`.)
     const P = F.path;
     let np = 0;
-    if (most === ad.length) {
+    if (!seen && most === ad.length) {
         const from = lead0 - rows[0].advances[0] * size / 2, d0 = cum[anchorIndex] + l.offset[0] * em + (flip ? from - span0 : -from), d1 = d0 + span0;
         if (d0 < -1e-3 || d1 > cum[n - 1] + 1e-3) return null;
         // (On the ground an end is projected from its point in the tile, as the center of a glyph is.)
@@ -2323,7 +2342,7 @@ function followLine(
         end(d0);
         for (let i = 1; i < n - 1; i++) if (cum[i] > d0 && cum[i] < d1) { P[np++] = px[i]; P[np++] = py[i]; }
         end(d1);
-    } else if (most > 1) {
+    } else if (!seen && most > 1) {
         const a0 = at[from], a1 = at[from + most - 1];
         P[np++] = mids[from * 2]; P[np++] = mids[from * 2 + 1];
         for (let i = 1; i < n - 1; i++) if (cum[i] > a0 && cum[i] < a1) { P[np++] = px[i]; P[np++] = py[i]; }
@@ -2333,7 +2352,7 @@ function followLine(
         if (most === 1) { P[np++] = P[0]; P[np++] = P[1]; }
     }
     const boxes = lineCircles(P, sh.height * s / 2 * circles + l.padding, np, F.along);
-    return {curve: curve.slice(0, nc), ground: k ? ground.slice(0, ng) : undefined, second: bend ? second.slice(0, ns) : undefined, boxes, col};
+    return {curve: curve.slice(0, nc), ground: k ? ground.slice(0, ng) : undefined, second: bend ? second.slice(0, ns) : undefined, boxes, col, over};
 }
 
 export const FULL_CLIP: [number, number, number, number] = [0, 0, EXTENT, EXTENT];

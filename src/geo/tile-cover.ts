@@ -15,8 +15,11 @@ export function cornersOnGround(tr: Transform): [number, number][][] {
     // behind the bottom edge whose buildings rise into view stay (MapLibre GL JS's getElevationForTileCulling; #2719).
     const near = clamp((15 - 89.25 + tr.pitch + tr.fov * 90 / Math.PI) / 15, 0, 1);
     if (!tr.groundRange && near && below) planes.push(Math.min(cam, near * 500 * ppm));
+    // Symbols in the air (#6032): what is seen up to their height is above the area between that of the ground and that of the plane
+    // at their height, or the point under the camera when they are higher than the camera. (They are also seen past the horizon of 3D terrain.)
+    if (tr.aloft && below) planes.push(Math.min(cam, zs[zs.length - 1] + tr.aloft * ppm));
     // (The ground itself, the first plane, needs tiles as far as it is drawn, or the background shows between the tiles and the sky, #5475.)
-    return planes.map((z, i) => { const top = i || tr.groundRange ? undefined : tr.groundTop?.(); return screenArea(tr, z, top).map(([x, y]) => tr.screenToMerc(x, y, z, false, top)); });
+    return planes.map((z, i) => { const top = i || tr.groundRange && !tr.aloft ? undefined : tr.groundTop?.(); return screenArea(tr, z, top).map(([x, y]) => tr.screenToMerc(x, y, z, false, top)); });
 }
 
 /**

@@ -1,9 +1,13 @@
-// The npm install of test/nuxt.mjs and test/frameworks.mjs, with at most three tries. npm can answer a request with an error for a
-// few minutes after the release of a package (a 404 for its tarball, #5777). The last failure is thrown, after the output of npm.
-// npm also leaves out an optional dependency that it does not find and reports success. A release that is half published then has no
-// binary for this platform (#5957), and the next try takes the releases of one hour ago (`--before`). The try after that takes the
-// newest releases again, because the hour can end between a package and its binary. A release that still lacks its binary an hour
-// later is not replaced by an older one, so the checks of the caller find it.
+// The npm install of test/nuxt.mjs and test/frameworks.mjs, with at most three tries. It takes the releases that are some hours old
+// (`--before`), which holds for the dependencies of the dependencies too, and not for a package from a file. npm can name a release
+// before it serves it, and it then answers with ETARGET or with a 404 for the tarball (#5777, #6050). The last failure is thrown,
+// after the output of npm. When a range starts at a release that is younger, npm fails (ETARGET, "with a date before") instead of
+// taking an older one. When the second try fails, the third takes the newest releases, so a pull request that raises a range to a
+// release of today passes.
+// npm also leaves out an optional dependency that it does not find and reports success. A release that is half published at that
+// time then has no binary for this platform (#5957), and the next try takes releases that are one hour older. The try after that
+// goes back, because the hour can end between a package and its binary. A release that still lacks its binary hours later is not
+// replaced by an older one, so the checks of the caller find it.
 import {execFileSync} from 'node:child_process';
 import {existsSync, readdirSync, readFileSync, rmSync} from 'node:fs';
 import path from 'node:path';
@@ -34,27 +38,33 @@ function missingBinaries(dir, from = dir) {
     });
 }
 
+// A release is complete on npm within minutes (the failures of #6050 came 2 to 4 minutes after one), so 3 hours is a wide margin.
+const HOURS = 3;
+
+/** The arguments of `npm` for the releases that are `hours` old at the time `now`, or for the newest releases when `hours` is 0. */
+export const installArgs = (packages, hours, now = Date.now()) =>
+    ['install', '--no-package-lock', ...hours ? [`--before=${new Date(now - hours * 3600000).toISOString()}`] : [], ...packages];
+
 export async function npmInstall(packages, cwd, wait = 30000) {
-    for (let attempt = 1, older = false; ; attempt++) {
-        const before = older ? [`--before=${new Date(Date.now() - 3600000).toISOString()}`] : [];
+    for (let attempt = 1, hours = HOURS; ; attempt++) {
         let problem;
         try {
-            execFileSync('npm', ['install', '--no-package-lock', ...before, ...packages], {cwd, stdio: ['ignore', 'pipe', 'inherit'], encoding: 'utf8', timeout: 480000});
+            execFileSync('npm', installArgs(packages, hours), {cwd, stdio: ['ignore', 'pipe', 'inherit'], encoding: 'utf8', timeout: 480000});
             const lacks = missingBinaries(cwd);
             if (!lacks.length) return;
             problem = `npm left out ${lacks.join(', ')}`;
             // The caller goes on after the last try: its checks fail when it needs the binary.
             if (attempt === 3) return console.log(`${problem} in each of 3 tries.`);
-            older = !older;
+            hours = hours === HOURS ? HOURS + 1 : HOURS;
             // npm does not add a left out package to a tree that it has installed.
             rmSync(path.join(cwd, 'node_modules'), {recursive: true, force: true});
         } catch (error) {
             console.log(error.stdout ?? '');
             if (attempt === 3) throw error;
             problem = 'npm install failed';
-            older = false;
+            hours = attempt === 2 ? 0 : HOURS;
         }
-        console.log(`${problem} (try ${attempt} of 3). The next try comes in ${attempt * wait / 1000} s${older ? ' and takes the releases of one hour ago' : ''}.`);
+        console.log(`${problem} (try ${attempt} of 3). The next try comes in ${attempt * wait / 1000} s and takes ${hours ? `releases that are ${hours} hours old` : 'the newest releases'}.`);
         await new Promise(r => setTimeout(r, attempt * wait));
     }
 }

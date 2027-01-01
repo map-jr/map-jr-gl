@@ -1038,4 +1038,53 @@ export default async function events({page, mode, workerCan}) {
             fell.renderer === 'main' && fell.clicks - 1 === sent && fell.errors.length === 0, JSON.stringify({sent, ...fell}));
         await page.evaluate(() => { m4705.remove(); document.getElementById('map4705').remove(); });
     }
+    // A page that changes a value without a transition in each animation frame gets each of these frames drawn. The main renderer
+    // drew every second one, because the callback of the page ran before the one of the engine (#4173). A page that changes the size of
+    // the container in each animation frame, which draws at once, gets one drawn frame in each, and not a second one of the engine
+    // (`sizes`: the drawn frames of loops of 24 steps, begun in different places of an animation frame).
+    const drawn = await page.evaluate(async renderer => {
+        const {Map} = await import('/dist/map-jr-gl-maplibre-compat.js');
+        const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px;z-index:99999'}));
+        const data = {type: 'Feature', id: 1, properties: {}, geometry: {type: 'LineString', coordinates: [[-10, 0], [10, 5]]}};
+        const map = new Map({container: el, renderer, center: [0, 0], zoom: 3, fadeDuration: 0, attributionControl: false, style: {version: 8, sources: {a: {type: 'geojson', data}}, layers: [{id: 'l', type: 'line', source: 'a', paint: {'line-width': 5, 'line-width-transition': {duration: 0}}}]}});
+        await new Promise(r => map.once('idle', r));
+        const out = {};
+        for (const [name, set] of Object.entries({paint: i => map.setPaintProperty('l', 'line-width', 5 + i % 9), state: i => map.setFeatureState({source: 'a', id: 1}, {n: i})})) {
+            let frames = 0;
+            const count = () => frames++;
+            map.on('render', count);
+            await new Promise(done => { let i = 0; const tick = () => { if (i === 60) return done(); set(i++); requestAnimationFrame(tick); }; requestAnimationFrame(tick); });
+            map.off('render', count);
+            out[name] = frames;
+            await new Promise(r => setTimeout(r, 300));
+        }
+        out.sizes = [];
+        out.idles = [];
+        const frame = () => new Promise(r => requestAnimationFrame(r));
+        for (const begin of [async () => {}, async () => map.triggerRepaint(), async () => { await frame(); map.triggerRepaint(); }, async () => { map.triggerRepaint(); await new Promise(r => map.once('render', r)); }]) {
+            let frames = 0;
+            const count = () => frames++;
+            map.on('render', count);
+            await new Promise(r => setTimeout(r, 200));
+            await begin();
+            frames = 0;
+            await new Promise(done => { let i = 0; const tick = () => { if (i === 24) return done(); el.style.width = `${300 + i++}px`; map.resize(); requestAnimationFrame(tick); }; requestAnimationFrame(tick); });
+            map.off('render', count);
+            out.sizes.push(frames);
+            // (The last change of the size still ends with `idle`.)
+            out.idles.push(await Promise.race([new Promise(r => { el.style.width = '290px'; map.resize(); map.once('idle', () => r(true)); }), new Promise(r => setTimeout(() => r(false), 3000))]));
+        }
+        await new Promise(r => setTimeout(r, 300));
+        // (At rest the map draws nothing. A new listener of `render` draws one frame.)
+        let rest = 0;
+        map.on('render', () => rest++);
+        await new Promise(r => setTimeout(r, 300));
+        rest = 0;
+        await new Promise(r => setTimeout(r, 300));
+        map.remove(); el.remove();
+        return {...out, rest};
+    }, mode);
+    // (A frame of the worker can reach a busy page late, so the worker has no number here.)
+    check(`[${mode}] a paint value without a transition and a feature state that change in each animation frame are drawn in each frame, and the map rests afterwards (#4173)`,
+        (mode !== 'main' || drawn.paint >= 54 && drawn.state >= 54) && drawn.sizes.every(n => n <= 32) && drawn.idles.every(Boolean) && drawn.rest === 0, JSON.stringify(drawn));
 }

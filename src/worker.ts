@@ -14,7 +14,7 @@ export {EngineTransform} from './geo/engine-transform.ts';
 export {EXTENT, TILE_SIZE, Transform, clamp, demLevel, keepSize, latFromMerc, lngFromMerc, mercX, mercY, flats, projectionOf, projections, touches} from './geo/geo.ts';
 export {lodZoom} from './geo/tile-cover.ts';
 export {SHADERS, VS_COMMON, FS_CLIP_SCREEN, TERRAIN_GLSL, screenToTile, skyValues} from './engine/gl.ts';
-export {CollisionGrid, FULL_CLIP, boxAround, eastAngle, columnSteps, flatSize, groundSteps, liftOf, padBy, placeLabels, renderItems, stretchAt} from './labels/placement.ts';
+export {CollisionGrid, FULL_CLIP, boxAround, eastAngle, columnSteps, flatSize, frameAt, groundSteps, liftOf, moveLabel, padBy, placeLabels, renderItems, stretchAt} from './labels/placement.ts';
 export {symbolSrc} from './labels/symbol-src.ts';
 export {compileExpr, compileFilter, compileProp, own, paintT, parseColor, pickImage, textOf, warnOnce} from './style/expr.ts';
 export {SPEC, LIGHT_PROPS, EASINGS, blend, isGeometrySource, mapTranslate, tileURL} from './style/style.ts';
@@ -183,17 +183,17 @@ scope.onmessage = e => {
         // is on its way: on the Galaxy S21 the `frame` was 0 to 3 ms old in such an animation frame and the answer came about
         // 1 ms later, so that holding the frame lost a vsync (#4578). The messages that wait (`wait`) start with a `frame`,
         // and a timer whose list `ahead` has already posted posts nothing.
-        let engine: Engine, frames = 0, drawn = 0, wait: object[] = [], sent = 0, lag: number;
+        let engine: Engine, frames = 0, drawn = 0, wait: object[] = [], sent = 0, lag: number, newest: {type: string};
         const flush = (q = wait) => q == wait && (wait = [], sent = Date.now(), q.map(ev => scope.postMessage(ev)));
         const emit = (ev: {type: string}) => {
             if (ev.type == 'idle') seen();
-            if (ev.type == 'frame' && frames++) frames = 2;
+            if (ev.type == 'frame' && frames++) { frames = 2; newest = ev; }
             else if (wait.length || ev.type == 'frame' && drawn++) { if (wait.push(ev) < 2) setTimeout(flush, 0, wait); }
             else { if (ev.type == 'frame') sent = Date.now(); scope.postMessage(ev); }
             // (The engine draws no frame until the page has answered this one, #4457.)
             if (ev.type == 'frame' && engine) engine.held = true;
         };
-        const seen = () => { if (frames > 1) { frames = 0; emit({type: 'frame'}); } };
+        const seen = () => { if (frames > 1) { frames = 0; emit(newest); } };
         const ahead = (took: number) => lag < 4 && lag < took && Date.now() - sent < 100 && (wait[0] ? flush() : frames < 2);
         // (The code of a part that the page fetched still comes after the engine has started: #1849.)
         scope.onmessage = ev => {
