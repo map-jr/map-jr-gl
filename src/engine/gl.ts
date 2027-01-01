@@ -903,7 +903,7 @@ export interface TerrainTile {
     view: Transform; items: Map<string, RenderItem<GLTile>[]>;
     /** Changes whenever the picture on this tile would. */
     signature: string;
-    /** The `styleVersion` of the engine, which `signature` also has. */
+    /** Changes when a layer in the picture does (see `groundStyle` in terrain.ts). */
     style: number;
     /** The part of `signature` from the sources that also have labels (see `updateDrapes`): empty while none of their tiles is there. */
     labels: string;

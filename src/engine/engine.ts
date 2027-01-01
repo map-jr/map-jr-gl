@@ -758,6 +758,10 @@ export class Engine {
     private exaggeration = 0;
     /** Counts changes to the style and its images, so cached terrain pictures know when they are out of date. */
     private styleVersion = 0;
+    /** Counts changes to the layers on the ground of 3D terrain (see `groundStyle` in terrain.ts), with the style and its layers that it was counted for. */
+    private groundVersion = 0;
+    private groundOf?: ResolvedStyle;
+    private groundJSON?: string;
     /** The parameters of `setSourceTileLodParams` by source. */
     private lod: Record<string, number[]> = Object.create(null);
     private invalidate() { this.placeDirty = true; this.viewId++; this.repaint(); }
