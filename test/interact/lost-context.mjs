@@ -40,6 +40,65 @@ export default async function lostContext({page, mode, workerCan}) {
         }, mode);
         check(`[${mode}] a restart after a drag that rests before its release: easeTo fires move and zoom (#5379)`, after.was === mode && after.now === 'main' && after.fresh && after.ended && after.move > 1 && after.zoom > 1, JSON.stringify(after));
     }
+    // #6126: a style that the page sets as soon as the new canvas of a restart is there is the style of the map.
+    const name6126 = `[${mode}] both entries: a style set just after a restart replaces the canvas is drawn (#6126)`;
+    if (mode === 'worker' && !workerCan) skip(name6126, noWorkerRender);
+    else {
+        const r = await page.evaluate(async mode => {
+            const style = colour => ({version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': colour}}]});
+            const out = [];
+            for (const entry of ['compat', 'main']) {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:200px;height:150px;z-index:99999'}));
+                const errors = [];
+                let m, set, move;
+                if (entry === 'compat') {
+                    const {Map} = await import('/dist/map-jr-gl-maplibre-compat.js');
+                    m = new Map({container: el, renderer: mode, attributionControl: false, style: style('#f00')});
+                    await new Promise(res => m.once('load', res));
+                    m.on('error', e => errors.push(String(e.error?.message)));
+                    set = () => m.setStyle(style('#00f'));
+                    move = () => m.addLayer({id: 'c', type: 'custom', render() {}});
+                } else {
+                    const {createMap} = await import('/dist/map-jr-gl.js');
+                    // (With `renderer: 'worker'`, an HTML marker does not move the map out of the worker.)
+                    const description = {style: style('#f00'), ...(mode === 'main' && {renderer: mode})};
+                    m = createMap(el, description);
+                    m.listen('error', e => errors.push(String(e.error?.message)));
+                    set = () => m.update({...description, style: style('#00f')});
+                    move = () => m.overlay(document.createElement('div'), {lngLat: [0, 0]});
+                }
+                // (A toBlob() that takes more than 5 s is no reading: read again, #4717.)
+                const until = async want => {
+                    let got;
+                    for (const t0 = performance.now(); performance.now() - t0 < 15000 && got !== want;) {
+                        const blob = await Promise.race([m.toBlob(), new Promise(res => setTimeout(() => res(null), 5000))]);
+                        if (!blob) continue;
+                        const bmp = await createImageBitmap(blob), g = Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height}).getContext('2d');
+                        g.drawImage(bmp, 0, 0);
+                        const [red, , blue] = g.getImageData(bmp.width >> 1, bmp.height >> 1, 1, 1).data;
+                        got = red > 200 && blue < 60 ? 'red' : blue > 200 && red < 60 ? 'blue' : 'other';
+                        if (got !== want) await new Promise(res => setTimeout(res, 50));
+                    }
+                    return got;
+                };
+                const before = await until('red'), old = el.querySelector('canvas');
+                let called = false;
+                const observer = new MutationObserver(() => { if (!called && [...el.querySelectorAll('canvas')].some(c => c !== old)) { called = true; observer.disconnect(); set(); } });
+                observer.observe(el, {childList: true, subtree: true});
+                if (mode === 'main') old.getContext('webgl2').getExtension('WEBGL_lose_context').loseContext(); else move();
+                for (const t0 = performance.now(); !called && performance.now() - t0 < 15000;) await new Promise(res => setTimeout(res, 50));
+                const after = await until('blue');
+                // (The old style must not come back after the new engine has started.)
+                await new Promise(res => setTimeout(res, 500));
+                const later = await until('blue');
+                out.push({entry, before, called, after, later, colour: entry === 'compat' ? m.getStyle().layers[0].paint['background-color'] : '#00f', errors});
+                if (entry === 'compat') m.remove(); else m.destroy();
+                el.remove();
+            }
+            return out;
+        }, mode);
+        check(name6126, r.length === 2 && r.every(x => x.before === 'red' && x.called && x.after === 'blue' && x.later === 'blue' && x.colour === '#00f' && !x.errors.length), JSON.stringify(r));
+    }
     // A lost WebGL context (phones take it away to save memory): the map starts again with the same view and data,
     // and a camera at rest stays at rest. The map of the demo page is a compat map, so resize() before webglcontextrestored fires
     // movestart and moveend once (#3159); the new engine's own report of the camera adds none (#3012).
