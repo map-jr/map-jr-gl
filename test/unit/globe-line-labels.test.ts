@@ -216,7 +216,13 @@ test('an image inside text along a line on the ground of the globe has the shape
     const n = p.curve.length / 3, k = p.size / EM, h = 24 * k, up = EM * BASELINE * k;
     p.shaped = {width: 90, height: 30, lineHeight: 30, lines: [{width: 90, glyphs: Array.from({length: n}, () => ({image: 'a', advance: 24, imageHeight: 24}))}]};
     const draw = () => (GLRenderer.prototype as any).iconQuads.call({iconData: new Float32Array(0), dpr: 1, paint: new Map()}, [{...p, opacity: 1, layer: 'l', justify: 0, src: {...p.src, text: '\uE000a\uE001'}}], false, () => ({x: 0, y: 0, width: 20, height: 20}));
-    // Each corner of each image goes where MapLibre GL JS projects it from the tile, found from the origin of its glyph.
+    /** Where a triangle, whose corners are x, y, u and v, draws the point (u, v) of the texture: the GPU changes x and y linearly with u and v. */
+    const inTriangle = ([a, b, c]: number[][], u: number, v: number) => {
+        const d = (b[2] - a[2]) * (c[3] - a[3]) - (c[2] - a[2]) * (b[3] - a[3]), s = ((u - a[2]) * (c[3] - a[3]) - (c[2] - a[2]) * (v - a[3])) / d, t = ((b[2] - a[2]) * (v - a[3]) - (u - a[2]) * (b[3] - a[3])) / d;
+        return [0, 1].map(m => a[m] + s * (b[m] - a[m]) + t * (c[m] - a[m]));
+    };
+    // Each corner of each image is where MapLibre GL JS draws it, found from the origin of its glyph. The quad has a border around the
+    // image (#5938), so the corner of the image is a point inside the triangle, which its place in the texture gives.
     const worst = () => {
         const f = draw(), at = (u: number, v: number) => tr.projectTile(id, u, v);
         let w = 0;
@@ -229,9 +235,14 @@ test('an image inside text along a line on the ground of the globe has the shape
             }
             const [x, y] = at(u, v), [xu, yu] = at(u + 1, v), unit = p.ground[i * 3] / Math.hypot(xu - x, yu - y);
             for (let c = 0; c < 6; c++) {
-                const o = (i * 6 + c) * 10, ux = [0, 1, 0, 1, 1, 0][c], uy = [0, 0, 1, 0, 1, 1][c];
-                const cx = 1 + ux * 24 * k, cy = -up - 5 * k + 3 - h / 2 + uy * h, [ex, ey] = at(u + cx * unit, v + cy * unit);
-                w = Math.max(w, Math.hypot(f[o] - ex, f[o + 1] - ey));
+                const ux = [0, 1, 0, 1, 1, 0][c], uy = [0, 0, 1, 0, 1, 1][c], drawn = [0, 1, 2].map(m => [...f.subarray((i * 6 + (c < 3 ? 0 : 3) + m) * 10).subarray(0, 4)]);
+                // (MapLibre GL JS projects the corners of the image with its border of one pixel, 1 / 20 of the image: x, y and the place in the texture.)
+                const theirs = (c < 3 ? [[0, 0], [1, 0], [0, 1]] : [[1, 0], [1, 1], [0, 1]]).map(([a, b]) => {
+                    const bx = a * 1.1 - 0.05, by = b * 1.1 - 0.05, cx = 1 + bx * 24 * k, cy = -up - 5 * k + 3 - h / 2 + by * h;
+                    return [...at(u + cx * unit, v + cy * unit).slice(0, 2), bx * 20, by * 20];
+                });
+                const [x, y] = inTriangle(drawn, ux * 20, uy * 20), [ex, ey] = inTriangle(theirs, ux * 20, uy * 20);
+                w = Math.max(w, Math.hypot(x - ex, y - ey));
             }
         }
         return w;

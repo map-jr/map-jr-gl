@@ -631,7 +631,8 @@ function groundAt(tr: Transform, px: number, py: number): [number, number] | und
     const from = Math.max(0, Math.min(high / down, low / down)), to = Math.min(far, Math.max(high / down, low / down));
     if (to < from) return;
     const [x0, y0] = onGround(tr, 0, d * sp), [x1, y1] = onGround(tr, sx, d * sp + back);
-    const at = (t: number): [number, number] => [x0 + (x1 - x0) * t, y0 + (y1 - y0) * t], under = (t: number) => tr.heightAt!(...at(t)) >= tr.elevation + (up - t * down) / ppm;
+    // (`under` runs at each step, up to 4096 times for a point, so it makes no array: #6028.)
+    const dx = x1 - x0, dy = y1 - y0, at = (t: number): [number, number] => [x0 + dx * t, y0 + dy * t], under = (t: number) => tr.heightAt!(x0 + dx * t, y0 + dy * t) >= tr.elevation + (up - t * down) / ppm;
     // (A step covers at most one pixel of the world on the ground, as in `Transform.screenToGround`.)
     const n = clamp(Math.ceil((to - from) * Math.hypot(sx, back)), 96, 4096), step = (to - from) / n;
     for (let i = 1; i <= n; i++) if (under(from + i * step)) {
