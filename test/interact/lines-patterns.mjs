@@ -1114,6 +1114,51 @@ export default async function linesPatterns({page, mode, canWorker}) {
             typeof r.shot === 'number' && r.first === 'red' && r.second === 'blue' && r.whilePlaying.idles === 0 && !r.whilePlaying.loaded && r.isCanvas && r.afterPause === true && r.paused === 'blue'
             && r.still === 'green' && r.stillAfter === 'green' && r.errors.length === 1 && /no-such-canvas/.test(r.errors[0]), JSON.stringify(r));
     }
+    // #6118: a custom layer moves a map of the worker renderer to this thread. A canvas source keeps its element.
+    const name6118 = '[worker] compat: a canvas source with an element keeps it when a custom layer moves the map out of the worker (#6118)';
+    if (mode === 'worker' && !canWorker) skip(name6118, noWorkerRender);
+    else if (mode === 'worker') {
+        const own = await browser.newPage();
+        await own.goto(`${origin}/?renderer=worker`);
+        const r = await own.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const paint = document.body.appendChild(Object.assign(document.createElement('canvas'), {width: 32, height: 32, style: 'display:none'}));
+            const fill = colour => { const g = paint.getContext('2d'); g.fillStyle = colour; g.fillRect(0, 0, 32, 32); };
+            fill('#f00');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:0;top:0;width:200px;height:150px'}));
+            const m = new mod.Map({container: el, renderer: 'worker', attributionControl: false, center: [0, 0], zoom: 1, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}});
+            await new Promise(res => m.once('load', res));
+            const errors = [];
+            m.on('error', e => errors.push(String(e.error?.message)));
+            m.addSource('s', {type: 'canvas', canvas: paint, animate: false, coordinates: [[-60, 50], [60, 50], [60, -50], [-60, -50]]});
+            m.addLayer({id: 's', type: 'raster', source: 's'});
+            // (A toBlob() that takes more than 5 s is no reading: read again, #4717.)
+            const until = async want => {
+                let got;
+                for (const t0 = performance.now(); performance.now() - t0 < 15000 && got !== want;) {
+                    const blob = await Promise.race([m.toBlob(), new Promise(res => setTimeout(() => res(null), 5000))]);
+                    if (!blob) continue;
+                    const bmp = await createImageBitmap(blob), g = Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height}).getContext('2d');
+                    g.drawImage(bmp, 0, 0);
+                    const [red, green, blue] = g.getImageData(bmp.width >> 1, bmp.height >> 1, 1, 1).data;
+                    got = `${red > 200 ? 'r' : ''}${green > 200 ? 'g' : ''}${blue > 200 ? 'b' : ''}`;
+                    if (got !== want) await new Promise(res => setTimeout(res, 50));
+                }
+                return got;
+            };
+            const before = await until('r'), renderer = m.renderer, held = m.getSource('s');
+            m.addLayer({id: 'custom', type: 'custom', render() {}});
+            for (const t0 = performance.now(); m.renderer !== 'main' && performance.now() - t0 < 15000;) await new Promise(res => setTimeout(res, 50));
+            fill('#00f');
+            held.play();
+            const after = await until('b');
+            const result = {before, after, renderers: [renderer, m.renderer], kept: m.getSource('s').getCanvas?.() === paint, errors};
+            m.remove(); el.remove(); paint.remove();
+            return result;
+        });
+        await own.close();
+        check(name6118, r.before === 'r' && r.after === 'b' && String(r.renderers) === 'worker,main' && r.kept && !r.errors.length, JSON.stringify(r));
+    }
     // #979: 500 × updateImage of a 64 × 64 image in one task send the pixels once (16 KB), not 500 times, and the
     // icon shows the pixels of the last call. (Each call sent its pixels, 8 MB in all, and at a pixel ratio of 3 the
     // pixels went at 192 × 192: the bench scenario `images` ended the Safari page on an iPhone.)
