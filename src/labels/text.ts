@@ -837,7 +837,7 @@ export class GlyphAtlas extends BaseShaper {
     /** The canvas is as wide as the atlas, so that any glyph fits, and 128 rows high (1 MB), or as high as the highest glyph. */
     private newContext(height = 128): Canvas2D {
         const width = this.width;
-        const canvas = typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(width, height) : Object.assign(document.createElement('canvas'), {width, height});
+        const canvas = typeof document === 'undefined' || typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(width, height) : Object.assign(document.createElement('canvas'), {width, height});
         // (A canvas in memory, not on the GPU: the renderer uploads it into its own context.)
         return canvas.getContext('2d', {willReadFrequently: true}) as Canvas2D;
     }

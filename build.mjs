@@ -139,7 +139,7 @@ const globalNames = {
 const engineThread = worker => ({
     name: 'engine-thread',
     transform(code, id) {
-        if (!/\/src\/(engine|labels)\/[\w-]+\.ts$/.test(id) || !code.includes('typeof document')) return null;
+        if (!(worker ? /\/src\/.+\.ts$/ : /\/src\/((engine|labels)\/[\w-]+|tiles\/tiles)\.ts$/).test(id) || !code.includes('typeof document')) return null;
         const edited = new MagicString(code);
         for (const m of code.matchAll(/\btypeof document\b/g)) edited.overwrite(m.index, m.index + m[0].length, worker ? "'undefined'" : "'object'");
         return withMap(edited, id);

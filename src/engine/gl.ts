@@ -1235,7 +1235,7 @@ export class GLRenderer {
         const {prog, shaders} = p;
         if (shaders) {
             p.shaders = undefined;
-            const wait = !this.parallel && this.onWait;
+            const wait = typeof document === 'undefined' && !this.parallel && this.onWait;
             if (wait) wait(true);
             const linked = gl.getProgramParameter(prog, gl.LINK_STATUS);
             if (wait) wait(false);
@@ -1904,7 +1904,7 @@ export class GLRenderer {
             // (A custom layer draws on the screen, also with 3D terrain and on the globe. On the globe it gets the matrices
             // of the globe, #1431. With 3D terrain, a layer that has `renderToTerrainTile` draws into the pictures of the
             // ground tiles instead, as in MapLibre GL JS; custom-layers.ts decides, #1787.)
-            if (L.type === 'custom') { if (this.custom?.(L.id, s, pass === 'ground' ? this.groundTile : undefined, target[0], () => this.globe && this.globeCode!.sphereDepth.call(this, tr))) this.extrusionDepth = true; this.current = null; this.fixed = []; continue; }
+            if (L.type === 'custom') { if (typeof document !== 'undefined' && this.custom?.(L.id, s, pass === 'ground' ? this.groundTile : undefined, target[0], () => this.globe && this.globeCode!.sphereDepth.call(this, tr))) this.extrusionDepth = true; this.current = null; this.fixed = []; continue; }
             // (The code of the layer types heatmap, hillshade and color-relief loads on demand: until it is there, they are not drawn.)
             // (With 3D terrain a heatmap is drawn on the screen with the buildings, and not into the ground pictures, as in
             // MapLibre GL JS: see drawHeatmap.)
