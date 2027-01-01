@@ -1059,6 +1059,7 @@ export default async function events({page, mode, workerCan}) {
             await new Promise(r => setTimeout(r, 300));
         }
         out.sizes = [];
+        out.idles = [];
         const frame = () => new Promise(r => requestAnimationFrame(r));
         for (const begin of [async () => {}, async () => map.triggerRepaint(), async () => { await frame(); map.triggerRepaint(); }, async () => { map.triggerRepaint(); await new Promise(r => map.once('render', r)); }]) {
             let frames = 0;
@@ -1070,6 +1071,8 @@ export default async function events({page, mode, workerCan}) {
             await new Promise(done => { let i = 0; const tick = () => { if (i === 24) return done(); el.style.width = `${300 + i++}px`; map.resize(); requestAnimationFrame(tick); }; requestAnimationFrame(tick); });
             map.off('render', count);
             out.sizes.push(frames);
+            // (The last change of the size still ends with `idle`.)
+            out.idles.push(await Promise.race([new Promise(r => { el.style.width = '290px'; map.resize(); map.once('idle', () => r(true)); }), new Promise(r => setTimeout(() => r(false), 3000))]));
         }
         await new Promise(r => setTimeout(r, 300));
         // (At rest the map draws nothing. A new listener of `render` draws one frame.)
@@ -1083,5 +1086,5 @@ export default async function events({page, mode, workerCan}) {
     }, mode);
     // (A frame of the worker can reach a busy page late, so the worker has no number here.)
     check(`[${mode}] a paint value without a transition and a feature state that change in each animation frame are drawn in each frame, and the map rests afterwards (#4173)`,
-        (mode !== 'main' || drawn.paint >= 54 && drawn.state >= 54 && drawn.sizes.every(n => n <= 32)) && drawn.rest === 0, JSON.stringify(drawn));
+        (mode !== 'main' || drawn.paint >= 54 && drawn.state >= 54) && drawn.sizes.every(n => n <= 32) && drawn.idles.every(Boolean) && drawn.rest === 0, JSON.stringify(drawn));
 }
