@@ -121,7 +121,11 @@ server render: the image source "<source>" is not drawn, because the request for
 `Warning` `Server renderer`
 
 ```text
-<fn>(): the option "<field>" is not known and has no effect.<hint> Remove it or write one of the documented options.
+<fn>(): the option "<field>" is not known and has no effect. Did you mean "<near>"? Remove it or write one of the documented options.
+```
+
+```text
+<fn>(): the option "<field>" is not known and has no effect. Remove it or write one of the documented options.
 ```
 
 ## E13303

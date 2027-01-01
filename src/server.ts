@@ -966,9 +966,9 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
         let ideal = view;
         // (`tiles` of the result are those that the live map requests, at the zoom of the render, whatever `tileZoomOffset` is.)
         // (Not the tiles of a PMTiles archive: a page cannot request a `pmtiles://` URL.)
-        const hint = (ids: TileID[], once?: boolean) => { for (const id of ids) if (!outside(src, id.z, id.x, id.y)) { const url = tileURL(src, id.z, id.x, id.y, o.highDensity ? 2 : 1); if (!url.startsWith(PM_PREFIX) && !(once && urls.includes(url))) urls.push(url); } };
+        const listUrls = (ids: TileID[], once?: boolean) => { for (const id of ids) if (!outside(src, id.z, id.x, id.y)) { const url = tileURL(src, id.z, id.x, id.y, o.highDensity ? 2 : 1); if (!url.startsWith(PM_PREFIX) && !(once && urls.includes(url))) urls.push(url); } };
         const live = v && dz ? cover(source, src.minzoom, src.maxzoom, src.tileSize) : undefined;
-        if (v || pixels) hint(live ?? view);
+        if (v || pixels) listUrls(live ?? view);
         const urlOf = new Map<string, string>();
         const rasters = new Map<string, Promise<TileImage | ElevationTile | string | 0 | false | null | undefined>>();
         const ancestors = new Map<string, Promise<TileIR | null>>();
@@ -1070,7 +1070,7 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
                 return true;
             });
             ideal = view.concat(fit);
-            if (v && !dz) hint(fit, true);
+            if (v && !dz) listUrls(fit, true);
             return loadAll(fit, true);
         };
         // The fixed offsets first, with the tiles of the view. A height from the data is known once a tile is built (`coverRaised`
@@ -1085,7 +1085,7 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
             if (high === before) break;
             await raise(high);
         }
-        if (live) hint(raised(source, live, high, src.minzoom, src.maxzoom, src.tileSize).slice(0, Math.max(0, most - live.length)), true);
+        if (live) listUrls(raised(source, live, high, src.minzoom, src.maxzoom, src.tileSize).slice(0, Math.max(0, most - live.length)), true);
         const list = renderItems(tr, ideal, k => loaded.get(k));
         // A raster tile reaches a pixel under its neighbors, and in a turned or tilted view, on 3D terrain and on the globe its
         // cells are triangles whose clips overlap: a tile with alpha drew those parts twice, as dark lines (#3633, #3578). Its
