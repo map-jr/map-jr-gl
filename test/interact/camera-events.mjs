@@ -161,6 +161,75 @@ export default async function cameraEvents({page, mode}) {
             check(`[${mode}] a ${turn ? 'turn' : 'drag'} right after the press that stops ${kind === 'fling' ? 'a fling' : kind} has a movestart and a moveend of its own, as in MapLibre GL JS (${turn ? '#6024' : '#6001'})`,
                 r.length === 4 && r.every(l => l === end + events), JSON.stringify(r));
         }
+        // A turn or a tilt with the mouse starts where the pointer is 3 px from the press, and its first step has the whole way from there, as in
+        // MapLibre GL JS (#6042). Each case is the button, Ctrl, and the places of the pointer from the press.
+        {
+            const turns = lib => page.evaluate(async ([lib, renderer]) => {
+                const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
+                if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:400px;z-index:99'}));
+                const m = new mod.Map({container: el, renderer, center: [10, 45], zoom: 3, attributionControl: false, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}});
+                await new Promise(r => m.once('idle', r));
+                const log = [], out = {}, c = m.getCanvas(), wait = ms => new Promise(r => setTimeout(r, ms));
+                for (const t of ['movestart', 'moveend', 'rotatestart', 'rotateend', 'pitchstart', 'pitchend', 'click']) m.on(t, () => log.push(t));
+                const send = (type, [x, y], button, ctrlKey) => {
+                    const o = {bubbles: true, cancelable: true, clientX: 200 + x, clientY: 250 + y, button: type === 'move' ? -1 : button, buttons: type === 'up' ? 0 : button || 1, ctrlKey, pointerId: 1, pointerType: 'mouse', isPrimary: true, view: window};
+                    c.dispatchEvent(lib === 'ml' ? new MouseEvent('mouse' + type, {...o, button: Math.max(0, o.button)}) : new PointerEvent('pointer' + type, o));
+                    if (type === 'up' && !button && lib === 'ml') c.dispatchEvent(new MouseEvent('click', o));
+                };
+                for (const [name, button, ctrl, ...at] of [['2 px', 2, false, [2, 0]], ['2 px up', 2, false, [0, -2]], ['there and back', 2, false, [2, 0], [0, 2], [0, 0]], ['3 px', 2, false, [3, 0]],
+                    ['3 px up', 2, false, [0, -3]], ['in steps', 2, false, [1, 0], [2, 0], [3, 0], [10, 4]], ['Ctrl, 2 px', 0, true, [2, 0]], ['Ctrl, 3 px', 0, true, [3, 0]]]) {
+                    m.jumpTo({bearing: 40, pitch: 20}); await wait(100); log.length = 0;
+                    send('down', [0, 0], button, ctrl);
+                    for (const p of at) { send('move', p, button, ctrl); await wait(30); }
+                    // (A pause before the release, so that the turn has no inertia. The `moveend` of a turn can come late on a loaded machine.)
+                    await wait(250); send('up', at.at(-1), button, ctrl);
+                    for (let i = 0; i < 400 && !log.includes('moveend') && at.some(p => Math.hypot(...p) >= 3); i++) await wait(20);
+                    await wait(150);
+                    out[name] = [m.getBearing().toFixed(1), m.getPitch().toFixed(1), ...log].join(' ');
+                }
+                m.remove(); el.remove();
+                return out;
+            }, [lib, mode]).catch(e => String(e));
+            const ours = await turns('ours'), ml = await turns('ml');
+            check(`[${mode}] a turn and a tilt with the mouse start 3 px from the press, with the whole way from there, as in MapLibre GL JS (#6042)`,
+                JSON.stringify(ours) === JSON.stringify(ml) && ml['2 px'] === '40.0 20.0' && ml['3 px'] === '42.4 20.0 movestart rotatestart rotateend moveend', JSON.stringify({ours, ml}));
+        }
+        // `contextmenu` comes once, after `mouseup`, and not for a press that turned the map or that a listener took, as in MapLibre GL JS (ran next to
+        // it in Chromium; #6043). The browser sends the DOM event at the press on Linux and macOS, and after the release on Windows. The key for the
+        // menu (no button, no pointer) and a long press on a touch screen fire it at once. The layer `f` covers the map.
+        for (const entry of ['compat', 'main API']) {
+            const r = await page.evaluate(async ([entry, renderer]) => {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:400px;z-index:99'}));
+                const world = {type: 'Polygon', coordinates: [[[-90, -60], [90, -60], [90, 60], [-90, 60], [-90, -60]]]}, log = [], out = {}, wait = ms => new Promise(r => setTimeout(r, ms));
+                const style = {version: 8, sources: {f: {type: 'geojson', data: {type: 'Feature', properties: {}, geometry: world}}}, layers: [{id: 'f', type: 'fill', source: 'f'}]}, compat = entry === 'compat';
+                let m, block = false;
+                if (compat) { m = new (await import('/dist/map-jr-gl-maplibre-compat.js')).Map({container: el, renderer, center: [0, 0], zoom: 3, attributionControl: false, style}); m.on('contextmenu', 'f', e => log.push('layer' + e.features.length)); }
+                else m = (await import('/dist/map-jr-gl.js')).createMap(el, {style, renderer, attribution: false, initialView: {center: [0, 0], zoom: 3}});
+                const on = (t, f) => compat ? m.on(t, f) : m.listen(t, f);
+                await m.once('idle');
+                for (const t of ['mouseup', 'contextmenu']) on(t, e => log.push(t + (t === 'contextmenu' ? '@' + Math.round(e.point.x) : '')));
+                on('mousedown', e => { if (block) e.preventDefault(); });
+                const c = el.querySelector('canvas'), prevented = [];
+                const send = (type, x, button, more) => c.dispatchEvent(new PointerEvent(type, {bubbles: true, cancelable: true, clientX: x, clientY: 250, button, buttons: type === 'pointerup' ? 0 : 2, pointerId: 1, pointerType: 'mouse', isPrimary: true, ...more}));
+                const menu = (x, button = 2, more) => prevented.push(!send('contextmenu', x, button, more));
+                const click = (late, to = 200) => { send('pointerdown', 200, 2); if (!late) menu(200); if (to !== 200) send('pointermove', to, -1); send('pointerup', to, 2); if (late) menu(to); };
+                const done = async name => { await wait(500); out[name] = log.join(' '); log.length = 0; };
+                click(false); await done('click'); click(true); await done('click on Windows');
+                click(false, 202); await done('2 px'); click(true, 202); await done('2 px on Windows');
+                click(false, 240); await done('turn'); click(true, 240); await done('turn on Windows');
+                menu(150, -1); await done('key after a turn');
+                click(true); await done('click after a turn');
+                block = true; click(false); await done('taken'); click(true); await done('taken on Windows'); block = false;
+                const touch = {pointerType: 'touch', pointerId: 2}; send('pointerdown', 200, 0, touch); menu(200, 0, touch); await wait(100); out['long press'] = log.join(' '); send('pointerup', 200, 0, touch); await wait(500);
+                out.prevented = prevented.length === 11 && prevented.every(Boolean);
+                if (compat) m.remove(); else m.destroy(); el.remove();
+                return out;
+            }, [entry, mode]).catch(e => ({error: String(e)}));
+            const at = x => `contextmenu@${x}` + (entry === 'compat' ? ' layer1' : ''), want = {click: 'mouseup ' + at(200), 'click on Windows': 'mouseup ' + at(200), '2 px': 'mouseup ' + at(200), '2 px on Windows': 'mouseup ' + at(202),
+                turn: 'mouseup', 'turn on Windows': 'mouseup', 'key after a turn': at(150), 'click after a turn': 'mouseup ' + at(200), taken: 'mouseup', 'taken on Windows': 'mouseup', 'long press': at(200), prevented: true};
+            check(`[${mode}] ${entry}: contextmenu comes once after mouseup, and not for a press that turns the map (#6043)`, JSON.stringify(r) === JSON.stringify(want), JSON.stringify(r));
+        }
         // During a gesture, stop() ends the gesture, and jumpTo() or a second easeTo() ends the ease that runs, as in MapLibre
         // GL JS (#2529). A pinch fires drag events only when its center moves, and the end of an ease during it does not end
         // its zoom (#2530). Each case ends with the map at rest and `idle`. (The gesture is held by real input: a mouse, and
