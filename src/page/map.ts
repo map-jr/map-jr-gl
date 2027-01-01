@@ -4,7 +4,7 @@ import {protocolListeners, protocols, toBytes} from './protocols.ts';
 import {LngLat, LngLatBounds, lngLat, boundsOf, type LngLatBoundsInput} from '../geo/lnglat.ts';
 import type {FilterSpecification} from '../compat/compat-types.ts';
 import {projectionWait} from './projection-stubs.ts';
-import {MAX_PITCH, aboveSeaLevel, MERCATOR, Transform, bezier, fitBox, addTurnSample, turnInertia, flatName, flats, globeStops, typeOf, groundHeight, inertiaSpan, pinchInertia, heightsChanged, mercX, mercY, projectionOf, sides, toLngLat, type HeightGrid, type LngLatLike} from '../geo/geo.ts';
+import {MAX_PITCH, aboveSeaLevel, MERCATOR, Transform, bezier, fitBox, addTurnSample, turnInertia, flatName, flats, globeStops, typeOf, groundHeight, inertiaSpan, pinchInertia, heightsChanged, clamp, mercX, mercY, projectionOf, sides, toLngLat, type HeightGrid, type LngLatLike} from '../geo/geo.ts';
 import {DEFAULT_FONT, absolute, asked, baseOf, before, fromApp, fromPage, derefLayers, failed, fontFaces, kept, share, resolveStyle, type FontFaces, type ResolvedStyle} from '../style/resolve.ts';
 import {layerRules} from '../engine/rules.ts';
 import {canvasDistorted} from '../tiles/distorted.ts';
@@ -1340,7 +1340,8 @@ export class Map {
                 this.fire('move');
                 if (this.dragMove && (e.seq ?? this.dragSeq) >= this.dragSeq) { const ev = this.dragMove; this.dragMove = undefined; this.fire('drag', {originalEvent: ev}); }
                 for (const [moves, on, type] of axes) if (moves) { this[on] = true; this.fire(type); }
-            }
+            // (After a movement that ended before this report, over 3D terrain: the center has come to the ground, #6077.)
+            } else if (!still && told.elevation !== e.elevation) for (const place of this.overlays) place();
             this.flushRelease();
             // (A rotate drag that pauses with the button down has not ended: MapLibre GL JS ends it once, at the release, #1873.)
             // (On the worker renderer the reports of a rotate drag can come after its release: the drag ends at the report
@@ -1755,7 +1756,8 @@ export class Map {
      */
     protected beside(x: number, y: number) {
         const tr = this.tr;
-        if (tr.globeness) return this.unproject([tr.cx + x, tr.cy + y]);
+        // (On the globe, as there, the turn that puts the old center at that point, and at the edge of the map at the farthest. The place at the other side differs, #6078.)
+        if (tr.globeness) { const to = Object.assign(new Transform(), tr); to.setLocationAt(tr.lng, tr.lat, clamp(tr.cx - x, 0, tr.width), clamp(tr.cy - y, 0, tr.height)); return lngLat(to.lng, to.lat); }
         const [mx, my] = tr.screenToMerc(tr.cx - x, tr.cy - y, 0), [lng, lat] = tr.toLngLat(2 * tr.mx - mx, 2 * tr.my - my);
         return lngLat(lng, lat);
     }
@@ -3537,11 +3539,18 @@ export class Map {
         let pressed = 0;
         const stopAtPress = () => { pressed = 0; if (!this.scrollZoom.active) { this.post({type: 'stop'}); pressed = this.seq; } };
         /** At the start of a drag or a turn: the movement that the press stopped ends here, before that of the gesture, when the engine
-         * has not answered the `stop` of the press yet (#6001, #6024). Its reports up to here fire no events. */
-        const endStopped = () => { if (this.moving && this.reported < pressed && !this.followed) { this.axesEnded = this.silenced = this.seq; this.halt(); } };
+         * has not answered the `stop` of the press yet (#6001, #6024). Its reports up to here fire no events. `here`: no movement follows, so a worker,
+         * which can be a frame ahead, goes back to the camera of the page, where the markers and the listeners of `moveend` are (#6077). */
+        const endStopped = (here?: boolean) => {
+            if (!this.moving || this.reported >= pressed || this.followed) return;
+            if (here && this.renderer === 'worker') { const {lng, lat, zoom, bearing, pitch, roll, padding} = this.tr; this.post({type: 'jump', center: [lng, lat], zoom, bearing, pitch, roll, padding}); this.jumped = this.seq; }
+            this.axesEnded = this.silenced = this.seq; this.halt();
+        };
         const startPan = () => { const pan = firstPan; firstPan = undefined; if (!panOff && !this.removed) pan?.(); };
         /** Fires `dragstart`. As in MapLibre GL JS, `movestart` comes before it, and the camera moves (`move`) before `drag`: see `dragMove`. */
         const startDrag = (e: PointerEvent) => {
+            // (The press of another button, before that of the left one, has stopped nothing.)
+            if (!pressed) stopAtPress();
             endStopped();
             this.startsDrag = true;
             try {
@@ -3657,11 +3666,11 @@ export class Map {
             menu = undefined; noMenu = false;
             if (pointers.size === 1) { touches = {two: false, t: now}; pressAt = p; strayed = false; panOff = null; }
             else touches.two = true;
-            rotating = e.button === 2 || (e.ctrlKey && this.dragRotate.isEnabled()); // as in MapLibre GL JS, Ctrl + drag pans when rotation is off
+            rotating = e.button === 2 || (!e.button && e.ctrlKey && this.dragRotate.isEnabled()); // as in MapLibre GL JS, Ctrl + drag pans when rotation is off
             turnOff = !this.dragRotate.isEnabled();
             ctrlRight = e.button === 2 && e.ctrlKey; // MapLibre GL JS: the rotate handler skips this drag, so it only tilts (#3882), or rolls and tilts with `rollEnabled`
             rolls = this.rollEnabled && ctrlRight; // MapLibre GL JS `rollEnabled`: Ctrl and the right button roll (and tilt) the map
-            moved = 0; samples = []; pinch = null; this.held = null; this.turned = 0;
+            moved = pressed = 0; pinch = null; this.held = null; this.turned = 0;
             taken &&= pointers.size > 1;
             if (pointerEvent('start', e)) inert = taken = true;
             if (inert) return;
@@ -3675,12 +3684,14 @@ export class Map {
             }
             flushPan();
             // (As in MapLibre GL JS, a press does not end a wheel zoom, #4274, and a press that can turn the map stops an ease only once it turns, #6061.)
-            if (!rotating || pointers.size > 1) stopAtPress();
-            // (It stops a fling that has not started, and ends the movement here, as no report of the engine would.)
-            else if (this.awaitingInertia) { stopAtPress(); endStopped(); }
+            // (Nor does a press that moves nothing: with another button, such as the middle one (#6075), or while `dragPan` is off (#6076). A fling that has not started goes on too: it needs its samples.)
+            const idle = !rotating && (e.button > 0 || e.pointerType === 'mouse' && !this.dragPan.isEnabled());
+            if (!idle) samples = [];
+            // (A press that stops a fling which has not started ends the movement here, as no report of the engine would.)
+            if (pointers.size > 1 || !idle && (!rotating || this.awaitingInertia)) { stopAtPress(); if (this.awaitingInertia) endStopped(true); }
             if (pointers.size === 1) {
                 // (As in MapLibre, a mouse button that is down makes `dragPan` active before the pointer moves.)
-                this.dragPan.active = e.pointerType === 'mouse' && !rotating && this.dragPan.isEnabled();
+                this.dragPan.active = e.pointerType === 'mouse' && !rotating && !idle;
                 noMenu = this.dragPan.active && !e.ctrlKey;
                 // A second tap landing soon after and near the first starts a double-tap (or tap-and-drag zoom).
                 tapDrag = e.pointerType === 'touch' && secondTap(p, now) ? {x: p.x, y: p.y, zoomed: false} : null;
@@ -3700,6 +3711,8 @@ export class Map {
             // A mouse button released where we could not see it (outside the window, over a native dialog) leaves a
             // pointer we still think is down. No buttons pressed means the drag is over.
             if (e.pointerType === 'mouse' && e.buttons === 0 && pointers.has(e.pointerId)) up(e);
+            // (The left button lifts while another one is down: the browser sends this move and no `pointerup`. As in MapLibre GL JS, the drag ends here. The pointer stays and moves nothing, #6075.)
+            else if (e.pointerType === 'mouse' && this.dragging && !rotating && !(e.buttons & 1)) { up(e); pointers.set(e.pointerId, pos(e)); inert = true; pressed = 0; }
             const p = pos(e), prev = pointers.get(e.pointerId);
             if (!prev) {
                 mouseEvent('mousemove', e);
@@ -3838,7 +3851,7 @@ export class Map {
                     pinchFrame ||= requestAnimationFrame(() => { pinchFrame = 0; list.push({t: performance.now(), x: pinchZ, y: pinchB}); });
                 }
             } else if (rotating) { if (turnOff || !strayed && e.pointerType !== 'touch') return; if (!this.turned) { stopAtPress(); aim = {b: this.tr.bearing, p: this.tr.pitch}; } endStopped(); if (!this.removed) { const from = this.dragRotate.active ? prev : pressAt, dy = p.y - from.y; this.dragRotate.active = noMenu = true; const b = ctrlRight ? 0 : turn(from, p), t = performance.now(); aim = {b: aim.b + b, p: Math.max(this.tr.minPitch, Math.min(this.tr.maxPitch, aim.p - dy * 0.5))}; addTurnSample(samples, {t, x: aim.b, y: aim.p}); postTurn({type: 'rotate', delta: b, pitch: -dy * 0.5, ...rolls && {roll: (p.x - from.x) * (p.y < this.tr.cy ? -.3 : .3)}}); } } // right- or ctrl-drag: turn and tilt (of a mouse from 3 px, where the first step has the whole way from the press, as in MapLibre GL JS, #6042)
-            else if (moved > 3 && pointers.size === 1 && !panOff && this.dragPan.isEnabled() && !(e.pointerType === 'touch' && this.gated && (solo(e), true))) {
+            else if (moved > 3 && pointers.size === 1 && (e.pointerType !== 'mouse' || e.buttons & 1 && (dx || dy)) && !panOff && this.dragPan.isEnabled() && !(e.pointerType === 'touch' && this.gated && (solo(e), true))) {
                 const pan = () => {
                     if (!this.dragging) startDrag(e);
                     this.dragging = this.dragged = this.dragPan.active = noMenu = true;
@@ -3933,6 +3946,11 @@ export class Map {
             // (The pan of the moves of this frame comes before the end of the drag, as in MapLibre GL JS.)
             endPan();
             flushPan();
+            // (A quick click: the ease that its press stopped ends before `mouseup` and `click`, as in MapLibre GL JS, #6077. An ease that began after the press goes on.
+            // One with a new padding or `centerElevation` (see `goOn`) ends at the report of the engine, which puts the camera at their end.)
+            const eased = this.eased?.c as {seq?: number} | undefined;
+            if (!this.dragging && !(eased && (eased.seq! > pressed || 'elevation' in eased))) endStopped(true);
+            if (this.removed) return;
             // With the worker renderer the camera of the page is a frame or two behind the drag, and with the main renderer
             // it lacks the moves of this frame, which the engine reports in its next frame (WebKit gives a move and the
             // release in one frame, #3010). At `dragend` it is where the last move put the map, as in MapLibre GL JS, and
