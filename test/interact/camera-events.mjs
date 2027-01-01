@@ -230,6 +230,79 @@ export default async function cameraEvents({page, mode}) {
                 turn: 'mouseup', 'turn on Windows': 'mouseup', 'key after a turn': at(150), 'click after a turn': 'mouseup ' + at(200), taken: 'mouseup', 'taken on Windows': 'mouseup', 'long press': at(200), prevented: true};
             check(`[${mode}] ${entry}: contextmenu comes once after mouseup, and not for a press that turns the map (#6043)`, JSON.stringify(r) === JSON.stringify(want), JSON.stringify(r));
         }
+        // A drag on the globe changes the zoom with the latitude, so that the globe keeps its size. As in MapLibre GL JS, the compat entry fires only the
+        // events of the drag and of the move (#6060). The main API tells the page of the zoom. (Real mouse input, and a pause before the release, so that
+        // the drag has no inertia.)
+        {
+            const open = (lib, globe) => page.evaluate(async ([lib, renderer, globe]) => {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:400px;z-index:99'}));
+                const view = {center: [10, 30], zoom: 2.5}, style = {version: 8, ...globe && {projection: {type: 'globe'}}, sources: {}, layers: [{id: 'bg', type: 'background'}]}, log = [];
+                let m, on, place;
+                if (lib === 'main API') {
+                    m = (await import('/dist/map-jr-gl.js')).createMap(el, {style, renderer, attribution: false, initialView: view});
+                    on = (t, f) => m.listen(t, f); place = () => { const v = m.state.get().view; return [v.center[1], v.zoom]; };
+                } else {
+                    const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
+                    if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+                    m = new mod.Map({container: el, renderer, attributionControl: false, style, ...view});
+                    on = (t, f) => m.on(t, f); place = () => [m.getCenter().lat, m.getZoom()];
+                }
+                await new Promise(r => { on('idle', r); });
+                for (const t of ['movestart', 'moveend', 'zoomstart', 'zoom', 'zoomend', 'dragstart', 'dragend']) on(t, () => { if (log.at(-1) !== t) log.push(t); });
+                window.dragLog = {log, place, on, stopMap: () => m.stop(), repaint: () => m.triggerRepaint(), end: () => { if (m.remove) m.remove(); else m.destroy(); el.remove(); return [...place.at ?? [], log.join(' ')]; }};
+            }, [lib, mode, globe]);
+            const logged = type => page.waitForFunction(t => window.dragLog.log.includes(t), type, {timeout: 8000, polling: 20}).then(() => true, () => false);
+            const pull = async () => { await page.mouse.move(200, 150); await page.mouse.down(); for (let i = 1; i <= 10; i++) { await page.mouse.move(200, 150 + 8 * i); await page.waitForTimeout(16); } return logged('dragstart'); };
+            const drop = async () => {
+                await page.waitForTimeout(300); await page.mouse.up(); await logged('moveend'); await page.waitForTimeout(150);
+                return page.evaluate(() => { const d = window.dragLog; d.place.at = d.place().map(v => v.toFixed(2)); return d.end(); });
+            };
+            const turned = async lib => { await open(lib, true); await pull(); return drop(); };
+            const ours = await turned('ours'), ml = await turned('ml'), api = await turned('main API');
+            check(`[${mode}] a drag on the globe to another latitude fires no zoom events, as in MapLibre GL JS, and the main API fires them (#6060)`,
+                ours + '' === ml + '' && ml[2] === 'movestart dragstart dragend moveend' && ml[1] < 2.45 && api[1] === ml[1] && /zoomstart zoom .*zoomend/.test(api[2]), JSON.stringify({ours, ml, api}));
+            // A drag that stays down after its wheel zoom keeps the `idle` that the map waited with, and `stop()` in that `zoomend` ends the movement (#6044).
+            // For the `idle` check, the wait of 200 ms is made longer and a repaint during it gives the `idle` that the map holds.
+            const held = async (lib, stop) => {
+                await open(lib, false);
+                await page.evaluate(stop => { const {log, on, stopMap} = window.dragLog; on('idle', () => log.push('idle')); if (stop) on('zoomend', stopMap); }, stop);
+                await pull();
+                if (!stop) await page.evaluate(() => { const set = window.setTimeout; window.setTimeout = (f, ms, ...a) => set(f, ms === 200 ? 2000 : ms, ...a); window.restoreTimeout = () => { window.setTimeout = set; }; });
+                await page.mouse.wheel(0, -200);
+                if (!stop) { await page.waitForTimeout(1300); await page.evaluate(() => window.dragLog.repaint()); }
+                await logged('zoomend');
+                await page.evaluate(() => window.restoreTimeout?.());
+                await page.waitForTimeout(500);
+                await page.mouse.up();
+                if (!stop) await page.waitForFunction(() => { const {log} = window.dragLog, i = log.indexOf('moveend'); return i >= 0 && log.indexOf('idle', i) > 0; }, null, {timeout: 4000, polling: 50}).catch(() => {});
+                else await page.waitForTimeout(800);
+                return page.evaluate(() => window.dragLog.end().at(-1).replace(/ zoom\b/g, ''));
+            };
+            const rests = await held('ours', false), stopped = await held('ours', true), stoppedMl = await held('ml', true);
+            check(`[${mode}] an idle follows the moveend of a drag whose wheel zoom ended while the button was down (#6044)`, /zoomend .*moveend.* idle/.test(rests), rests);
+            check(`[${mode}] stop() in the zoomend of a wheel zoom during a drag fires one moveend, as in MapLibre GL JS (#6044)`,
+                [stopped, stoppedMl].every(r => r.split('moveend').length === 2 && /zoomend .*dragend .*moveend/.test(r)), JSON.stringify({stopped, stoppedMl}));
+            // A wheel zoom that a drag begins in, or that begins in a drag, ends during the drag, as in MapLibre GL JS (#6044). `moving`: the drag begins while the
+            // zoom moves. `arrived`: it begins after the zoom reached its end, and before `zoomend`. (A loaded machine can be too late for that: then again.)
+            for (const globe of [false, true]) for (const when of ['moving', 'arrived', 'in the drag']) {
+                const wheeled = async lib => {
+                    for (let i = 0; ; i++) {
+                        await open(lib, globe);
+                        if (when === 'in the drag') await pull(); else await page.mouse.move(200, 150);
+                        await page.mouse.wheel(0, -200);
+                        await logged('zoom');
+                        if (when === 'arrived') await page.evaluate(async () => { const zoom = () => window.dragLog.place()[1]; for (let z, n = 0; n < 3; n = z === (z = zoom()) ? n + 1 : 0) await new Promise(requestAnimationFrame); });
+                        if (when !== 'in the drag') await pull();
+                        await logged('zoomend');
+                        const r = (await drop())[2].replace(/ zoom\b/g, '');
+                        if (i === 7 || r.indexOf('dragstart') < r.indexOf('zoomend')) return r;
+                    }
+                };
+                const ours = await wheeled('ours'), ml = await wheeled('ml');
+                check(`[${mode}] a wheel zoom ends during a drag${globe ? ' on the globe' : ''} (${when}), as in MapLibre GL JS (#6044)`,
+                    ours === ml && ml === (when === 'in the drag' ? 'movestart dragstart zoomstart' : 'movestart zoomstart dragstart') + ' zoomend dragend moveend', JSON.stringify({ours, ml}));
+            }
+        }
         // During a gesture, stop() ends the gesture, and jumpTo() or a second easeTo() ends the ease that runs, as in MapLibre
         // GL JS (#2529). A pinch fires drag events only when its center moves, and the end of an ease during it does not end
         // its zoom (#2530). Each case ends with the map at rest and `idle`. (The gesture is held by real input: a mouse, and

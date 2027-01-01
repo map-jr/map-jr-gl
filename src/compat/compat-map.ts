@@ -14,7 +14,7 @@ import {defaults as loadDefaults} from '../page/loader.ts';
 import {absolute, baseOf, before, fromPage, LAYER_TYPES} from '../style/resolve.ts';
 import type {SpriteInput} from '../page/host.ts';
 import {coverTiles, levelsVary, lodZoom} from '../geo/tile-cover.ts';
-import {Transform, demLevel, clamp, MIN_TILE_SIZE, sides, toLngLat, globenessAt, TILE_SIZE, FOV, EARTH_CIRCUMFERENCE, type LngLatLike} from '../geo/geo.ts';
+import {Transform, demLevel, clamp, MIN_TILE_SIZE, sides, toLngLat, globenessAt, keepSize, TILE_SIZE, FOV, EARTH_CIRCUMFERENCE, type LngLatLike} from '../geo/geo.ts';
 import {LngLat, LngLatBounds, lngLat, type LngLatBoundsInput} from '../geo/lnglat.ts';
 import {followClock, isTimeFrozen, now} from './clock.ts';
 import type {ScrollZoomHandler, TouchZoomRotateHandler, SetClusterOptions, AddLayerObject, CustomLayerInterface, StyleImageInterface, GeoJSONFeature, MapGeoJSONFeature, MapEventType, MapLayerEventType, Source, MapOptions, EaseToOptions, PreloadOption, AnimationOptions, StyleSwapOptions, FitBoundsOptions, QuerySourceFeatureOptions, FeatureIdentifier, StyleSpecification, Subscription} from './compat-types.ts';
@@ -691,17 +691,28 @@ export class Map extends CoreMap {
     /** The wait for the end of a wheel zoom, and the `idle` of the engine that came during it. */
     declare private wheelRest?: ReturnType<typeof setTimeout>;
     declare private idleHeld?: EngineEvent;
+    /**
+     * As in MapLibre GL JS, a drag on the globe fires no events of the zoom, which changes with the latitude so that the globe keeps its
+     * size (#6060). A wheel or a pinch during the drag changes that size too. (At `maxZoom` a drag to the equator makes the globe smaller.)
+     */
+    protected override zoomed(e: {lat: number; zoom: number; moving?: boolean}, was: {lat: number; zoom: number}) {
+        const {tr} = this;
+        if (!this.forMapLibre || !tr.globeness || !this.dragging && (!this.awaitingInertia || e.moving)) return super.zoomed(e, was);
+        const by = e.zoom - was.zoom - keepSize(tr.scaleLat(was.lat), tr.scaleLat(e.lat));
+        return by > 1e-9 || by < -1e-9 && e.zoom < tr.maxZoom;
+    }
     /** As in MapLibre GL JS, a wheel zoom ends 200 ms after its last frame, and an event before that goes on with it (#5064). */
     protected override rested() { if (this.scrollZoom.isActive()) this.endWheel(200); else this.halt(); }
     private endWheel(ms: number) {
         clearTimeout(this.wheelRest);
         this.wheelRest = setTimeout(() => {
             this.wheelRest = undefined;
-            // (A drag that began meanwhile goes on with the movement and ends it.)
-            if (this.removed || this.dragging) return;
+            if (this.removed) return;
             const idle = this.idleHeld;
+            this.idleHeld = undefined;
             this.scrollZoom.active = false;
-            this.halt();
+            // (A drag that began meanwhile goes on with the movement and ends it. The zoom ends here, and `stop()` in `zoomend` gives a `moveend`, #6044.)
+            if (this.dragging) this.reporting(() => { this.report = {}; this.endAxes(); }); else this.halt();
             if (idle && !this.removed) this.onEngineEvent(idle);
         }, ms);
     }
@@ -1467,6 +1478,8 @@ export class Map extends CoreMap {
     private hushedAt?: number[];
     protected override loud(e: Extract<EngineEvent, {type: 'camera'}>) {
         if (e.moving) { clearTimeout(this.wheelRest); this.wheelRest = undefined; }
+        // (The wheel has reached its zoom during a drag, which does not rest.)
+        else if (this.dragging && this.zooming && !this.wheelRest && !this.wheels.length && this.scrollZoom.isActive()) this.endWheel(200);
         // (The report of a limit of the camera, such as setMaxBounds, moves the map at rest.)
         this.ofMovement = e.moving || this.isMoving();
         if (!super.loud(e)) return false;
@@ -1508,7 +1521,9 @@ export class Map extends CoreMap {
     declare private report?: {of?: Ease; left?: boolean[]; /** `stop()` ended the gesture in a listener of its own events, and not of an ease: its `moveend` comes after the listeners, as in MapLibre GL JS (#5922). */ ended?: boolean};
     /** An ease that a listener of the queue started. The engine gets it after the queue, unless another call has replaced it: the camera does not move before (#5747). */
     declare private unsent?: Extract<Command, {type: 'ease'}>;
-    protected override onEngineEvent(e: EngineEvent) { const {report} = this; try { super.onEngineEvent(e); } finally { const ended = this.report?.ended; this.report = report; if (ended && !this.removed) this.fire('moveend'); } }
+    protected override onEngineEvent(e: EngineEvent) { this.reporting(() => super.onEngineEvent(e)); }
+    /** Runs `f`, which fires the events of a report: the `moveend` of a `stop()` in them comes after them. */
+    private reporting(f: () => void) { const {report} = this; try { f(); } finally { const ended = this.report?.ended; this.report = report; if (ended && !this.removed) this.fire('moveend'); } }
     /** As in MapLibre GL JS, a side that `padding` leaves out keeps its value (#5483). In the main API, the padding of the description is the whole padding. */
     private padded<T extends {padding?: PaddingInput}>(o: T): T {
         const p = o.padding as PaddingInput | null | undefined, all = this.getPadding();
