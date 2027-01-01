@@ -471,6 +471,8 @@ function underIcon(this: any, L: CompiledLayer, q: FoundFeature, box: number[], 
         const [x, y] = tr.project(lng, lat);
         // (On a tilted map or the globe a near icon is larger and a far icon is smaller, as it is drawn.)
         const depth = tr.pitch || tr.globeness ? tr.projectTile({z: 0, x: 0, y: 0, w: 0, key: ''}, tr.proj.x(lng, lat) * EXTENT, tr.proj.y(lng, lat) * EXTENT)[2] : 0;
+        // (`iconMove` takes the `icon-translate` of this layer, so the icon is found where it is drawn. MapLibre GL JS takes that of the
+        // lowest layer with the same layout, and finds the icon of another layer beside its picture: our result stays, #5712.)
         const pitch = L.p.textPitch.eval(z, f), align = L.p.textAlign.eval(z, f);
         if (pitch === 'map' || pitch !== 'viewport' && align === 'map') {
             const [x0, y0, x1, y1] = groundIconBox.call(this, L, f, image.width / image.pixelRatio, image.height / image.pixelRatio, turn, tr.proj.x(lng, lat), tr.proj.y(lng, lat), depth, align === 'map'), [mx, my] = this.iconMove(L, tr.proj.x(lng, lat), tr.proj.y(lng, lat), x, y);
