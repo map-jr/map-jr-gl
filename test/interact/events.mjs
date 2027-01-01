@@ -554,6 +554,8 @@ export default async function events({page, mode, workerCan}) {
             };
             const moves = async (from, to) => { for (let x = from; x <= to; x += 10) { send('move', x); await wait(16); } await wait(200); };
             send('down', 200); await moves(210, 250);
+            // (50 px turn the map by 40 degrees. The report of the last move can come late from the worker, #6108.)
+            for (let i = 0; i < 500 && Math.abs(m.getBearing() - 40) > 0.01; i++) await wait(20);
             const turned = m.getBearing();
             m.dragRotate.disable();
             await moves(260, 280);
