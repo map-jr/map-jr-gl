@@ -9589,7 +9589,7 @@ for (const renderer of renderers) {
             f.remove();
             return name;
         });
-        await page.emulateMedia({reducedMotion: null});
+        await page.emulateMedia({reducedMotion: 'no-preference'});
         check(`[${renderer}] a picture of the control styles() does not fade in with prefers-reduced-motion`, stillFade === 'none', stillFade);
         // preview.style of styles() changes the style of the pictures only, and the pictures apply map-jr:first-view unless preview.firstView is false (#1507).
         const pictureOnly = await page.evaluate(async renderer => {
