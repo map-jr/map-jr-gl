@@ -373,6 +373,41 @@ export default async function labelQueries({page, mode, workerCan}) {
         }
         check('[main] compat: an image inside text beside a font-scale of 0.5, 1 and 2 is at the height of MapLibre GL JS, at a point and along a line, in both renderers (#5945)',
             ['main', 'worker'].every(r => scaledImages[r].every((a, i) => { const b = scaledImages.ml[i]; return a.n > 400 && b.n > 400 && Math.abs(a.y - b.y) < 1; })), JSON.stringify(scaledImages));
+        // Text with a font-scale of 0.5, 1 and 2 (the rows) at a line height of 1, 1.2 and 1.8 (the columns) is at the height of MapLibre GL JS, at a
+        // point (the upper half) and along a line (the lower one). `y` is the middle of the ink of each label, in pixels (#6007).
+        const scaledText = {};
+        for (const [lib, renderer] of [['ml'], ['ours', 'main'], ['ours', 'worker']]) {
+            await page.evaluate(async ([lib, renderer]) => {
+                const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
+                if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:600px;z-index:10'}));
+                // (At zoom 4 the world is 8192 px wide, and the middle of the map is at 0, 0.)
+                const at = (x, y) => [(x - 150) / 8192 * 360, Math.atan(Math.sinh((300 - y) / 8192 * 2 * Math.PI)) * 180 / Math.PI];
+                const features = Array.from({length: 18}, (_, k) => {
+                    const x = k % 3 * 100 + 50, y = Math.floor(k / 3) * 100 + 50;
+                    return {type: 'Feature', properties: {s: [0.5, 1, 2][Math.floor(k / 3) % 3], k}, geometry: k < 9 ? {type: 'Point', coordinates: at(x, y)} : {type: 'LineString', coordinates: [at(x - 45, y), at(x + 45, y)]}};
+                });
+                const layers = [1, 1.2, 1.8].flatMap((height, i) => ['point', 'line-center'].map((placement, j) => ({id: `${placement} ${height}`, type: 'symbol', source: 'l', filter: ['all', ['==', ['%', ['get', 'k'], 3], i], [j ? '>=' : '<', ['get', 'k'], 9]],
+                    layout: {'symbol-placement': placement, 'text-size': 24, 'text-line-height': height, 'text-allow-overlap': true, 'text-font': ['Open Sans Semibold,Arial Unicode MS Bold'], 'text-field': ['format', 'A', {'font-scale': ['get', 's']}]}})));
+                const m = new mod.Map({container: el, ...renderer && {renderer}, center: [0, 0], zoom: 4, attributionControl: false, fadeDuration: 0, pixelRatio: 1, style: {version: 8, glyphs: location.origin + '/test-glyphs-2942/{fontstack}/{range}.pbf',
+                    sources: {l: {type: 'geojson', data: {type: 'FeatureCollection', features}}}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, ...layers]}});
+                await new Promise((r, no) => { m.once('idle', r); setTimeout(() => no(new Error(`no idle of ${lib} in 30 s`)), 30000); });
+                window.textMap = m;
+            }, [lib, renderer]);
+            const png = (await page.screenshot({clip: {x: 0, y: 0, width: 300, height: 600}})).toString('base64');
+            scaledText[renderer ?? lib] = await page.evaluate(async png => {
+                window.textMap.getContainer().remove(); window.textMap.remove(); delete window.textMap;
+                const c = Object.assign(document.createElement('canvas'), {width: 300, height: 600}).getContext('2d', {willReadFrequently: true});
+                c.drawImage(await createImageBitmap(await (await fetch('data:image/png;base64,' + png)).blob()), 0, 0);
+                return Array.from({length: 18}, (_, k) => {
+                    let y = 0, n = 0;
+                    c.getImageData(k % 3 * 100, Math.floor(k / 3) * 100, 100, 100).data.forEach((v, i) => { if (i % 4 === 0) { const ink = (255 - v) / 255; y += ink * Math.floor(i / 400); n += ink; } });
+                    return {y: Math.round(y / n * 10) / 10, n: Math.round(n)};
+                });
+            }, png);
+        }
+        check('[main] compat: text with a font-scale of 0.5, 1 and 2 is at the height of MapLibre GL JS at a line height of 1, 1.2 and 1.8, at a point and along a line, in both renderers (#6007)',
+            ['main', 'worker'].every(r => scaledText[r].every((a, i) => { const b = scaledText.ml[i]; return a.n > 20 && b.n > 20 && Math.abs(a.y - b.y) < 1; })), JSON.stringify(scaledText));
         // The collision box of a size that depends on the zoom has the size at the zoom of the tile plus 1, as in MapLibre GL JS
         // (#5464). Each row has two symbols, half a pixel farther apart than in the row before: `at` is the number of the first
         // row that shows both. The labels are queried with their icons, on the ground and with a property in the size too.
