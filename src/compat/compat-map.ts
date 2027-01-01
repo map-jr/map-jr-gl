@@ -2,7 +2,7 @@
 // These methods are here, and not in the core, because the main entry does not need them: other names for a camera
 // change, values that are fixed in this library, methods that only frameworks for MapLibre GL JS read, and query
 // results that are arrays and promises at the same time.
-import {Map as CoreMap, canvasPixels, plain, type CameraInput, type PointLike, type RenderedFeature, type RenderedQueryOptions, type PaddingInput, type ImageOptions, type FlyOptions} from '../page/map.ts';
+import {Map as CoreMap, canvasPixels, plain, reduced, type CameraInput, type PointLike, type RenderedFeature, type RenderedQueryOptions, type PaddingInput, type ImageOptions, type FlyOptions} from '../page/map.ts';
 import type {QueriedFeature} from '../tiles/query.ts';
 import type {Command, EngineEvent} from '../engine/engine.ts';
 import {GPUInitializationError} from './gpu-error.ts';
@@ -1400,7 +1400,9 @@ export class Map extends CoreMap {
         if (this.forMapLibre && (some || (o.center ?? o.zoom ?? o.bearing ?? o.pitch ?? o.roll ?? padding) != null && view !== this.view())) this.cameraChanged = true;
         // (Here, before the events: a camera call of a listener is not the camera that the style made. It keeps no wheel zoom either.)
         if (this.ofStyle) { this.place(this.ofStyle[0]); this.ofStyle = undefined; }
-        const now = this.hushedAt = pose(this.tr), axes = (Object.keys(MOVES) as (keyof typeof MOVES)[]).filter((_, i) => was[i + 2] !== now[i + 2]);
+        const now = this.hushedAt = pose(this.tr), flies = (o as {flies?: boolean}).flies && Math.hypot(now[0] - was[0], now[1] - was[1]) > 1e-9;
+        // (As in MapLibre GL JS, a flight to another center counts as a zoom, also with no duration, #5882.)
+        const axes = (Object.keys(MOVES) as (keyof typeof MOVES)[]).filter((_, i) => !i && flies || was[i + 2] !== now[i + 2]);
         // (A later report compares its camera with the camera of the jump, which the page has.)
         this.hushed = this.jumped; this.seen = undefined;
         if (ease) {
@@ -1699,7 +1701,7 @@ export class Map extends CoreMap {
     protected override fireResize = true;
     flyTo(o: EaseToOptions & FlyOptions, eventData?: EventData) {
         this.preloading(o, 'flyTo');
-        return this.interrupting({}, () => this.camera(eventData, () => super.flyTo(this.snapped(this.anchored(o)))));
+        return this.interrupting({}, () => this.camera(eventData, () => super.flyTo({...this.snapped(this.anchored(o)), flies: !reduced(o)} as EaseToOptions)));
     }
     protected override observed(first: boolean) {
         // As in MapLibre GL JS, the first call of the observer is for the size that the map has, and does nothing.

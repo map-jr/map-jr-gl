@@ -4260,7 +4260,7 @@ function paddingOf(p: PaddingInput): [number, number, number, number] {
 }
 
 /** Whether the user asked the system for less motion and the options `o` do not say that the animation is essential. */
-const reduced = (o: object) => !(o as {essential?: boolean}).essential && matchMedia('(prefers-reduced-motion: reduce)').matches;
+export const reduced = (o: object) => !(o as {essential?: boolean}).essential && matchMedia('(prefers-reduced-motion: reduce)').matches;
 /** The largest number of variants of one SVG template that a map draws. The values come from data, and the texture of the images has a fixed size. */
 const MAX_VARIANTS = 1000;
 /** Whether an image is given as the text of an SVG document (and not as a URL). */

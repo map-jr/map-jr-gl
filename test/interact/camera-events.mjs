@@ -877,6 +877,34 @@ export default async function cameraEvents({page, mode}) {
     const jumpOurs = await jumpEvents('ours'), jumpMl = await jumpEvents('ml');
     check(`[${mode}] maplibre-compat: jumpTo, setZoom and easeTo with duration 0 fire their events during the call, once and in the order of MapLibre GL JS, also during an easeTo (#2340)`,
         jumpOurs.includes('moveend:a |a') && jumpOurs === jumpMl, JSON.stringify({ours: jumpOurs, ml: jumpMl}));
+    // #5882: as in MapLibre GL JS, a flight with no duration to another center fires the events of the zoom, also at the same zoom. One to the same
+    // center does not, and neither does one that reduced motion turns into an `easeTo`.
+    const flights = async lib => {
+        const fly = (reduced, globe) => page.evaluate(async ([lib, renderer, reduced, globe]) => {
+            const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
+            if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:300px;height:200px'}));
+            const m = new mod.Map({container: el, renderer, center: [0, 0], zoom: 4, attributionControl: false, style: {version: 8, ...globe && {projection: {type: 'globe'}}, sources: {}, layers: [{id: 'bg', type: 'background'}]}});
+            await new Promise(r => m.once('load', r));
+            const out = {}, log = [], center = [5, 5];
+            for (const a of ['move', 'zoom', 'rotate', 'pitch']) for (const s of ['start', '', 'end']) m.on(a + s, () => log.push(a + s));
+            const cases = reduced ? {'reduced motion': {center, duration: 0}, essential: {center, duration: 0, essential: true}}
+                : {center: {center, zoom: 4, duration: 0}, animate: {center, animate: false}, turn: {center, bearing: 20, duration: 0}, 'same center': {center: [0, 0], zoom: 4, duration: 0}, bearing: {bearing: 20, duration: 0}, zoom: {zoom: 5, duration: 0}};
+            for (const [name, o] of Object.entries(cases)) {
+                m.jumpTo({center: [0, 0], zoom: 4, bearing: 0}); log.length = 0;
+                m.flyTo(o); log.push('|'); await new Promise(r => setTimeout(r, 150));
+                out[name + (globe ? ' on the globe' : '')] = log.join(' ');
+            }
+            m.remove(); el.remove();
+            return out;
+        }, [lib, mode, reduced, globe]);
+        const out = {...await fly(false, false), ...await fly(false, true)};
+        await page.emulateMedia({reducedMotion: 'reduce'});
+        try { return {...out, ...await fly(true, false)}; } finally { await page.emulateMedia({reducedMotion: null}); }
+    };
+    const flightsOurs = await flights('ours'), flightsMl = await flights('ml');
+    check(`[${mode}] maplibre-compat: flyTo with no duration to another center fires the events of the zoom, as in MapLibre GL JS (#5882)`,
+        JSON.stringify(flightsOurs) === JSON.stringify(flightsMl) && flightsMl.center === 'movestart zoomstart move zoom zoomend moveend |' && flightsMl['reduced motion'] === 'movestart move moveend |', JSON.stringify({ours: flightsOurs, ml: flightsMl}));
     // #1708: setRoll, the option roll of jumpTo and easeTo and the root `roll` of the style turn the camera as in MapLibre
     // GL JS (served at /ml/): the same events, getRoll, the same project and unproject at a pitch, and the end of an ease.
     const rollOf = lib => page.evaluate(async ([lib, mode]) => {
