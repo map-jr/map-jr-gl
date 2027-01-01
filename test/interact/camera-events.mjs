@@ -393,6 +393,23 @@ export default async function cameraEvents({page, mode}) {
                 check(`[${mode}] a drag ${first === 'left' ? `with the ${other} button pressed during it` : `begun while the ${first} button is down`} ends when the left button lifts, as in MapLibre GL JS (#6075)`,
                     rest(ml) && [ours, api].every(r => rest(r) && r[0].at === ml[0].at), JSON.stringify({ours, ml, api}));
             }
+            // A turn with the right button ends when another button is pressed during it and the two are released in either order (#6083). The browser sends a
+            // move of no length for the other button.
+            for (const first of ['left', 'right']) {
+                const turned = async lib => {
+                    await open(lib, false); await page.mouse.move(150, 150);
+                    await page.evaluate(() => { const d = window.dragLog; d.on('idle', () => d.log.push('idle')); });
+                    const move = async from => { for (let v = from; v < from + 80; v += 20) { await page.mouse.move(150 + v, 150 + v / 4); await page.waitForTimeout(16); } };
+                    await page.mouse.down({button: 'right'}); await page.mouse.down();
+                    await move(20); await page.mouse.up({button: first});
+                    await move(100); await page.mouse.up({button: first === 'left' ? 'right' : 'left'});
+                    const rests = await page.waitForFunction(() => { const {log, m} = window.dragLog; return log.includes('moveend') && log.lastIndexOf('idle') > log.lastIndexOf('moveend') && !(m._map ?? m).isMoving(); }, null, {timeout: 4000, polling: 20}).then(() => true, () => false);
+                    return page.evaluate(rests => { const log = window.dragLog.end().at(-1), count = t => log.split(t).length; return {rests: rests && count('movestart') === count('moveend') && count('rotatestart') > 1 && count('rotatestart') === count('rotateend'), log}; }, rests);
+                };
+                const ours = await turned('ours'), ml = await turned('ml'), api = await turned('main API');
+                check(`[${mode}] a turn during which the left button was pressed comes to rest when the ${first} button is released first, as in MapLibre GL JS (#6083)`,
+                    [ours, ml, api].every(r => r.rests), JSON.stringify({ours, ml, api}));
+            }
             // A quick click ends an ease before `mouseup` and `click`, as in MapLibre GL JS (#6077). The page is busy before it, so the worker is a frame
             // ahead: the camera at `moveend` is the one that stays. (MapLibre GL JS reads the mouse events, and this library the pointer events.)
             const clicked = async lib => {
