@@ -1,13 +1,17 @@
 // The part `raised` of the library (src/engine/parts.ts, #5345), which loads on demand: the queries of the features that are tested on
 // the screen, where they are drawn (`sightTouches` of query-screen.ts). These are the circles and lines of a source with `heightMode`, in
 // the air, and on the globe the circles, lines and fills of each source (#5501). The engine loads it with the first query of such a map.
+// The part also has the tiles that a globe needs only for symbols in the air (`coverRaised`, #6025). The engine loads it for them with the
+// first style of a globe that has a layer with `symbol-height-offset`.
 // Its functions run as methods of the engine, as those of engine-query.ts do, and they get that module as
 // their first argument (`import` would put a second copy of its code into this part).
-import {latFromMerc, lngFromMerc, type TileID} from '../geo/geo.ts';
+import {latFromMerc, lngFromMerc, type TileID, type Transform} from '../geo/geo.ts';
+import {withRaised} from '../geo/raised-tiles.ts';
 import type {CompiledLayer, SourceInfo} from '../style/style.ts';
 import type {FoundFeature, QueriedFeature, QuerySet} from '../tiles/query.ts';
 import {bySight, inTileUnits, screenTouches, sightQuestions, sightTouches} from '../tiles/query-screen.ts';
-import type {Command} from './engine.ts';
+import type {LabelSrc} from '../tiles/tile.ts';
+import type {Command, TileState} from './engine.ts';
 
 type Queries = typeof import('./engine-query.ts');
 type Question = Extract<Command, {type: 'queryRendered'}>;
@@ -47,4 +51,30 @@ export function raised(this: any, m: Queries, src: SourceInfo, c: Question, sets
 export function liveTouches(this: any, m: Queries, L: CompiledLayer, s: QuerySet, x: number, y: number, z: number, box: number[], r: number): boolean {
     const P = this.tr.proj, lng = lngFromMerc(x), lat = latFromMerc(y);
     return screenTouches(this.tr, m, L.type, s, [[[P.x(lng, lat), P.y(lng, lat)]]], L.raised ? [z] : undefined, box, r, 0, L.raised);
+}
+
+/** The highest `symbol-height-offset` that the tiles of a layer had so far, and the `tilesVersion` when it was read. A changed layer is a new object. */
+const highest = new WeakMap<CompiledLayer, {high: number; version: number}>();
+/**
+ * `tiles`, the tiles of a source in the view `tr` of a globe, and the tiles that only its raised symbols need (see `withRaised`). A height
+ * from the data is known once a tile has it, as in MapLibre GL JS. It stays when that tile goes, so that a view that comes back asks for the tile.
+ */
+export function coverRaised(this: any, tr: Transform, source: string, tiles: TileID[], tileSize: number): TileID[] {
+    if (!tr.globeness || tr.flat) return tiles;
+    let high = 0;
+    for (const L of this.layers as CompiledLayer[]) {
+        const h = L.type === 'symbol' && L.source === source && L.visible && tr.zoom >= L.minzoom && tr.zoom < L.maxzoom && L.p.lift;
+        if (!h) continue;
+        if (!h.dd) high = Math.max(high, +h.eval(tr.zoom) || 0);
+        if (!h.dd && !h.zoom) continue;
+        let seen = highest.get(L);
+        if (!seen) highest.set(L, seen = {high: 0, version: -1});
+        if (seen.version !== this.tilesVersion) {
+            seen.version = this.tilesVersion;
+            for (const [key, t] of this.tiles as Map<string, TileState>) if (key.startsWith(source + '|')) for (const l of (t.gl?.labels[L.id] ?? []) as LabelSrc[]) if (l.lift! > seen.high) seen.high = l.lift!;
+        }
+        high = Math.max(high, seen.high);
+    }
+    const {minzoom, maxzoom} = this.style.sources[source];
+    return withRaised(tr, tiles, high, minzoom, maxzoom, tileSize);
 }
