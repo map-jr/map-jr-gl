@@ -379,7 +379,7 @@ export function labelBoxes(this: any, L: CompiledLayer, q: number[]) {
         };
         if (still && n) p.drawn = n.boxes;
         if (p.shaped) for (const box of (still ? p.drawn : n?.boxes) ?? p.boxes?.map(b => move(b, mine[0], p.move)) ?? []) out.push({x, y, line, text: p.src.text, of, box});
-        if (p.iconBox) out.push({x, y, line, icon: true, of, quad, box: n?.iconBox ?? move(p.iconBox, mine[1], p.icon?.tt && p.icon.move), m: [(p.tile.x + p.src.x / EXTENT) / 2 ** p.tile.z, (p.tile.y + p.src.y / EXTENT) / 2 ** p.tile.z]});
+        if (p.iconBox) out.push({x, y, line, icon: true, of, quad, box: n?.iconBox ?? move(p.iconBox, mine[1], p.icon?.tt && p.icon.move), m: p.src.lift === undefined ? [(p.tile.x + p.src.x / EXTENT) / 2 ** p.tile.z, (p.tile.y + p.src.y / EXTENT) / 2 ** p.tile.z] : undefined});
     }
     return out;
 }
@@ -448,9 +448,10 @@ const groundIcon = (L: CompiledLayer, f: Feature, z: number) => { const pitch = 
  */
 function underIcon(this: any, L: CompiledLayer, q: FoundFeature, box: number[], shown: Shown[]): boolean {
     const own = shown.filter(t => t.of === q.at), where = `layer "${L.id}"`, tr = this.tr, z = tr.zoom, g = q.geometry, f: Feature = {type: 1, id: q.id, properties: q.properties};
-    if (own.some(t => hits(t, box) && !(t.icon && !t.line && groundIcon(L, f, z)))) return true;
+    if (own.some(t => hits(t, box) && !(t.icon && !t.line && t.m && groundIcon(L, f, z)))) return true;
     // (The icon of a label at a point with `text-pitch-alignment` `map` is found on the box that MapLibre GL JS projects from the ground
-    // (`groundIconBox`), which differs by a few pixels from the box that placement keeps: #2336.)
+    // (`groundIconBox`), which differs by a few pixels from the box that placement keeps: #2336. An icon that `symbol-height-offset` raises
+    // has no `m`, and is found on the box of the placement: #6070.)
     for (const t of own) if (t.icon && !t.line && t.m && groundIcon(L, f, z)) {
         const img = imageNamed.call(this, textOf(L.p.icon.eval(z, f), where, true).trim().split(VARIANT)[0]);
         // (An icon that `icon-text-fit` stretches around text is found on the box that placement made on the ground (#2505): its size is not the size of the image. #3036.)
