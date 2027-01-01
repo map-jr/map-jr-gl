@@ -700,7 +700,7 @@ void main() {
   if (c.a < -9.5) { e = 10.5 / floor(c.b / 4096.0); t = bordered(vec2(c.g, mod(c.b, 4096.0)), -10.0 - c.a, fade); c = vec4(floor(c.r / 65536.0), mod(floor(c.r / 256.0), 256.0), mod(c.r, 256.0), 255.0) / 255.0; }
   // A color alpha of -3 marks an image inside text (see iconQuads): its color holds the corner of its place in the sheet and its size (width * 4096 + height).
   // A color alpha of -4 marks an image whose quad has the border: an icon on the ground of the globe (see groundBorder),
-  // an icon that icon-text-fit stretches and a plain icon that the filter reads (see iconQuads).
+  // an icon that icon-text-fit stretches, a plain icon that the filter reads and a turned image in text along a line (see iconQuads).
   else if (c.a < -3.5) { o = bordered(c.rg, c.b, fade) * fade * fract(v_alpha) / 0.999; return; }
   // The texture coordinates stay inside the image by half a texel, as the padding of 1 px of MapLibre GL JS does, so that the filter never reads the next image.
   if (c.a < -2.5) { vec2 lo = c.rg + 0.5, size = vec2(floor(c.b / 4096.0), mod(c.b, 4096.0)); o = texture(u_img, clamp(v_uv, lo / u_tex, (lo + size - 1.0) / u_tex)) * fract(v_alpha) / 0.999; return; }
@@ -903,6 +903,8 @@ export interface TerrainTile {
     view: Transform; items: Map<string, RenderItem<GLTile>[]>;
     /** Changes whenever the picture on this tile would. */
     signature: string;
+    /** Changes when a layer in the picture does (see `groundStyle` in terrain.ts). */
+    style: number;
     /** The part of `signature` from the sources that also have labels (see `updateDrapes`): empty while none of their tiles is there. */
     labels: string;
     /** The direction of the light in the picture (a step of the map's bearing), for relief that is lit from the viewer's side. */
@@ -2541,7 +2543,7 @@ export class GLRenderer {
         this.setAll(u.u_unpack, dem.unpack);
     }
 
-    private drapes = new Map<string, {tex: WebGLTexture; size: number; signature: string; labels?: string; used: number; /** When the picture was last made. */ at?: number; light?: number; shift?: string; /** Made at half the size while the camera moved. */ rough?: boolean; /** When the grid of `loadingGrid` in it changes next (see `gridNext`). */ grid?: number}>();
+    private drapes = new Map<string, {tex: WebGLTexture; size: number; signature: string; /** The `style` of the tile that it was made with. */ style?: number; labels?: string; used: number; /** When the picture was last made. */ at?: number; light?: number; shift?: string; /** Made at half the size while the camera moved. */ rough?: boolean; /** When the grid of `loadingGrid` in it changes next (see `gridNext`). */ grid?: number}>();
     private frame = 0;
     private grid?: {vao: WebGLVertexArrayObject; count: number; /** For each skirt vertex, the grid vertex it hangs from. */ skirt: number[]};
     private meshHeights = new Map<string, {buffer: WebGLBuffer; version: number; used: number}>();
@@ -3004,14 +3006,16 @@ export class GLRenderer {
                         const ga = curve[i * 3 + 2], gcos = Math.cos(ga) * along, gsin = Math.sin(ga) * along, px = l.ground?.[i * 3 + 1] ?? -gsin, py = l.ground?.[i * 3 + 2] ?? gcos;
                         const w = g.advance * k, h = g.imageHeight! * k, y0 = ((g.dy ?? 0) - 5 - up) * k + 3 * (g.scale ?? 1) - h / 2, ox = l.x + curve[i * 3], oy = l.y + curve[i * 3 + 1];
                         // (A turned image samples only its own rectangle of the atlas, as an icon does, so that its neighbors do not bleed in at its edges.)
-                        const tint = [img.x, img.y, img.width * 4096 + img.height, -3];
+                        // (An image that is not level has a border of one transparent pixel, as a turned icon has, so that the filter fades its edges; #5938.)
+                        const turned = !!sec || Math.abs(gsin) + Math.abs(px) + Math.abs(rs) > 0.001, ex = turned ? 1 / img.width : 0, ey = turned ? 1 / img.height : 0;
+                        const tint = [img.x, img.y, img.width * 4096 + img.height, turned ? -4 : -3];
                         // (On the ground each image has the second order of the ground at its origin, as a glyph has: `Placed.second`, #4801.)
                         const fr2 = sec ? [0, 0, 0, 0, ...sec.slice(i * 6, i * 6 + 6)] : undefined;
                         // (`text-rotate` turns an image about the point about which it would turn a glyph there, as in MapLibre GL JS
                         // (`getGlyphQuads`): the middle of its advance, 1 and 3 pixels times its font-scale inside the image; #5602.)
                         const fs = g.scale ?? 1, my = y0 - 3 * fs;
                         room(60);
-                        for (const [ux, uy] of [[0, 0], [1, 0], [0, 1], [1, 0], [1, 1], [0, 1]]) {
+                        for (const [ux, uy] of [[-ex, -ey], [1 + ex, -ey], [-ex, 1 + ey], [1 + ex, -ey], [1 + ex, 1 + ey], [-ex, 1 + ey]]) {
                             const rx = fs + (ux - 0.5) * w, ry = 3 * fs + uy * h, dx = w / 2 + rx * rc - ry * rs, dy = my + rx * rs + ry * rc;
                             vertex(ox + dx * gcos + dy * px + second(fr2, 0, dx, dy), oy + dx * gsin + dy * py + second(fr2, 1, dx, dy), img.x + ux * img.width, img.y + uy * img.height, fade, tint);
                         }

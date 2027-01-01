@@ -3,10 +3,11 @@
 // site can read. The package does not publish that file ("files" of
 // package.json lists docs/*.md only).
 // Run with: pnpm status   (run `pnpm build` first; `pnpm test:render` writes the status of each render test)
-import {execSync} from 'node:child_process';
-import {existsSync, readFileSync, readdirSync, writeFileSync} from 'node:fs';
+import {execFileSync, execSync} from 'node:child_process';
+import {existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
 import {gzipSync} from 'node:zlib';
-import {compatibilityBlock, serverBlock, serverFigures, serverRow, sizesBlock, speedBlock, speedFigures, statusBlock} from './status-tables.mjs';
+import {compatibilityBlock, serverBlock, serverFigures, serverRow, sizesBlock, speedBlock, speedBrowsers, speedFigures, statusBlock, gpuSystems} from './status-tables.mjs';
 import {trackedSummary} from '../test/conformance/render-summary.mjs';
 
 const root = new URL('..', import.meta.url).pathname;
@@ -27,12 +28,29 @@ const writeStatus = figures => {
         writeFileSync(root + file, text.replace(part, () => block));
     }
 };
-// The speed: from the results of the workflow "Browsers" (the branch bench-results), which
-// measures each push next to MapLibre GL JS. The tables have the systems with a GPU only (`gpuSystems`).
+// The speed: from the results of the workflow "Browsers", which measures each push to main next to MapLibre GL JS. The
+// branch bench-results has the last run only (one commit, pushed with force), so the earlier runs are read from the
+// artifacts `results-<runner>-<browser>` of the workflow, which GitHub keeps for 90 days. `gh` must be logged in.
+// The tables have the systems with a GPU only (`gpuSystems`).
+const runners = {darwin: 'macos-latest'}, searched = 40;
 const readSpeed = () => {
-    const show = file => { try { return execSync(`git show origin/bench-results:${file}`, {cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 1e8}); } catch { return null; } };
-    try { execSync('git fetch -q origin +bench-results:refs/remotes/origin/bench-results', {cwd: root, stdio: 'ignore', timeout: 60000}); } catch { /* without a network, the results that are there are used */ }
-    return speedFigures(show);
+    const gh = path => execFileSync('gh', ['api', `repos/map-jr/map-jr-gl/actions/artifacts${path}`], {cwd: root, stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 1e8, timeout: 120000});
+    const dir = mkdtempSync(tmpdir() + '/map-jr-speed-');
+    const read = (id, file) => () => {
+        writeFileSync(`${dir}/run.zip`, gh(`/${id}/zip`));
+        // A run whose benchmark failed can have no file of that name in its artifact.
+        try { return execFileSync('unzip', ['-p', `${dir}/run.zip`, file], {encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 1e8}); } catch { return null; }
+    };
+    try {
+        const runs = {};
+        for (const os in gpuSystems) for (const browser in speedBrowsers) {
+            // The last runs of main, newest first. The limit keeps the figures recent.
+            const {artifacts} = JSON.parse(gh(`?name=results-${runners[os]}-${browser}&per_page=${searched}`));
+            runs[`${os}-${browser}.json`] = artifacts.filter(a => !a.expired && a.workflow_run?.head_branch === 'main').map(a => read(a.id, `${os}-${browser}.json`));
+        }
+        return speedFigures(runs);
+    }
+    finally { rmSync(dir, {recursive: true, force: true}); }
 };
 /** Writes the page of the user docs that is the home of the sizes and the speeds. */
 const writeSizeAndSpeed = figures => {
@@ -44,8 +62,9 @@ const writeSizeAndSpeed = figures => {
 };
 // `node scripts/status.mjs --speed` reads only the speed again, and keeps the other figures of docs/status.json.
 if (process.argv.includes('--speed')) {
-    const old = JSON.parse(readFileSync(root + 'docs/status.json', 'utf8')), speed = readSpeed();
-    if (!speed) { console.error('The branch bench-results has no figure of a system with a GPU.'); process.exit(1); }
+    const old = JSON.parse(readFileSync(root + 'docs/status.json', 'utf8'));
+    let speed;
+    try { speed = readSpeed(); } catch (e) { console.error(e.message); process.exit(1); }
     const figures = {...old, speed};
     writeFileSync(root + 'docs/status.json', JSON.stringify(figures, null, 2) + '\n');
     writeStatus(figures);
@@ -89,7 +108,8 @@ const exprPass = num(expr, /(\d+) pass/) + num(expr, /Development build: (\d+) o
 const eco = existsSync(root + 'docs/ecosystem.md') ? readFileSync(root + 'docs/ecosystem.md', 'utf8') : '';
 const ran = /\*\*(\d+) of (\d+) scenarios pass/.exec(eco), audited = /\*\*(\d+) of (\d+) packages\*\*/.exec(eco), pages = /\*\*(\d+) of (\d+) pages work/.exec(eco);
 const tests = {text: 'Tests against MapLibre GL JS', href: 'docs/development.md#tests-against-maplibre-gl-js'}, renderTests = {text: 'Render tests', href: 'docs/development.md#render-tests'};
-const speed = readSpeed();
+let speed;
+try { speed = readSpeed(); } catch (e) { console.warn(`status: ${e.message}`); }
 const jsonFile = root + 'docs/status.json', before = existsSync(jsonFile) ? JSON.parse(readFileSync(jsonFile, 'utf8')) : {};
 const figures = withServer({
     maplibre: ml,
@@ -120,7 +140,7 @@ const figures = withServer({
     mapMethods: {noEffect: num(api, /no effect: (\d+)/), internal: num(api, /not counted: (\d+)/)},
     styleProperties: {notRead: num(spec, /not read: (\d+)/), fewerExpressionInputs: num(spec, /fewer expression inputs: (\d+)/)},
     ...(render ? {renderTests: {differ: render.differ, differWontfix: render.differWontfix, differLater: render.differLater, skipped: render.skipped}} : {}),
-    // Without a network, the speed of the run before stays.
+    // Without a network or ten complete runs, the speed of docs/status.json stays.
     ...(speed ?? before.speed ? {speed: speed ?? before.speed} : {}),
 });
 writeFileSync(jsonFile, JSON.stringify(figures, null, 2) + '\n');

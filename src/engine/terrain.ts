@@ -217,8 +217,23 @@ export function groundSources(this: any, id: TileID, zt: number, stamp: string) 
     return {stamp, view, items, around, signature, labels, complete, keys, revs, version: this.tilesVersion};
 }
 
+/** The layer types that are never drawn into the pictures of the ground. */
+const ABOVE = /^(symbol|fill-extrusion|circle|heatmap)$/;
 /** Whether a layer is drawn into the pictures of the ground at their zoom. */
-const inPictures = (l: CompiledLayer, zt: number) => l.type !== 'symbol' && l.type !== 'fill-extrusion' && l.type !== 'circle' && l.type !== 'heatmap' && !l.raised && l.visible && zt >= l.minzoom && zt < l.maxzoom;
+const inPictures = (l: CompiledLayer, zt: number) => !ABOVE.test(l.type) && !l.raised && l.visible && zt >= l.minzoom && zt < l.maxzoom;
+
+/**
+ * Counts the changes of the layers in the pictures of the ground (`TerrainTile.style`). `styleVersion` also changes with a layer of
+ * another type, an image and each frame of a video, for which a map at rest must not draw all the pictures again (#6023).
+ */
+function groundStyle(this: any): number {
+    if (this.style !== this.groundOf) {
+        const now = JSON.stringify([this.style.state, this.style.layers.filter((l: {type: string}) => !ABOVE.test(l.type))]);
+        if (now !== this.groundJSON) { this.groundJSON = now; this.groundVersion++; }
+        this.groundOf = this.style;
+    }
+    return this.groundVersion;
+}
 
 /**
  * A changed paint value of a layer in the pictures of the ground applies at once, or after the delay of its transition, and
@@ -232,7 +247,7 @@ export function landPaint(this: any, now: number) {
         const {begin, to} = l.p[k];
         if (begin <= now) { l.p[k] = to; landed = true; }
     }
-    if (landed) this.styleVersion++;
+    if (landed) { this.styleVersion++; this.groundVersion++; }
 }
 
 /** Whether a layer of the ground is moved by fill-translate or line-translate at the zoom of the pictures. */
@@ -359,7 +374,7 @@ export function terrainTiles(this: any, wanted: Set<string>): TerrainTile[] {
         // Relief shading that is lit from the viewer's side turns with the map: the picture is drawn again when the
         // map has turned a dozen degrees (the renderer waits until the map is still, see updateDrapes).
         const base = fine.has(tkey) && big-- > 0 ? 2048 : 1024;
-        out.push({id, key: tkey, base, size: pictureSize(base, zt, this.dpr), matrix: tr.tileMatrix4(id), view, items, signature, labels, light: viewLit ? Math.round(tr.bearing / 12) : 0, around, shift: around.size ? shift : '', complete, dem: demUnder.call(this, id), heights: mesh.data, heightsVersion: mesh.version});
+        out.push({id, key: tkey, base, size: pictureSize(base, zt, this.dpr), matrix: tr.tileMatrix4(id), view, items, signature, style: groundStyle.call(this), labels, light: viewLit ? Math.round(tr.bearing / 12) : 0, around, shift: around.size ? shift : '', complete, dem: demUnder.call(this, id), heights: mesh.data, heightsVersion: mesh.version});
     }
     return out;
 }
@@ -494,7 +509,9 @@ export function updateDrapes(this: any, s: Scene) {
         // (Except when a tile of a source with labels has come: its labels show at once, and its fills and lines with them, #4300.)
         if (d && !t.complete && now - d.at! < 500 && !sharpen && !grid && d.labels === t.labels) { d.used = this.frame; behind = true; continue; }
         const rough = !!s.moving && !quick && (!d || !!d.rough) , size = rough ? 512 : full;
-        if (d && budget-- <= 0) { d.used = this.frame; behind = true; continue; }
+        // (On a map at rest, a changed layer of the ground shows on the whole ground in one frame, as in MapLibre GL JS: otherwise the old and the
+        // new color are side by side for some frames, #6023.)
+        if (d && (s.moving || d.style === t.style) && budget-- <= 0) { d.used = this.frame; behind = true; continue; }
         if (!d && !t.complete && fresh < Infinity) {
             // A new tile whose data is still on its way: for a short time, the picture of a coarser tile shows in its
             // place. Most tiles are complete in that time, and their picture is then made once, not twice.
@@ -521,7 +538,7 @@ export function updateDrapes(this: any, s: Scene) {
             this.drapes.set(t.key, d);
         }
         d.rough = rough;
-        d.signature = t.signature + custom; d.labels = t.labels; d.light = t.light; d.shift = t.shift; d.used = this.frame; d.at = now;
+        d.signature = t.signature + custom; d.style = t.style; d.labels = t.labels; d.light = t.light; d.shift = t.shift; d.used = this.frame; d.at = now;
         gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbo);
         gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, d.tex, 0);
         // (The picture can still be bound from the mesh of the last frame or from its mipmaps. A draw into it is then a

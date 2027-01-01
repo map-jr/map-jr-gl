@@ -123,21 +123,23 @@ export default async function cameraEvents({page, mode}) {
         }
         // A drag that starts right after the press that stops a movement: the movement ends with its events before `movestart` of the drag, as in
         // MapLibre GL JS (ran next to it in Chromium; #6001). `gap` is the time from the press to the first move; 0 is the same task.
-        for (const [kind, end] of [['flyTo', 'zoomend moveend'], ['easeTo', 'zoomend moveend'], ['fling', 'moveend']]) {
-            const r = await page.evaluate(async ([renderer, kind]) => {
+        // (The same for a turn and tilt with the right button, #6024.)
+        for (const [kind, end] of [['flyTo', 'zoomend moveend'], ['easeTo', 'zoomend moveend'], ['fling', 'moveend']]) for (const turn of [false, true]) {
+            const r = await page.evaluate(async ([renderer, kind, turn]) => {
                 const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
                 const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:400px;z-index:99'}));
                 const m = new mod.Map({container: el, renderer, center: [0, 0], zoom: 5, attributionControl: false, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}});
                 await new Promise(r => m.once('idle', r));
                 const log = [], out = [], c = m.getCanvas(), wait = ms => new Promise(r => setTimeout(r, ms));
                 const until = async (f, ms) => { for (const t = performance.now(); !f() && performance.now() - t < ms;) await wait(5); return f(); };
-                for (const t of ['movestart', 'moveend', 'dragstart', 'dragend', 'zoomstart', 'zoomend']) m.on(t, () => log.push(t));
-                const send = (type, x, y) => c.dispatchEvent(new PointerEvent('pointer' + type, {pointerId: 1, pointerType: 'mouse', isPrimary: true, clientX: x, clientY: y, button: type === 'move' ? -1 : 0, buttons: type === 'up' ? 0 : 1, bubbles: true, cancelable: true}));
+                for (const t of ['movestart', 'moveend', 'dragstart', 'dragend', 'zoomstart', 'zoomend', 'rotatestart', 'rotateend', 'pitchstart', 'pitchend']) m.on(t, () => log.push(t));
+                const send = (type, x, y, b = 0) => c.dispatchEvent(new PointerEvent('pointer' + type, {pointerId: 1, pointerType: 'mouse', isPrimary: true, clientX: x, clientY: y, button: type === 'move' ? -1 : b, buttons: type === 'up' ? 0 : b || 1, bubbles: true, cancelable: true}));
+                const button = turn ? 2 : 0, last = turn ? 'rotateend' : 'dragend';
                 for (const gap of [0, 8, 0, 8]) {
                     // (The movement must still run at the press: a fling can end before it on a busy machine, and is then thrown again.)
                     let runs = false;
                     for (let i = 0; i < 8 && !runs; i++) {
-                        m.stop(); m.jumpTo({center: [0, 0], zoom: 5}); await wait(100); log.length = 0;
+                        m.stop(); m.jumpTo({center: [0, 0], zoom: 5, bearing: 0, pitch: 20}); await wait(100); log.length = 0;
                         if (kind !== 'fling') m[kind]({center: [10, 5], zoom: 6, duration: 20000});
                         else { send('down', 100, 200); for (let k = 1; k <= 6; k++) { send('move', 100 + 30 * k, 200); await wait(12); } send('up', 280, 200); }
                         let moves = 0; const count = () => { moves++; };
@@ -146,17 +148,18 @@ export default async function cameraEvents({page, mode}) {
                     }
                     if (!runs) { out.push('no movement at the press'); continue; }
                     log.length = 0;
-                    send('down', 250, 200); if (gap) await wait(gap);
-                    for (let k = 1; k <= 6; k++) { send('move', 250 - 8 * k, 200 + 4 * k); await wait(16); }
-                    await wait(200); send('up', 202, 224);
-                    await until(() => log.includes('dragend') && log.lastIndexOf('moveend') > log.indexOf('dragend') && !m.isMoving(), 8000); await wait(100);
+                    send('down', 250, 200, button); if (gap) await wait(gap);
+                    for (let k = 1; k <= 6; k++) { send('move', 250 - 8 * k, 200 + 4 * k, button); await wait(16); }
+                    await wait(200); send('up', 202, 224, button);
+                    await until(() => log.includes(last) && log.lastIndexOf('moveend') > log.indexOf(last) && !m.isMoving(), 8000); await wait(100);
                     out.push(log.join(' '));
                 }
                 m.remove(); el.remove();
                 return out;
-            }, [mode, kind]).catch(e => [String(e)]);
-            check(`[${mode}] a drag right after the press that stops ${kind === 'fling' ? 'a fling' : kind} has a movestart and a moveend of its own, as in MapLibre GL JS (#6001)`,
-                r.length === 4 && r.every(l => l === end + ' movestart dragstart dragend moveend'), JSON.stringify(r));
+            }, [mode, kind, turn]).catch(e => [String(e)]);
+            const events = turn ? ' movestart rotatestart pitchstart rotateend pitchend moveend' : ' movestart dragstart dragend moveend';
+            check(`[${mode}] a ${turn ? 'turn' : 'drag'} right after the press that stops ${kind === 'fling' ? 'a fling' : kind} has a movestart and a moveend of its own, as in MapLibre GL JS (${turn ? '#6024' : '#6001'})`,
+                r.length === 4 && r.every(l => l === end + events), JSON.stringify(r));
         }
         // During a gesture, stop() ends the gesture, and jumpTo() or a second easeTo() ends the ease that runs, as in MapLibre
         // GL JS (#2529). A pinch fires drag events only when its center moves, and the end of an ease during it does not end
