@@ -369,6 +369,27 @@ export default async function labelQueries({page, mode, workerCan}) {
         }
         check('[main] compat: an image inside text along a line has soft edges where the line is not level, without the color of the next image of the sprite, in both renderers (#5938)',
             Object.entries(imageEdges).every(([name, n]) => n.red > 200 && !n.green && (name.startsWith('level') ? !n.soft : n.soft > 30)), JSON.stringify(imageEdges));
+        // The same for an image inside text at a point (#6063): its edges fade into the ground on a tilted map and in text that is turned
+        // on the ground. In level text on a map without a tilt the image keeps its 600 pixels. `soft`, `red` and `green` are as above.
+        const pointEdges = {}, turnedOnMap = {'text-rotate': 30, 'text-rotation-alignment': 'map', 'text-pitch-alignment': 'map'};
+        for (const projection of ['mercator', 'globe', 'equal-earth']) for (const renderer of projection === 'mercator' ? ['main', 'worker'] : ['main']) for (const pitch of [0, 60]) for (const [name, layout] of [['level', {}], ['turned', turnedOnMap]]) {
+            await page.evaluate(async ([projection, renderer, pitch, layout]) => {
+                const {Map} = await import('/dist/map-jr-gl-maplibre-compat.js');
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:300px;z-index:10'}));
+                const m = window.imageMap = new Map({container: el, renderer, center: [30, 30], zoom: 3, pitch, attributionControl: false, fadeDuration: 0, pixelRatio: 1, style: {version: 8, projection: {type: projection}, glyphs: location.origin + '/test-glyphs-2942/{fontstack}/{range}.pbf', sprite: location.origin + '/sprite-5938',
+                    sources: {p: {type: 'geojson', data: {type: 'Point', coordinates: [33.3, 31.7]}}}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}},
+                        {id: 't', type: 'symbol', source: 'p', layout: {'text-size': 40, 'text-font': ['Open Sans Semibold,Arial Unicode MS Bold'], 'text-field': ['format', 'AB', {}, ['image', 'red'], {}, 'CD', {}], ...layout}}]}});
+                await new Promise((r, no) => { m.once('idle', r); setTimeout(() => no(new Error('no idle in 30 s')), 30000); });
+            }, [projection, renderer, pitch, layout]);
+            const {data} = PNG.sync.read(await page.screenshot({clip: {x: 0, y: 0, width: 300, height: 300}})), n = pointEdges[`${projection} ${renderer} ${pitch} ${name}`] = {red: 0, soft: 0, green: 0};
+            for (let i = 0; i < data.length; i += 4) {
+                const [r, g, b] = data.subarray(i, i + 3);
+                if (r > 250 && g < 5 && b < 5) n.red++; else if (r > 250 && g < 250 && Math.abs(g - b) < 8) n.soft++; else if (g > r + 20 && g > b + 20) n.green++;
+            }
+            await page.evaluate(() => { window.imageMap.getContainer().remove(); window.imageMap.remove(); delete window.imageMap; });
+        }
+        check('[main] compat: an image inside text at a point has soft edges on a tilted map and in text that is turned on the ground, and keeps its pixels in level text on a map without a tilt, in both renderers (#6063)',
+            Object.entries(pointEdges).every(([name, n]) => !n.green && (name.endsWith(' 0 level') ? n.red === 600 && !n.soft : n.red > 200 && n.soft > 25)), JSON.stringify(pointEdges));
         // An image beside text with a font-scale of 0.5, 1 and 2 (the rows) is at the height of MapLibre GL JS, at a point (the left column) and
         // along a line (the right one). `y` is the middle of each red image, in pixels (#5945).
         const scaledImages = {};
@@ -399,6 +420,40 @@ export default async function labelQueries({page, mode, workerCan}) {
         }
         check('[main] compat: an image inside text beside a font-scale of 0.5, 1 and 2 is at the height of MapLibre GL JS, at a point and along a line, in both renderers (#5945)',
             ['main', 'worker'].every(r => scaledImages[r].every((a, i) => { const b = scaledImages.ml[i]; return a.n > 400 && b.n > 400 && Math.abs(a.y - b.y) < 1; })), JSON.stringify(scaledImages));
+        // Along a line, an image in a later row of text takes the scale of its own row (#5946). Each row has two images, red in
+        // the first and blue in the last. The larger letter is in the first row (left), in the last (middle), and in the first
+        // with an empty row below it (right). `y` is the middle of each color of each label, in pixels.
+        const rowImages = {};
+        for (const [lib, renderer] of [['ml'], ['ours', 'main'], ['ours', 'worker']]) {
+            await page.evaluate(async ([lib, renderer]) => {
+                const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
+                if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:450px;height:300px;z-index:10'}));
+                const row = (image, scale) => [['image', image], {}, ['image', image], {}, 'A', {'font-scale': scale}];
+                const cases = [[2, 1, '\n'], [1, 2, '\n'], [2, 1, '\n\n']];
+                const features = cases.map((_, i) => ({type: 'Feature', properties: {i}, geometry: {type: 'LineString', coordinates: [[30 + (i - 1) * 6.6 - 2.8, 30], [30 + (i - 1) * 6.6 + 2.8, 30]]}}));
+                const m = new mod.Map({container: el, ...renderer && {renderer}, center: [30, 30], zoom: 4, attributionControl: false, fadeDuration: 0, pixelRatio: 1, style: {version: 8, glyphs: location.origin + '/test-glyphs-2942/{fontstack}/{range}.pbf',
+                    sources: {l: {type: 'geojson', data: {type: 'FeatureCollection', features}}}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, ...cases.map(([a, b, gap], i) => ({id: 't' + i, type: 'symbol', source: 'l', filter: ['==', ['get', 'i'], i],
+                        layout: {'symbol-placement': 'line-center', 'text-size': 24, 'text-allow-overlap': true, 'text-font': ['Open Sans Semibold,Arial Unicode MS Bold'], 'text-field': ['format', ...row('red', a), gap, {'font-scale': a}, ...row('blue', b)]}}))]}});
+                m.once('style.load', () => ['red', 'blue'].forEach((name, n) => m.addImage(name, {width: 20, height: 14, data: new Uint8Array(1120).map((_, i) => i % 4 === n * 2 || i % 4 === 3 ? 255 : 0)})));
+                await new Promise((r, no) => { m.once('idle', r); setTimeout(() => no(new Error(`no idle of ${lib} in 30 s`)), 30000); });
+                window.imageMap = m;
+            }, [lib, renderer]);
+            const png = (await page.screenshot({clip: {x: 0, y: 0, width: 450, height: 300}})).toString('base64');
+            rowImages[renderer ?? lib] = await page.evaluate(async png => {
+                window.imageMap.getContainer().remove(); window.imageMap.remove(); delete window.imageMap;
+                const c = Object.assign(document.createElement('canvas'), {width: 450, height: 300}).getContext('2d', {willReadFrequently: true});
+                c.drawImage(await createImageBitmap(await (await fetch('data:image/png;base64,' + png)).blob()), 0, 0);
+                return [0, 1, 2, 3, 4, 5].map(k => {
+                    const ch = k % 2 * 2;
+                    let y = 0, n = 0;
+                    c.getImageData((k >> 1) * 150, 0, 150, 300).data.forEach((v, i, d) => { if (i % 4 === 0 && d[i + ch] > 150 && d[i + 2 - ch] < 100 && d[i + 1] < 100) { y += Math.floor(i / 600); n++; } });
+                    return {y: Math.round(y / n * 10) / 10, n};
+                });
+            }, png);
+        }
+        check('[main] compat: an image in a later row of text along a line is at the height of MapLibre GL JS when the rows differ in font-scale, in both renderers (#5946)',
+            ['main', 'worker'].every(r => rowImages[r].every((a, i) => { const b = rowImages.ml[i]; return a.n > 300 && b.n > 300 && Math.abs(a.y - b.y) < 1; })), JSON.stringify(rowImages));
         // Text with a font-scale of 0.5, 1 and 2 (the rows) at a line height of 1, 1.2 and 1.8 (the columns) is at the height of MapLibre GL JS, at a
         // point (the upper half) and along a line (the lower one). `y` is the middle of the ink of each label, in pixels (#6007).
         const scaledText = {};

@@ -700,7 +700,7 @@ void main() {
   if (c.a < -9.5) { e = 10.5 / floor(c.b / 4096.0); t = bordered(vec2(c.g, mod(c.b, 4096.0)), -10.0 - c.a, fade); c = vec4(floor(c.r / 65536.0), mod(floor(c.r / 256.0), 256.0), mod(c.r, 256.0), 255.0) / 255.0; }
   // A color alpha of -3 marks an image inside text (see iconQuads): its color holds the corner of its place in the sheet and its size (width * 4096 + height).
   // A color alpha of -4 marks an image whose quad has the border: an icon on the ground of the globe (see groundBorder),
-  // an icon that icon-text-fit stretches, a plain icon that the filter reads and a turned image in text along a line (see iconQuads).
+  // an icon that icon-text-fit stretches, a plain icon that the filter reads and an image in text that is turned or on a tilted map (see iconQuads).
   else if (c.a < -3.5) { o = bordered(c.rg, c.b, fade) * fade * fract(v_alpha) / 0.999; return; }
   // The texture coordinates stay inside the image by half a texel, as the padding of 1 px of MapLibre GL JS does, so that the filter never reads the next image.
   if (c.a < -2.5) { vec2 lo = c.rg + 0.5, size = vec2(floor(c.b / 4096.0), mod(c.b, 4096.0)); o = texture(u_img, clamp(v_uv, lo / u_tex, (lo + size - 1.0) / u_tex)) * fract(v_alpha) / 0.999; return; }
@@ -2981,16 +2981,19 @@ export class GLRenderer {
                 // moves, the images of a label with an icon move with its text and its icon, as the icon does above, and so do
                 // the images that do not read single texels then, as their glyphs do (#4078). An image takes `text-opacity`,
                 // also a value for each feature (`LabelSrc.op`), as in MapLibre GL JS; #3515.)
-                const glide = !!s?.glide && (!!l.icon || !nearest(l.layer, true)), fade = Math.min(1, l.opacity) * Math.min(1, (this.paint.get(l.layer) ?? NO_PAINT)[4] ?? (l.alpha ?? 1) * (l.src.op ?? 1)) * 0.999, near = !glide && nearest(l.layer, true), k = l.size / EM, fr = l.frame, cos = fr ? fr[0] : Math.cos(l.angle), sin = fr ? fr[1] : Math.sin(l.angle), nx = fr ? fr[2] : -sin, ny = fr ? fr[3] : cos, flat = l.angle === 0 && !fr && !glide;
+                const glide = !!s?.glide && (!!l.icon || !nearest(l.layer, true)), fade = Math.min(1, l.opacity) * Math.min(1, (this.paint.get(l.layer) ?? NO_PAINT)[4] ?? (l.alpha ?? 1) * (l.src.op ?? 1)) * 0.999, near = !glide && nearest(l.layer, true), k = l.size / EM, fr = l.frame, cos = fr ? fr[0] : Math.cos(l.angle), sin = fr ? fr[1] : Math.sin(l.angle), nx = fr ? fr[2] : -sin, ny = fr ? fr[3] : cos, flat = l.angle === 0 && !fr && !glide && !s?.tr.pitch;
+                // (On a tilted map, and in text that is turned or on the ground of the globe, a filtered image has a border of one
+                // transparent pixel, as a turned icon has, so that the filter fades its edges. Level text on a map without a tilt keeps its pixels; #6063.)
+                const edge = !near && (s?.tr.pitch || fr?.[4] !== undefined || Math.abs(sin) + Math.abs(nx) > 0.001) ? 1 : 0;
                 // One image of the text, centered at (cx, cy) from the anchor of the label, w by h pixels. Where MapLibre GL JS
                 // reads single texels of the images in text (`near`), it does so at any pixel ratio of the image and does not
                 // round their place to a pixel, so neither does this (#1738).
                 const quad = (img: NonNullable<ReturnType<typeof lookup>>, cx: number, cy: number, w: number, h: number) => {
                     const x0 = flat && !near ? snap(l.x + cx - w / 2) - l.x : cx - w / 2, y0 = flat && !near ? snap(l.y + cy - h / 2) - l.y : cy - h / 2;
                     // (A filtered image samples only its own rectangle of the atlas, as on a line label below, so that its neighbors do not bleed in at its edges; #3998.)
-                    const tint = near ? still2 : [img.x, img.y, img.width * 4096 + img.height, -3];
+                    const tint = near ? still2 : [img.x, img.y, img.width * 4096 + img.height, -3 - edge], ex = edge / img.width, ey = edge / img.height;
                     room(60);
-                    for (const [ux, uy] of [[0, 0], [1, 0], [0, 1], [1, 0], [1, 1], [0, 1]]) {
+                    for (const [ux, uy] of [[-ex, -ey], [1 + ex, -ey], [-ex, 1 + ey], [1 + ex, -ey], [1 + ex, 1 + ey], [-ex, 1 + ey]]) {
                         const dx = x0 + ux * w, dy = y0 + uy * h;
                         vertex(l.x + dx * cos + dy * nx + second(fr, 0, dx, dy), l.y + dx * sin + dy * ny + second(fr, 1, dx, dy), img.x + ux * img.width, img.y + uy * img.height, fade, tint);
                     }
@@ -2999,8 +3002,10 @@ export class GLRenderer {
                     // Text along a line: an image has its own place and angle on the line, as a glyph has (see `textQuads`),
                     // and sits where it sits in horizontal text relative to the baseline (one pixel times its font-scale after its place
                     // and 5 units above and 3 such pixels lower than the middle of the line, see below), as in MapLibre GL JS (`getGlyphQuads`); #3963, #5936.
-                    const glyphs = rowGlyphs(shaped), curve = l.curve, up = EM * BASELINE * (shaped.lines[0].scale ?? 1), sec = l.second, rc = Math.cos(l.src.rotate), rs = Math.sin(l.src.rotate);
-                    for (let i = 0; i < glyphs.length; i++) {
+                    const glyphs = rowGlyphs(shaped), curve = l.curve, sec = l.second, rc = Math.cos(l.src.rotate), rs = Math.sin(l.src.rotate);
+                    // (The glyph at "end" is the first of the next row. Each row has the scale that placement put its baseline with, #5946.)
+                    for (let i = 0, row = 0, end = 0, up = 0; i < glyphs.length; i++) {
+                        while (i >= end) { const r = shaped.lines[row++]; end += r.glyphs!.length; up = EM * BASELINE * (r.scale ?? 1); }
                         const g = glyphs[i], img = g.image ? lookup(g.image) : undefined, along = l.ground?.[i * 3] ?? 1;
                         if (!img || !!img.custom !== custom || !along) continue;
                         const ga = curve[i * 3 + 2], gcos = Math.cos(ga) * along, gsin = Math.sin(ga) * along, px = l.ground?.[i * 3 + 1] ?? -gsin, py = l.ground?.[i * 3 + 2] ?? gcos;
