@@ -772,7 +772,8 @@ export class Map {
         this.starting = true;
         do {
             turn = this.styleTurn;
-            try { raw = await this.loadStyle(o.style, (this.firstRequest = new AbortController()).signal); } catch (error) { if (turn === this.styleTurn) { this.starting = false; this.styleFailed = true; giveBack(); throw error; } }
+            // (A restart copies its style with no wait: a change that the page makes just after the new canvas appears goes to the copy, #6126.)
+            try { raw = this.restarting && this.rawStyle ? this.ownStyle(o.style) : await this.loadStyle(o.style, (this.firstRequest = new AbortController()).signal); } catch (error) { if (turn === this.styleTurn) { this.starting = false; this.styleFailed = true; giveBack(); throw error; } }
         } while (turn !== this.styleTurn && !this.removed);
         this.starting = false;
         // (The map can be removed during each `await` of this method. What this start acquired is then given back.)
@@ -780,8 +781,8 @@ export class Map {
         const was = this.restarting && this.rawStyle?.sources;
         this.rawStyle = deref(this.transformed(this.firstChange, undefined, raw));
         // (A restart keeps a GeoJSON source that has a URL: its data, or its request with the diffs that wait for it, #5766. A source whose request failed is asked for again.
-        // It also keeps a canvas source, whose copy has lost the `canvas` element, #6118.)
-        if (was) for (const id in was) if (typeof was[id].data === 'string' && !failed(was[id]) && equal(was[id], this.rawStyle.sources?.[id]) || was[id].canvas && this.rawStyle.sources?.[id]?.canvas) this.rawStyle.sources[id] = was[id];
+        // It also keeps an image, video or canvas source, which a handle that the page holds still edits, #6125; the copy of a canvas source has lost the `canvas` element, #6118.)
+        if (was) for (const id in was) if (typeof was[id].data === 'string' && !failed(was[id]) && equal(was[id], this.rawStyle.sources?.[id]) || /^(image|video|canvas)$/.test(was[id].type) && was[id].type === this.rawStyle.sources?.[id]?.type) this.rawStyle.sources[id] = was[id];
         // (A restart of the engine starts from the style as it is then, and keeps the fades of its sources.)
         this.sourceFade ??= this.loadedFades(this.rawStyle);
         // The parts of the worker that the style needs load now, while the worker file loads (#79).
