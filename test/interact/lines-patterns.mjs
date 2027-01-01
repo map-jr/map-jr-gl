@@ -1114,6 +1114,29 @@ export default async function linesPatterns({page, mode, canWorker}) {
             typeof r.shot === 'number' && r.first === 'red' && r.second === 'blue' && r.whilePlaying.idles === 0 && !r.whilePlaying.loaded && r.isCanvas && r.afterPause === true && r.paused === 'blue'
             && r.still === 'green' && r.stillAfter === 'green' && r.errors.length === 1 && /no-such-canvas/.test(r.errors[0]), JSON.stringify(r));
     }
+    // #6095: the first `render` with `loaded()` true after a canvas source has its picture, as in MapLibre GL JS. (On the first map the code of these sources can still load.)
+    {
+        const wrong = await page.evaluate(async mode => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), out = [];
+            const canvas = Object.assign(document.createElement('canvas'), {width: 64, height: 64}), g = canvas.getContext('2d');
+            g.fillStyle = '#080'; g.fillRect(0, 0, 64, 64);
+            const probe = Object.assign(document.createElement('canvas'), {width: 1, height: 1}).getContext('2d', {willReadFrequently: true});
+            for (let i = 0; i < 6; i++) {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:200px;height:150px'}));
+                const m = new mod.Map({container: el, renderer: mode, center: [0, 0], zoom: 1, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}});
+                await new Promise(res => m.once('idle', res));
+                await new Promise(res => setTimeout(res, 300));
+                const seen = new Promise(res => m.on('render', () => { if (m.loaded()) { const c = m.getCanvas(); probe.drawImage(c, c.width / 2, c.height / 2, 1, 1, 0, 0, 1, 1); res(Array.from(probe.getImageData(0, 0, 1, 1).data)); } }));
+                m.addSource('c', {type: 'canvas', canvas, animate: false, coordinates: [[-60, 50], [60, 50], [60, -50], [-60, -50]]});
+                m.addLayer({id: 'c', type: 'raster', source: 'c'});
+                const px = await Promise.race([seen, new Promise(res => setTimeout(res, 8000, 'no render'))]);
+                if (px[0] !== 0 || px[1] < 100) out.push(String(px));
+                m.remove(); el.remove();
+            }
+            return out;
+        }, mode);
+        check(`[${mode}] compat: the first render with loaded() true after a canvas source has the picture of the canvas (#6095)`, !wrong.length, JSON.stringify(wrong));
+    }
     // #979: 500 × updateImage of a 64 × 64 image in one task send the pixels once (16 KB), not 500 times, and the
     // icon shows the pixels of the last call. (Each call sent its pixels, 8 MB in all, and at a pixel ratio of 3 the
     // pixels went at 192 × 192: the bench scenario `images` ended the Safari page on an iPhone.)

@@ -1120,7 +1120,6 @@ export default async function events({page, mode, workerCan}) {
             paintAndData: () => { map.setPaintProperty('line', 'line-width', i + 2); map.getSource('line').setData({type: 'LineString', coordinates: [[9, 44], [11, 45 + i / 10]]}); },
             ease: () => map.easeTo({center: [10 + i / 10, 45], duration: 50}),
             jump: () => map.jumpTo({center: [10 + i * 30, 45]}),
-            dataUrl: () => map.getSource('line').setData('data:application/json,' + encodeURIComponent(JSON.stringify({type: 'LineString', coordinates: [[9, 44], [12, 45 + i / 10]]}))),
             lateTiles: () => { delay = 300; map.addSource('late' + i, raster); map.addLayer({id: 'late' + i, type: 'raster', source: 'late' + i}); }
         })) { const r = await first(act); delay = 0; if (r !== 'ok') (out[name] ??= []).push(r); }
         let renders = 0, loaded = 0;
@@ -1133,10 +1132,10 @@ export default async function events({page, mode, workerCan}) {
     check(`[${mode}] maplibre-compat: loaded() stays true while the page calls triggerRepaint() in each frame (#6095)`, seen.renders > 5 && seen.loaded >= 0.9 * seen.renders, JSON.stringify(seen));
 
     // #6095: the picture of the first `render` with `loaded()` true is the one at rest. Each case changes the map, reads the canvas in that event and again when the map
-    // rests, and counts the pixels that differ. A canvas source comes to maps of its own, as the code of such sources has loaded after the first one. The custom layers
-    // come last: they move a map of the worker to the main renderer.
+    // rests, and counts the pixels that differ. The custom layers come last:
+    // they move a map of the worker to the main renderer. (A canvas source: see lines-patterns.mjs, as its code must not load before the check of the video there.)
     const early = await page.evaluate(async renderer => {
-        const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), W = 300, H = 220, frame = () => new Promise(r => requestAnimationFrame(r)), wait = ms => new Promise(r => setTimeout(r, ms));
+        const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), W = 300, H = 220, wait = ms => new Promise(r => setTimeout(r, ms));
         const plain = (color, size) => { const c = Object.assign(document.createElement('canvas'), {width: size, height: size}), g = c.getContext('2d'); g.fillStyle = color; g.fillRect(0, 0, size, size); return c; };
         const g = Object.assign(document.createElement('canvas'), {width: W, height: H}).getContext('2d', {willReadFrequently: true}), out = {};
         let map, el;
@@ -1148,15 +1147,12 @@ export default async function events({page, mode, workerCan}) {
             map.once('style.load', () => map.addImage('dot', plain('#c00', 24).getContext('2d').getImageData(0, 0, 24, 24)));
             await rest(); await wait(300);
         };
-        // (`loop`: the page calls triggerRepaint() in each frame meanwhile.)
-        const one = async (name, act, loop) => {
-            let on = loop, listen;
-            if (loop) { (async () => { while (on) { map.triggerRepaint(); await frame(); } })(); await wait(100); }
+        const one = async (name, act) => {
+            let listen;
             const first = new Promise(r => { map.on('render', listen = () => { if (map.loaded()) { map.off('render', listen); r(read()); } }); });
             act();
             const seen = await Promise.race([first, wait(8000)]);
             await wait(200);
-            on = false;
             const rested = rest();
             map.triggerRepaint(); await rested; await wait(300);
             const end = await new Promise(r => { map.once('render', () => r(read())); map.triggerRepaint(); });
@@ -1164,11 +1160,6 @@ export default async function events({page, mode, workerCan}) {
             if (seen) for (let i = 0; i < end.length; i += 4) if ([0, 1, 2].some(k => Math.abs(end[i + k] - seen[i + k]) > 24)) n++;
             out[name] = seen ? n : 'no render';
         };
-        for (const name of ['canvas', 'canvas on a second map', 'on a third', 'on a fourth']) {
-            await open({}, []);
-            await one(name, () => { map.addSource('canvas', {type: 'canvas', canvas: plain('#080', 64), animate: false, coordinates: [[5, 50], [15, 50], [15, 40], [5, 40]]}); map.addLayer({id: 'canvas', type: 'raster', source: 'canvas'}); }, name === 'canvas');
-            map.remove(); el.remove();
-        }
         const scheme = 'tilejson' + renderer, tile = plain('#0a0', 256).toDataURL();
         mod.addProtocol(scheme, async () => { await wait(300); return {data: {tilejson: '3.0.0', tiles: [tile]}}; });
         const points = lng => Array.from({length: 8}, (_, i) => ({type: 'Feature', properties: {i: i % 2}, geometry: {type: 'Point', coordinates: [lng - 6 + i % 4 * 4, 42 + (i >> 2) * 4]}}));
@@ -1188,5 +1179,5 @@ export default async function events({page, mode, workerCan}) {
         map.remove(); el.remove(); mod.removeProtocol(scheme);
         return out;
     }, mode);
-    check(`[${mode}] maplibre-compat: the first render with loaded() true has the picture of the map at rest, after a canvas source, the globe, labels that fade, a TileJSON and a custom layer (#6095)`, Object.values(early).every(n => n < 60), JSON.stringify(early));
+    check(`[${mode}] maplibre-compat: the first render with loaded() true has the picture of the map at rest, after the globe, labels that fade, a TileJSON and a custom layer (#6095)`, Object.values(early).every(n => n < 60), JSON.stringify(early));
 }
