@@ -963,8 +963,11 @@ export class Engine {
     /** The tiles of a source that cover the view of `tr`. The elevation source of 3D terrain has tiles of twice its size (see `viewCover`), unless `size` gives a size. */
     private coverOf(tr: Transform, source: string, size?: number) {
         const src = this.style.sources[source], ground = !size && this.style.terrain?.source === source;
-        return tr.tileCover(src.minzoom, src.maxzoom, size ?? (ground ? src.tileSize * 2 : src.tileSize), !ground && (src.type === 'raster' || src.type === 'raster-dem'), this.lod[source]);
+        const tiles = tr.tileCover(src.minzoom, src.maxzoom, size ??= ground ? src.tileSize * 2 : src.tileSize, !ground && (src.type === 'raster' || src.type === 'raster-dem'), this.lod[source]);
+        return this.airCode ? this.airCode.coverRaised.call(this, tr, source, tiles, size) : tiles;
     }
+    /** The part `raised`, once a globe has a layer with `symbol-height-offset`: it finds the tiles that only such symbols need (#6025). */
+    private airCode?: Parts['raised'];
     private viewCover(source: string) {
         let cover = this.viewCovers.get(source);
         if (!cover) {
@@ -1200,6 +1203,8 @@ export class Engine {
         // (Those of image, video and canvas sources, `loadPicture`, are in the same part.)
         const rare = style.layers.filter(l => RARE_LAYERS.test(l.type) || style.sources[l.source!]?.coordinates).map(l => l.id);
         if (this.asksFor('layers', rare.length && rare, m => { if (m) { this.layerCode = m; this.styleVersion++; } this.spritePending--; this.invalidate(); })) this.spritePending++;
+        // (The tiles of a globe that only the symbols of `symbol-height-offset` need: see `coverOf`.)
+        if (this.asksFor('raised', stops && style.layers.filter(l => l.layout?.['symbol-height-offset']).length, m => { this.airCode = m; this.spritePending--; this.invalidate(); })) this.spritePending++;
         // Space around the globe and above the horizon of Mercator: its code loads with the first style whose `sky` has
         // space (#4108, #4458). A map whose view shows no space is idle without it, as for the sky below (#5253). (A flat projection draws no sky.)
         const skyUse = !flatName(style.projection?.type) && style.sky;
