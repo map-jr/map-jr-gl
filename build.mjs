@@ -404,9 +404,10 @@ const partImports = part => {
         if (missing.length) throw new Error(`build.mjs: the part ${part} imports ${missing.join(', ')}, and src/worker.ts does not export it. Export each from src/worker.ts.`);
     }};
 };
+// (Of the parts, only the globe reads the members of `Math` so often that short names make its file smaller, #2861.)
 for (const {name, entry} of workerParts) {
     await run({lib: {entry, formats: ['iife'], name: 'MapJrPart', fileName: () => `map-jr-gl-worker-${name}.js`},
-        rollupOptions: {external: (id, importer) => !!importer && !partOwn.test(id) && !/[\\/]node_modules[\\/]/.test(importer), output: {globals: () => 'MapJrWorker', ...global('MapJrPart', `MapJrPart.v=${JSON.stringify(pkg.version)};`)}}}, undefined, [messageCodes, shortImports, partImports(name)]);
+        rollupOptions: {external: (id, importer) => !!importer && id !== GLOBALS_MODULE && !partOwn.test(id) && !/[\\/]node_modules[\\/]/.test(importer), output: {globals: () => 'MapJrWorker', ...global('MapJrPart', `MapJrPart.v=${JSON.stringify(pkg.version)};`)}}}, undefined, [...name === 'globe' ? [globalNames] : [], messageCodes, shortImports, partImports(name)]);
 }
 
 // The last step for the files that a map downloads: names and an order that gzip compresses better (scripts/compact.mjs,

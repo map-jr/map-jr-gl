@@ -44,9 +44,9 @@ test('a chunk of the page declares the names that it reads often enough itself, 
     assert.equal(declaration, 'const {max: Math_max} = Math;const {isArray: Array_isArray} = Array;');
 });
 
-test('the built chunks of the engine and of the globe read few members of Math from Math', () => {
-    const files = readdirSync('dist').filter(f => /^map-jr-gl-(engine-entry|globe)-[\w-]{8}\.js$/.test(f));
-    assert.ok(files.length >= 2, files.join());
+test('the built chunks of the engine and of the globe, and the part of the globe, read few members of Math from Math', () => {
+    const files = readdirSync('dist').filter(f => /^map-jr-gl-((engine-entry|globe)-[\w-]{8}|worker-globe)\.js$/.test(f));
+    assert.ok(files.length >= 3, files.join());
     for (const f of files) {
         const reads = (readFileSync('dist/' + f, 'utf8').match(/\bMath\.\w+/g) ?? []).sort();
         // (A member that is read once or twice keeps its name.)
