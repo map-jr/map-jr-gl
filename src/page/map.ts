@@ -772,7 +772,8 @@ export class Map {
         this.starting = true;
         do {
             turn = this.styleTurn;
-            try { raw = await this.loadStyle(o.style, (this.firstRequest = new AbortController()).signal); } catch (error) { if (turn === this.styleTurn) { this.starting = false; this.styleFailed = true; giveBack(); throw error; } }
+            // (A restart copies its style with no wait: a change that the page makes just after the new canvas appears goes to the copy, #6126.)
+            try { raw = this.restarting && this.rawStyle ? this.ownStyle(o.style) : await this.loadStyle(o.style, (this.firstRequest = new AbortController()).signal); } catch (error) { if (turn === this.styleTurn) { this.starting = false; this.styleFailed = true; giveBack(); throw error; } }
         } while (turn !== this.styleTurn && !this.removed);
         this.starting = false;
         // (The map can be removed during each `await` of this method. What this start acquired is then given back.)
