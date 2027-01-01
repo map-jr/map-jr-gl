@@ -329,7 +329,7 @@ function circleTouchesRect(b: number[], box: number[]) {
  * MapLibre GL JS asks the boxes of its last placement, at their places on the screen of that placement. A label far from `q`, or one
  * that has no place at this camera, keeps the boxes of its placement, moved with its point.
  * Text on a line that turns over has its circles where it is drawn, and not where it takes space (#5787).
- * An icon that is fitted to text with another alignment, or that turns over with it, has the shape in which it is drawn, and not its collision box (see `drawnIcon`).
+ * An icon that is fitted to text with another alignment, or that turns with a line, has the shape in which it is drawn, and not its collision box (see `drawnIcon`).
  * `x`, `y`: the point of the label on the screen now; `of`: its feature (see `labelOf`); `line`: a label along a line.
  */
 export function labelBoxes(this: any, L: CompiledLayer, q: number[]) {
@@ -385,14 +385,12 @@ export function labelBoxes(this: any, L: CompiledLayer, q: number[]) {
 /**
  * The corners on the screen of the icon of the shown label `p` as it is drawn at the camera of the question, when it is fitted to text
  * and does not turn or lie on the ground as that text does. Its collision box follows the text, as in MapLibre GL JS, and misses a part
- * of the icon (#5807). So does that of an icon that turned over with its text on a line (#5787). (x, y) is the point of the label and `depth` its distance from the camera, and `now` is that of `moveLabel`.
+ * of the icon (#5807). So does that of an icon that turns with a line, which its box does not do (#5787, #6051). (x, y) is the point of the label and `depth` its distance from the camera, and `now` is that of `moveLabel`.
  * An icon far from the rectangle `q` of the question has no corners, and is not found: `moveLabel` takes some µs, and a hover asks for each move of the pointer.
  */
 function drawnIcon(this: any, p: Placed, x: number, y: number, depth: number, now: any[][], q: number[]): number[][] | undefined {
     const tr = this.tr, l = p.src, c = l.icon!;
-    // (Whether the icon turned over with its text on a line: see `along` in placement.ts.)
-    const over = p.line !== undefined && Math.abs(p.line) > Math.PI / 2 && l.keepUpright && !l.upright && !p.glyphsUp;
-    if (!l.text || c.fit === 'none' || c.upright === l.upright && c.flat === l.flat && !over) return;
+    if (!l.text || c.fit === 'none' || c.upright === l.upright && c.flat === l.flat && (p.line === undefined || c.upright)) return;
     const o = p.icon!, t = now[0][0], e = now[1][0], far = 32 + o.w + o.h + Math.abs(o.x - p.ax) + Math.abs(o.y - p.ay) + Math.abs(t[0]) + Math.abs(t[1]) + Math.abs(e[0]) + Math.abs(e[1]);
     if (!touches([x - far, y - far, x + far, y + far], q)) return [];
     // (`moveLabel` writes into the lists of the copy, and those of the placement stay as they are.)

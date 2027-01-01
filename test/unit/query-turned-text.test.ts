@@ -72,6 +72,6 @@ test('a query keeps the boxes of the placement for text that does not turn over 
         const a = place({'text-anchor': 'left', 'text-offset': [2, 0], 'icon-image': 'a', 'icon-text-fit': 'both', ...extra}, 'mercator', [0, 0], left), t = asked(a, a.tr, true);
         assert.equal(a.p.over, undefined);
         assert.deepEqual(t.map(s => s.box), [...a.p.boxes!, a.p.iconBox]);
-        assert.ok(t.every(s => !s.quad));
+        assert.ok(t.every(s => !s.quad || s.icon));
     }
 });

@@ -1434,6 +1434,53 @@ export default async function labelQueries({page, mode, workerCan}) {
         });
         check('[compat] a query finds text on a line that turned over, and the icon that is fitted to it, where they are drawn and not beside them, with both renderers (#5787)',
             Object.keys(turnedOver).length === 12 && Object.values(turnedOver).every(r => r.on > 20 && r.beside > 1000 && r.missed * 6 <= r.on && !r.wrong), JSON.stringify(turnedOver));
+        // An icon that is fitted to text on a line turns with the line. A query finds it at each point where it is drawn and at none beside it, on lines in several
+        // directions and in the middle of a rotation (#6051). The picture tells where it is, and the text is transparent.
+        // The layer `text` says where a query finds the text alone. `setNow` stops the time in the rotation.
+        const lineIcons = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), out = {};
+            const g = Object.assign(document.createElement('canvas'), {width: 400, height: 400}).getContext('2d', {willReadFrequently: true});
+            // (The direction of the line, in degrees clockwise from the right.)
+            const cases = [['right', 0, {}], ['down', 50, {}], ['left', 180, {'text-keep-upright': false}], ['up', 250, {'text-keep-upright': false}], ['turned over', 150, {}],
+                ['tilted', 30, {}, {pitch: 55}], ['globe', 60, {'text-pitch-alignment': 'viewport'}, {projection: 'globe'}], ['rotation', 20, {}, {turn: 60}], ['rotation to the left', 180, {'text-keep-upright': false}, {turn: 80, pitch: 40}]];
+            for (const renderer of ['main', 'worker']) for (const [name, angle, layout, {projection = 'mercator', turn, ...view} = {}] of cases) {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:400px;height:400px'}));
+                const c = Math.cos(angle * Math.PI / 180) * 15, s = Math.sin(angle * Math.PI / 180) * 15;
+                const text = {'symbol-placement': 'line-center', 'text-field': 'A long label', 'text-size': 26, 'text-allow-overlap': true, 'icon-allow-overlap': true, ...layout}, paint = {'text-opacity': 0};
+                const m = new mod.Map({container: el, renderer, center: [0, 0], zoom: 4, ...view, attributionControl: false, fadeDuration: 0, pixelRatio: 1, canvasContextAttributes: {preserveDrawingBuffer: true}, style: {version: 8, projection: {type: projection}, sources: {l: {type: 'geojson', data: {type: 'LineString', coordinates: [[-c, s], [c, -s]]}}},
+                    layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, {id: 'icon', type: 'symbol', source: 'l', layout: {...text, 'icon-image': 'blue', 'icon-text-fit': 'both', 'icon-rotation-alignment': 'map'}, paint}, {id: 'text', type: 'symbol', source: 'l', layout: text, paint}]}});
+                const event = name => new Promise((ok, no) => { m.once(name, ok); setTimeout(() => no(Error('no ' + name)), 30000); });
+                const picture = async () => {
+                    const next = event('render').then(() => { g.fillStyle = '#fff'; g.fillRect(0, 0, 400, 400); g.drawImage(m.getCanvas(), 0, 0, 400, 400); });
+                    m.triggerRepaint(); await next;
+                    return g.getImageData(0, 0, 400, 400).data.filter((_, i) => i % 4 === 0);
+                };
+                try {
+                    m.once('style.load', () => m.addImage('blue', {width: 10, height: 10, data: new Uint8Array(400).map((_, i) => i % 4 > 1 ? 255 : 0)}));
+                    await event('idle');
+                    let px = await picture();
+                    if (turn) {
+                        const differ = (a, b) => a.reduce((n, v, i) => n + (v !== b[i]), 0), start = px, t = performance.now();
+                        mod.setNow(t); m.easeTo({bearing: turn, duration: 10000, easing: k => k}); mod.setNow(t + 5000);
+                        // (The picture is that of the stopped time once the icon has turned and two readings are the same.)
+                        for (let last = start, until = performance.now() + 30000; px = await picture(), differ(px, last) || differ(px, start) < 500; last = px) if (performance.now() > until) throw Error('the icon did not turn');
+                        if (Math.abs(m.getBearing() - turn / 2) > 1) throw Error('the bearing is ' + m.getBearing());
+                    }
+                    const r = {on: 0, missed: 0, beside: 0, wrong: 0}, asks = [];
+                    // (A point within 4 pixels of the edge of the icon is not asked, and one of four of the points beside it is.)
+                    for (let y = 8; y < 392; y += 8) for (let x = 8; x < 392; x += 8) {
+                        const seen = [-4, 0, 4].flatMap(b => [-4, 0, 4].map(a => px[(y + b) * 400 + x + a] < 128)).filter(Boolean).length;
+                        if (seen === 9 || !seen && !(x % 16 || y % 16)) asks.push(Promise.all(['icon', 'text'].map(id => m.queryRenderedFeatures([x, y], {layers: [id]}))).then(([icon, text]) => { if (seen) { r.on++; if (!icon.length) r.missed++; } else if (!text.length) { r.beside++; if (icon.length) r.wrong++; } }));
+                    }
+                    await Promise.all(asks);
+                    out[`${renderer} ${name}`] = r;
+                } catch (e) { out[`${renderer} ${name}`] = e.message; } finally { mod.restoreNow(); }
+                m.remove(); el.remove();
+            }
+            return out;
+        });
+        check('[compat] a query finds an icon that is fitted to text on a line where it is drawn, and not beside it, in each direction of the line and while the map turns, with both renderers (#6051)',
+            Object.keys(lineIcons).length === 18 && Object.values(lineIcons).every(r => r.on > 15 && r.beside > 400 && !r.missed && !r.wrong), JSON.stringify(lineIcons));
         // After a transition of `text-translate` or `icon-translate` on a map at rest, a query finds the symbol where it is drawn, and not where the
         // placement before the end of the transition had it (#5980): a label of text, a label of an icon, and an icon that may overlap, which the query
         // asked during the transition. The map is idle once after each change.
