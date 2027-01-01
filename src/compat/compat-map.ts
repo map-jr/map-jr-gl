@@ -710,10 +710,10 @@ export class Map extends CoreMap {
             this.wheelRest = undefined;
             if (this.removed) return;
             const idle = this.idleHeld;
+            this.idleHeld = undefined;
             this.scrollZoom.active = false;
-            // (A drag that began meanwhile goes on with the movement and ends it. The zoom ends here, #6044.)
-            if (this.dragging) return this.endAxes();
-            this.halt();
+            // (A drag that began meanwhile goes on with the movement and ends it. The zoom ends here, and `stop()` in `zoomend` gives a `moveend`, #6044.)
+            if (this.dragging) this.reporting(() => { this.report = {}; this.endAxes(); }); else this.halt();
             if (idle && !this.removed) this.onEngineEvent(idle);
         }, ms);
     }
@@ -1525,7 +1525,9 @@ export class Map extends CoreMap {
     declare private report?: {of?: Ease; left?: boolean[]; /** `stop()` ended the gesture in a listener of its own events, and not of an ease: its `moveend` comes after the listeners, as in MapLibre GL JS (#5922). */ ended?: boolean};
     /** An ease that a listener of the queue started. The engine gets it after the queue, unless another call has replaced it: the camera does not move before (#5747). */
     declare private unsent?: Extract<Command, {type: 'ease'}>;
-    protected override onEngineEvent(e: EngineEvent) { const {report} = this; try { super.onEngineEvent(e); } finally { const ended = this.report?.ended; this.report = report; if (ended && !this.removed) this.fire('moveend'); } }
+    protected override onEngineEvent(e: EngineEvent) { this.reporting(() => super.onEngineEvent(e)); }
+    /** Runs `f`, which fires the events of a report: the `moveend` of a `stop()` in them comes after them. */
+    private reporting(f: () => void) { const {report} = this; try { f(); } finally { const ended = this.report?.ended; this.report = report; if (ended && !this.removed) this.fire('moveend'); } }
     /** As in MapLibre GL JS, a side that `padding` leaves out keeps its value (#5483). In the main API, the padding of the description is the whole padding. */
     private padded<T extends {padding?: PaddingInput}>(o: T): T {
         const p = o.padding as PaddingInput | null | undefined, all = this.getPadding();
