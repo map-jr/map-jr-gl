@@ -13,7 +13,7 @@ import {overlaps, type LabelSrc} from '../tiles/tile.ts';
 import {isGeometrySource, mapTranslate, tileURL, type CompiledLayer, type SourceInfo} from '../style/style.ts';
 import {VARIANT} from '../style/markers.ts';
 import {boxAround, CollisionGrid, eastAngle, flatSize, frameAt, groundSteps, liftOf, moveLabel, padBy, placeLabels, stretchAt, type Placed, type PlacedIcon} from '../labels/placement.ts';
-import type {Shaped} from '../labels/text.ts';
+import {EM, type Shaped} from '../labels/text.ts';
 import {boxOf, circleCenters, circleRadius, circleTouches, featureKey, fromWorld, meets, moveReach, movedCenter, pitchedCircles, queryTile, setReach, shiftBox, tileShift, tilesUnderBox, typed, type FoundFeature, type QueriedFeature, type TileQuery} from '../tiles/query.ts';
 import {buildingDepth, groundBehind, inTile, place} from '../tiles/query-buildings.ts';
 import type {Command} from './engine.ts';
@@ -361,6 +361,8 @@ export function labelBoxes(this: any, L: CompiledLayer, q: number[]) {
         const times = p.curve && /left|right/.test(p.src.anchor) ? 4 : 2;
         let far = 32;
         for (const b of [...p.boxes ?? [], p.iconBox ?? []]) for (let i = 0; i < b.length; i++) if (i < 4) far = Math.max(far, 32 + times * Math.abs(b[i] - (i % 2 ? p.ay : p.ax)));
+        // (The boxes of text with several rows on a line do not reach to the ends of its longest row: #6069.)
+        if (p.curve && p.shaped!.lines[1]) far += p.shaped!.width * p.size / EM;
         const near = ([mx, my]: number[]) => x + mx >= q[0] - far && x + mx <= q[2] + far && y + my >= q[1] - far && y + my <= q[3] + far;
         if (!near([0, 0]) && !leads.some(t => near(offset(p, t, x, y)))) continue;
         now.set(p, null);

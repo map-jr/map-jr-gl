@@ -1649,6 +1649,38 @@ export default async function labelQueries({page, mode, workerCan}) {
         });
         check('[compat] text along a line keeps the empty lines at its start and at its end, plain and formatted, and a query finds it, as in MapLibre GL JS, with both renderers (#6064)',
             ['main', 'worker'].every(r => emptyOnLine.ml.length === 6 && emptyOnLine[r].length === 6 && emptyOnLine.ml.every((b, k) => { const a = emptyOnLine[r][k]; return a.n > 10 && Math.abs(a.n - b.n) <= b.n * 0.15 && [0, 1].every(i => Math.abs(a.ink[i] - b.ink[i]) < 1 && Math.abs(a.found[i] - b.found[i]) < 3); })), JSON.stringify(emptyOnLine));
+        // A query finds the whole of text with several rows on a line, also the ends of its longest row, and nothing beside it (#6069).
+        // The picture tells where the letters are.
+        const longRow = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), out = {};
+            const g = Object.assign(document.createElement('canvas'), {width: 400, height: 400}).getContext('2d', {willReadFrequently: true});
+            const cases = [['second', 0, 'HH\nHHHHHHHH'], ['first', 50, 'HHHHHHHH\nHH'], ['middle', 160, 'H\nHHHHHHHH\nH'], ['left', 0, 'H\nHHHHHH', {'text-anchor': 'left'}], ['tilted', 20, 'HH\nHHHHHHHH', {}, {pitch: 50}], ['globe', 30, 'HH\nHHHHHHHH', {}, {projection: 'globe'}]];
+            for (const renderer of ['main', 'worker']) for (const [name, angle, field, layout, {projection = 'mercator', ...view} = {}] of cases) {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:400px;height:400px'}));
+                const c = Math.cos(angle * Math.PI / 180) * 15, s = Math.sin(angle * Math.PI / 180) * 15;
+                const m = new mod.Map({container: el, renderer, center: [0, 0], zoom: 4, ...view, attributionControl: false, fadeDuration: 0, pixelRatio: 1, canvasContextAttributes: {preserveDrawingBuffer: true}, style: {version: 8, projection: {type: projection}, sources: {l: {type: 'geojson', data: {type: 'LineString', coordinates: [[-c, s], [c, -s]]}}},
+                    layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, {id: 's', type: 'symbol', source: 'l', layout: {'symbol-placement': 'line-center', 'text-field': field, 'text-size': 26, ...layout}, paint: {'text-color': '#00f'}}]}});
+                const event = name => new Promise((ok, no) => { m.once(name, ok); setTimeout(() => no(Error('no ' + name)), 30000); });
+                try {
+                    await event('idle');
+                    const drawn = event('render').then(() => { g.fillStyle = '#fff'; g.fillRect(0, 0, 400, 400); g.drawImage(m.getCanvas(), 0, 0, 400, 400); });
+                    m.triggerRepaint(); await drawn;
+                    const px = g.getImageData(0, 0, 400, 400).data, r = {on: 0, missed: 0, beside: 0, wrong: 0}, asks = [];
+                    const near = (x, y, d) => { for (let b = y - d; b <= y + d; b++) for (let a = x - d; a <= x + d; a++) if (px[(b * 400 + a) * 4] < 128) return true; return false; };
+                    // (The circles have half the height of the text as their radius, so a point within 40 pixels is not beside it.)
+                    for (let y = 44; y < 356; y += 4) for (let x = 44; x < 356; x += 4) {
+                        const on = px[(y * 400 + x) * 4] < 128;
+                        if (on || !(x % 8 || y % 8 || near(x, y, 40))) asks.push(m.queryRenderedFeatures([x, y], {layers: ['s']}).then(f => { if (on) { r.on++; if (!f.length) r.missed++; } else { r.beside++; if (f.length) r.wrong++; } }));
+                    }
+                    await Promise.all(asks);
+                    out[`${renderer} ${name}`] = r;
+                } catch (e) { out[`${renderer} ${name}`] = e.message; }
+                m.remove(); el.remove();
+            }
+            return out;
+        });
+        check('[compat] a query finds text with several rows on a line up to both ends of its longest row, and not beside it, with both renderers (#6069)',
+            Object.keys(longRow).length === 12 && Object.values(longRow).every(r => r.on > 40 && r.beside > 200 && !r.missed && !r.wrong), JSON.stringify(longRow));
         // After a transition of `text-translate` or `icon-translate` on a map at rest, a query finds the symbol where it is drawn, and not where the
         // placement before the end of the transition had it (#5980): a label of text, a label of an icon, and an icon that may overlap, which the query
         // asked during the transition. The map is idle once after each change.

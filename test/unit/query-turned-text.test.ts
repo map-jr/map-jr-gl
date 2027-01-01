@@ -88,10 +88,25 @@ for (const projection of ['mercator', 'globe', 'equal-earth']) test(`a query tes
             assert.ok(Math.hypot(...d) > (pitch ? 2 : 10), `${what}: the text moves by ${d}`);
             // (The middle of the circles of a text lies at the same shift from that of the text on the line.)
             const mid = (boxes: number[][], k: number) => (Math.min(...boxes.map(c => c[k])) + Math.max(...boxes.map(c => c[k + 2]))) / 2;
-            // (The circles on the line do not reach along the whole first row of two rows, so there only the shift across the line counts.)
-            const ex = mid(seen, 0) - mid(on, 0) - d[0], ey = mid(seen, 1) - mid(on, 1) - d[1], off = extra['text-field']?.includes('\n') ? Math.abs(ex * d[0] + ey * d[1]) / Math.hypot(...d) : Math.hypot(ex, ey);
+            const ex = mid(seen, 0) - mid(on, 0) - d[0], ey = mid(seen, 1) - mid(on, 1) - d[1], off = Math.hypot(ex, ey);
             assert.ok(off < 3, `${what}: the circles are ${off} px off the text`);
             assert.ok(far(mid(seen, 0), mid(seen, 1), seen) < r * 2.6);
+        }
+        assert.deepEqual(a.p.boxes, before, 'the boxes of the placement stay');
+    }
+});
+
+for (const projection of ['mercator', 'globe', 'equal-earth']) test(`a query tests circles along the whole longest row of text on a line, without gaps: ${projection} (#6069)`, () => {
+    for (const pitch of [0, 60]) for (const anchor of ['center', 'left', 'right']) for (const field of ['Main\nStreet North', 'Main Street\nNo', 'A\nMain Street\nB', '\nA\nStreet North\n']) {
+        const a = place({'text-field': field, 'text-anchor': anchor}, projection, [pitch, 0], false), what = `${JSON.stringify(field)}, pitch ${pitch}, ${anchor}`, before = structuredClone(a.p.boxes);
+        const [g0, g1] = starts(a.p.curve!);
+        for (const still of [true, true, false]) {
+            const seen = asked(a, a.tr, still).map(t => t.box), [q0, q1] = range(seen, a.p.ax);
+            assert.ok(q0 <= g0 && q1 >= g1 + 4, `${what}: the text starts at ${g0} to ${g1}, and the query tests ${q0} to ${q1}`);
+            for (let i = 1; i < seen.length; i++) assert.ok(Math.hypot(seen[i][0] - seen[i - 1][0], seen[i][1] - seen[i - 1][1]) < seen[i][4] * 1.2, `${what}: a gap`);
+            // (A question about the far end alone finds it.)
+            const end = [a.p.ax + g1, a.p.ay - 4, a.p.ax + g1 + 2, a.p.ay + 4];
+            if (!pitch) assert.ok(asked(a, a.tr, still, end).some(t => t.box[0] <= end[0] && t.box[2] >= end[2]), `${what}: the end`);
         }
         assert.deepEqual(a.p.boxes, before, 'the boxes of the placement stay');
     }
