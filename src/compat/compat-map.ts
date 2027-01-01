@@ -1404,7 +1404,7 @@ export class Map extends CoreMap {
         // (As in MapLibre GL JS, a flight to another center counts as a zoom, also with no duration, #5882.)
         const axes = (Object.keys(MOVES) as (keyof typeof MOVES)[]).filter((_, i) => !i && flies || was[i + 2] !== now[i + 2]);
         // (A later report compares its camera with the camera of the jump, which the page has.)
-        this.hushed = this.jumped; this.seen = undefined;
+        this.hushed = this.jumped; this.seen = undefined; this.back = true;
         if (ease) {
             // An ease with no duration is a movement while its first events fire, and a listener of them can end it, as in MapLibre GL JS (#5846).
             const run: Ease = this.run = {own}, goesOn = held ? this.unstarted : this.moving;
@@ -1450,9 +1450,13 @@ export class Map extends CoreMap {
      */
     override stop() {
         super.stop(true);
-        this.hushed = this.jumped; this.seen = this.unsent = undefined; this.hushedAt = pose(this.tr);
         // (A zoom of the wheel is a gesture too: in a listener of it, `moveend` comes after the listeners, #5887.)
-        if (this.byGesture() || this.report && !this.run && this.scrollZoom.isActive()) this.endGesture(); else this.halt();
+        const held = this.byGesture(), gesture = held || this.report && !this.run && this.scrollZoom.isActive();
+        // (As in MapLibre GL JS, the moves of the pointers that have no frame yet do not count: an ease that follows would report them as its own, #6081.
+        // Each step of an ease, of inertia or of a wheel zoom has a report, so there the map stays where the engine is.)
+        this.back = held && this.goBack();
+        this.hushed = this.jumped; this.seen = this.unsent = undefined; this.hushedAt = pose(this.tr);
+        if (gesture) this.endGesture(); else this.halt();
         return this;
     }
     /**
@@ -1480,6 +1484,8 @@ export class Map extends CoreMap {
      * events at that camera: the function of `setTransformCameraUpdate` can hold the camera there, #3892.) */
     private hushed = 0;
     private hushedAt?: number[];
+    /** Whether that command put the engine at the camera of the page: the next report is compared with that camera, and not with a report from before the command (#6081). */
+    declare private back?: boolean;
     protected override loud(e: Extract<EngineEvent, {type: 'camera'}>) {
         if (e.moving) { clearTimeout(this.wheelRest); this.wheelRest = undefined; }
         // (The wheel has reached its zoom during a drag, which does not rest.)
@@ -1488,7 +1494,7 @@ export class Map extends CoreMap {
         this.ofMovement = e.moving || this.isMoving();
         if (!super.loud(e)) return false;
         const at = pose(e);
-        if (this.hushed <= this.jumped && e.seq! <= this.hushed || !e.moving && this.hushedAt?.every((v, i) => v === at[i])) return false;
+        if (this.hushed <= this.jumped && e.seq! <= this.hushed || !e.moving && this.hushedAt?.every((v, i) => v === at[i])) { if (this.back) this.seen = undefined; return false; }
         this.hushedAt = undefined;
         this.report = {of: this.run};
         return true;
