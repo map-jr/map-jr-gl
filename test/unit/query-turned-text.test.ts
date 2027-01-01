@@ -9,7 +9,7 @@ import {compileLayer} from '../../src/style/style.ts';
 import {buildTile} from '../../src/tiles/tile.ts';
 import {prepareGeoJSON, sliceGeoJSON} from '../../src/tiles/geojson.ts';
 import {CollisionGrid, placeLabels, renderItems} from '../../src/labels/placement.ts';
-import {EstimateShaper} from '../../src/labels/text.ts';
+import {BASELINE, EM, EstimateShaper} from '../../src/labels/text.ts';
 import {labelBoxes} from '../../src/engine/engine-query.ts';
 
 const z = 3, x = 4, y = 2, n = 2 ** z, id = {z, x, y, w: 0, key: `${z}/${x}/${y}`};
@@ -107,6 +107,24 @@ for (const projection of ['mercator', 'globe', 'equal-earth']) test(`a query tes
             // (A question about the far end alone finds it.)
             const end = [a.p.ax + g1, a.p.ay - 4, a.p.ax + g1 + 2, a.p.ay + 4];
             if (!pitch) assert.ok(asked(a, a.tr, still, end).some(t => t.box[0] <= end[0] && t.box[2] >= end[2]), `${what}: the end`);
+        }
+        assert.deepEqual(a.p.boxes, before, 'the boxes of the placement stay');
+    }
+});
+
+for (const projection of ['mercator', 'globe', 'equal-earth']) test(`a query tests the circles of text that text-rotate turns where it is drawn: ${projection} (#6052)`, () => {
+    for (const bearing of [0, 40, 180]) for (const anchor of ['top', 'bottom', 'center']) for (const rotate of [45, 90, 180]) for (const extra of [{}, {'text-rotation-alignment': 'viewport-glyph'}]) {
+        const a = place({'text-size': 24, 'text-anchor': anchor, 'text-rotate': rotate, ...extra}, projection, [0, bearing]), what = `bearing ${bearing}, ${anchor}, ${rotate}, ${JSON.stringify(extra)}`;
+        // (The middle of each glyph as `textQuads` in gl.ts draws it: it is turned about the middle of its advance, 17 units above the middle of the line.)
+        const s = a.p.size / EM, rc = Math.cos(rotate * Math.PI / 180), rs = Math.sin(rotate * Math.PI / 180), b = -(17 + BASELINE * EM) * s;
+        const drawn = a.p.shaped!.lines[0].advances.map((advance, i) => {
+            const [x, y, angle] = a.p.curve!.slice(i * 3, i * 3 + 3), u = advance * s / 2 - 17 * s * rs, v = b + 17 * s * rc;
+            return [a.p.ax + x + Math.cos(angle) * u - Math.sin(angle) * v, a.p.ay + y + Math.sin(angle) * u + Math.cos(angle) * v];
+        });
+        const before = structuredClone(a.p.boxes), seen = asked(a, a.tr, true).map(t => t.box);
+        for (const k of [0, 1]) {
+            const mid = (Math.min(...seen.map(c => c[k])) + Math.max(...seen.map(c => c[k + 2]))) / 2, on = drawn.map(c => c[k]);
+            assert.ok(Math.abs(mid - (Math.min(...on) + Math.max(...on)) / 2) < 3, `${what}: the circles are off the text`);
         }
         assert.deepEqual(a.p.boxes, before, 'the boxes of the placement stay');
     }
