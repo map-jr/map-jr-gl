@@ -10,11 +10,11 @@
 import {EXTENT, GEOJSON_PREFIX, clamp, latFromMerc, lngFromMerc, type TileID} from '../geo/geo.ts';
 import {compileFilter, own as ownProperty, pickImage, textOf, type Feature} from '../style/expr.ts';
 import {overlaps, type LabelSrc} from '../tiles/tile.ts';
-import {isGeometrySource, tileURL, type CompiledLayer, type SourceInfo} from '../style/style.ts';
+import {isGeometrySource, mapTranslate, tileURL, type CompiledLayer, type SourceInfo} from '../style/style.ts';
 import {VARIANT} from '../style/markers.ts';
-import {boxAround, CollisionGrid, eastAngle, flatSize, groundSteps, liftOf, padBy, placeLabels, stretchAt, type Placed} from '../labels/placement.ts';
+import {boxAround, CollisionGrid, eastAngle, flatSize, frameAt, groundSteps, liftOf, moveLabel, padBy, placeLabels, stretchAt, type Placed, type PlacedIcon} from '../labels/placement.ts';
 import type {Shaped} from '../labels/text.ts';
-import {boxOf, circleCenters, circleRadius, circleTouches, featureKey, fromWorld, moveReach, movedCenter, pitchedCircles, queryTile, setReach, shiftBox, tileShift, tilesUnderBox, typed, type FoundFeature, type QueriedFeature, type TileQuery} from '../tiles/query.ts';
+import {boxOf, circleCenters, circleRadius, circleTouches, featureKey, fromWorld, meets, moveReach, movedCenter, pitchedCircles, queryTile, setReach, shiftBox, tileShift, tilesUnderBox, typed, type FoundFeature, type QueriedFeature, type TileQuery} from '../tiles/query.ts';
 import {buildingDepth, groundBehind, inTile, place} from '../tiles/query-buildings.ts';
 import type {Command} from './engine.ts';
 import type {LiveShown} from './animate.ts';
@@ -154,7 +154,7 @@ export async function queryRendered(this: any, c: Extract<Command, {type: 'query
                 // feature whether or not its geometry is near.)
                 const want = new Map<string, number[]>(), add = (of: string) => { const i = of.lastIndexOf('/'), k = of.slice(0, i); (want.get(k) ?? want.set(k, []).get(k)!).push(+of.slice(i + 1)); };
                 // (The rectangle also has the point of that label: a polygon that has the point and the same text is found too, see `labelInPolygon`.)
-                for (const t of texts) if (touches(t.box, c.box)) {
+                for (const t of texts) if (hits(t, c.box)) {
                     add(t.of);
                     if (!t.line) reach = boxOf([...reach!, t.x, t.y]);
                 }
@@ -293,8 +293,8 @@ function imageNamed(this: any, name: string) {
 /** The feature of a label, as `QueriedFeature.at` of a query tells it: the tile and the place of the feature in it. */
 const labelOf = (p: {tile: {z: number; x: number; y: number}; src: {at: number}}) => `${p.tile.z}/${p.tile.x}/${p.tile.y}/${p.src.at}`;
 
-/** A collision box of a shown label (see `labelBoxes`). */
-type Shown = {x: number; y: number; box: number[]; line?: boolean; icon?: boolean; text?: string; of: string; m?: number[]};
+/** A collision box of a shown label, or the drawn shape of its icon (see `labelBoxes`). */
+type Shown = {x: number; y: number; box: number[]; line?: boolean; icon?: boolean; text?: string; of: string; m?: number[]; /** The corners of an icon that is found where it is drawn: see `drawnIcon`. */ quad?: number[][]};
 
 /**
  * Whether the box `b` and the rectangle `box` of a question touch. A rectangle of no width (or no height), such as a
@@ -305,6 +305,9 @@ type Shown = {x: number; y: number; box: number[]; line?: boolean; icon?: boolea
 const touches = (b: number[], box: number[]) => (box[0] === box[2] ? b[0] <= box[0] && box[0] < b[2] : b[0] <= box[2] && b[2] >= box[0])
     && (box[1] === box[3] ? b[1] <= box[1] && box[1] < b[3] : b[1] <= box[3] && b[3] >= box[1])
     && (b[4] === undefined || circleTouchesRect(b, box));
+
+/** Whether a shown label is found in the rectangle `box` of a question: by its drawn icon when it has the corners of that, and else by its box. */
+const hits = (t: Shown, box: number[]) => t.quad ? meets(t.quad, box) : touches(t.box, box);
 
 /**
  * Whether the circle of a box that has a radius (`b[4]`, one circle of text along a line) touches the rectangle `box`, as
@@ -321,49 +324,99 @@ function circleTouchesRect(b: number[], box: number[]) {
  * The collision boxes of the shown labels of the symbol layer `L`, in pixels of the screen, for a question about the rectangle `q`: the
  * box of the text (or of each circle of text along a line) and the box of the icon (`icon`), with `text-padding`, `icon-padding`,
  * `icon-text-fit`, the translate properties and the perspective. They are the boxes that a placement at the camera of the question
- * makes (`boxesNow`), so they are where the labels are drawn while the map moves (#5858); at rest they are those of the last placement.
+ * makes (`boxesNow`), so they are where the labels are drawn while the map moves (#5858) and in a transition of a translate (#5989); at rest
+ * they are those of the last placement.
  * MapLibre GL JS asks the boxes of its last placement, at their places on the screen of that placement. A label far from `q`, or one
  * that has no place at this camera, keeps the boxes of its placement, moved with its point.
+ * Text on a line that turns over has its circles where it is drawn, and not where it takes space (#5787).
+ * An icon that is fitted to text with another alignment, or that turns with a line, has the shape in which it is drawn, and not its collision box (see `drawnIcon`).
  * `x`, `y`: the point of the label on the screen now; `of`: its feature (see `labelOf`); `line`: a label along a line.
  */
 export function labelBoxes(this: any, L: CompiledLayer, q: number[]) {
-    const out: Shown[] = [], all: [Placed, number, number][] = [], at: [number, number, number] = [0, 0, 0], tiles = new Map<TileID, Map<LabelSrc, Placed>>(), now = new Map<Placed, Placed>();
-    // (At the camera of the last placement, when no other is due, the boxes of that placement are those of the question.)
-    const still = !this.placeDirty && !this.placeJob && this.tr.cameraKey(this.exaggeration) === this.lastCamera;
+    const out: Shown[] = [], all: [Placed, number, number, number[][] | undefined][] = [], at: [number, number, number] = [0, 0, 0], tiles = new Map<TileID, Map<LabelSrc, Placed>>(), now = new Map<Placed, Placed | null>(), tr = this.tr;
+    // (The layers of a unit have the boxes of its lowest layer: see `inUnits` of placement.ts.)
+    const lead: CompiledLayer = this.layers.find((l: CompiledLayer) => l.type === 'symbol' && l.group === L.group) ?? L;
+    /** The values of `text-translate` and `icon-translate` of a layer now, each with its anchor. */
+    const moves = ({p}: CompiledLayer) => [[p.translate.eval(tr.zoom), p.translateAnchor.eval(tr.zoom)], [p.iconTranslate.eval(tr.zoom), p.iconTranslateAnchor.eval(tr.zoom)]];
+    /** How far the translate `t` moves the label `p`, whose point is at (x, y), on the screen. */
+    const offset = (p: Placed, t: unknown[], x: number, y: number) => {
+        const [mx, my] = mapTranslate(t[0], t[1], tr.bearing), k = 2 ** p.tile.z * EXTENT / tr.worldSize;
+        if (!mx && !my) return [0, 0];
+        const s = tr.projectTile(p.tile, p.src.x + mx * k, p.src.y + my * k, liftOf(tr, p.tile, p.src));
+        return [s[0] - x, s[1] - y];
+    };
+    // (At the camera of the last placement, when no other is due and no translate is in a transition, the boxes of that placement are those of the question.)
+    const still = !(lead.p.translate as any).to && !(lead.p.iconTranslate as any).to && !this.placeDirty && !this.placeJob && this.tr.cameraKey(this.exaggeration) === this.lastCamera;
+    const leads = still ? [] : moves(lead), mine = moves(L);
     for (const [key, {placed: p, target}] of this.labels) {
         if (!target || !key.startsWith(L.id + '|')) continue;
-        const [x, y] = this.tr.projectTile(p.tile, p.src.x, p.src.y, liftOf(this.tr, p.tile, p.src), at);
-        all.push([p, x, y]);
-        if (still) continue;
-        // (A label is near when `q` is within twice the farthest reach of its boxes from its point, and 32 pixels: a label does not
-        // grow more between two placements. To place a label again takes about 10 µs, and a hover asks for each move of the pointer.)
+        const [x, y, depth] = this.tr.projectTile(p.tile, p.src.x, p.src.y, liftOf(this.tr, p.tile, p.src), at);
+        all.push([p, x, y, p.iconBox && drawnIcon.call(this, p, x, y, depth, mine, q)]);
+        // (Text on a line that turned over takes space elsewhere than where it is drawn, as in MapLibre GL JS, so its boxes for a query are made here, once
+        // for each placement (`drawn`): #5787.)
+        if (still && (!p.over || p.drawn)) continue;
+        // (A label is near when `q` is within twice the farthest reach of its boxes from its point, or from where a translate
+        // moves that point now, and 32 pixels: a label does not grow more between two placements. Text on one side of its anchor on a line can turn over,
+        // to the other end of its `text-offset`: that is within four times the reach. To place a label again takes about 10 µs, and a hover asks for each move of the pointer.)
+        const times = p.curve && /left|right/.test(p.src.anchor) ? 4 : 2;
         let far = 32;
-        for (const b of [...p.boxes ?? [], p.iconBox ?? []]) for (let i = 0; i < b.length; i++) if (i < 4) far = Math.max(far, 32 + 2 * Math.abs(b[i] - (i % 2 ? p.ay : p.ax)));
-        if (x < q[0] - far || x > q[2] + far || y < q[1] - far || y > q[3] + far) continue;
+        for (const b of [...p.boxes ?? [], p.iconBox ?? []]) for (let i = 0; i < b.length; i++) if (i < 4) far = Math.max(far, 32 + times * Math.abs(b[i] - (i % 2 ? p.ay : p.ax)));
+        const near = ([mx, my]: number[]) => x + mx >= q[0] - far && x + mx <= q[2] + far && y + my >= q[1] - far && y + my <= q[3] + far;
+        if (!near([0, 0]) && !leads.some(t => near(offset(p, t, x, y)))) continue;
+        now.set(p, null);
         if (!tiles.has(p.tile)) tiles.set(p.tile, new Map());
         tiles.get(p.tile)!.set(p.src, p);
     }
-    for (const [id, list] of tiles) boxesNow.call(this, L, id, list, now);
-    for (const [p, x, y] of all) {
+    for (const [id, list] of tiles) boxesNow.call(this, L, lead, id, list, now);
+    for (const [p, x, y, quad] of all) {
         const of = labelOf(p), line = p.src.angle !== null, n = now.get(p), dx = x - p.ax, dy = y - p.ay;
-        const move = (b: number[]) => dx || dy ? b.map((v, i) => i > 3 ? v : v + (i % 2 ? dy : dx)) : b;
-        if (p.shaped) for (const box of n?.boxes ?? p.boxes?.map(move) ?? []) out.push({x, y, line, text: p.src.text, of, box});
-        if (p.iconBox) out.push({x, y, line, icon: true, of, box: n?.iconBox ?? move(p.iconBox), m: [(p.tile.x + p.src.x / EXTENT) / 2 ** p.tile.z, (p.tile.y + p.src.y / EXTENT) / 2 ** p.tile.z]});
+        // (A label near `q` with no place now, such as an icon that is fitted to text that has no room, also moves with its translate `t`. `was`: its offset at the placement.)
+        const move = (b: number[], t: unknown[], was?: number[]) => {
+            const [mx, my] = was && n === null ? offset(p, t, x, y).map((v, i) => v - was[i]) : [0, 0];
+            return dx || dy || mx || my ? b.map((v, i) => i > 3 ? v : v + (i % 2 ? dy + my : dx + mx)) : b;
+        };
+        if (still && n) p.drawn = n.boxes;
+        if (p.shaped) for (const box of (still ? p.drawn : n?.boxes) ?? p.boxes?.map(b => move(b, mine[0], p.move)) ?? []) out.push({x, y, line, text: p.src.text, of, box});
+        if (p.iconBox) out.push({x, y, line, icon: true, of, quad, box: n?.iconBox ?? move(p.iconBox, mine[1], p.icon?.tt && p.icon.move), m: [(p.tile.x + p.src.x / EXTENT) / 2 ** p.tile.z, (p.tile.y + p.src.y / EXTENT) / 2 ** p.tile.z]});
     }
     return out;
 }
 
-/** A grid in which no label is in the way of another. */
-class NoGrid extends CollisionGrid { hitsBox() { return false; } insertBox() {} }
+/**
+ * The corners on the screen of the icon of the shown label `p` as it is drawn at the camera of the question, when it is fitted to text
+ * and does not turn or lie on the ground as that text does. Its collision box follows the text, as in MapLibre GL JS, and misses a part
+ * of the icon (#5807). So does that of an icon that turns with a line, which its box does not do (#5787, #6051). (x, y) is the point of the label and `depth` its distance from the camera, and `now` is that of `moveLabel`.
+ * An icon far from the rectangle `q` of the question has no corners, and is not found: `moveLabel` takes some µs, and a hover asks for each move of the pointer.
+ */
+function drawnIcon(this: any, p: Placed, x: number, y: number, depth: number, now: any[][], q: number[]): number[][] | undefined {
+    const tr = this.tr, l = p.src, c = l.icon!;
+    if (!l.text || c.fit === 'none' || c.upright === l.upright && c.flat === l.flat && (p.line === undefined || c.upright)) return;
+    const o = p.icon!, t = now[0][0], e = now[1][0], far = 32 + o.w + o.h + Math.abs(o.x - p.ax) + Math.abs(o.y - p.ay) + Math.abs(t[0]) + Math.abs(t[1]) + Math.abs(e[0]) + Math.abs(e[1]);
+    if (!touches([x - far, y - far, x + far, y + far], q)) return [];
+    // (`moveLabel` writes into the lists of the copy, and those of the placement stay as they are.)
+    const i: PlacedIcon = {...o, gx: undefined, gy: undefined};
+    moveLabel(tr, p, {icon: i} as Placed, x, y, depth, -tr.turn * Math.PI / 180 - this.placeAngle, false, now);
+    const m = tr.globeness && i.merc, f = i.frame ?? groundSteps(undefined, Math.cos(i.angle), Math.sin(i.angle));
+    return [0, 1, 2, 3].map(k => {
+        const u = (k & 1 ? i.w : -i.w) / 2, v = (k & 2 ? i.h : -i.h) / 2;
+        // (On the globe a flat icon is drawn between its corners on the ground: see `groundCorners` of globe.ts.)
+        if (m) return tr.projectTile({z: 0, x: 0, y: 0, w: 0, key: ''}, (m[0] + u * m[2] + v * m[4]) * EXTENT, (m[1] + u * m[3] + v * m[5]) * EXTENT, liftOf(tr, p.tile, l));
+        const a = frameAt(f, u, v);
+        return [i.x + a[1], i.y + a[2]];
+    });
+}
+
+/** A grid in which no label is in the way of another, for the boxes of a query (`drawn`). */
+class NoGrid extends CollisionGrid { drawn = true; hitsBox() { return false; } insertBox() {} }
 
 /**
  * Places the shown labels `list` of the tile `id` of the layer `L` again, at the camera of the question: each alone, with the text and the
  * anchor that it shows. The result goes into `out`, by the label of the last placement. Nothing is drawn, and the glyph atlas does not change.
  */
-function boxesNow(this: any, L: CompiledLayer, id: TileID, list: Map<LabelSrc, Placed>, out: Map<Placed, Placed>) {
+function boxesNow(this: any, L: CompiledLayer, lowest: CompiledLayer, id: TileID, list: Map<LabelSrc, Placed>, out: Map<Placed, Placed | null>) {
     const tr = this.tr, gl = this.tiles.get(L.source + '|' + id.key)?.gl;
-    // (The layers of a unit have the boxes of its lowest layer: see `inUnits` of placement.ts. A filter that reads the camera has chosen already.)
-    const lead: CompiledLayer = Object.create(this.layers.find((l: CompiledLayer) => l.type === 'symbol' && l.group === L.group) ?? L, {camera: {value: false}});
+    // (A filter that reads the camera has chosen already.)
+    const lead: CompiledLayer = Object.create(lowest, {camera: {value: false}});
     const of = new Map<LabelSrc, Placed>();
     for (const [l, p] of list) {
         // (An icon that is fitted to text that has no room has its box from that text.)
@@ -393,13 +446,13 @@ const groundIcon = (L: CompiledLayer, f: Feature, z: number) => { const pitch = 
  */
 function underIcon(this: any, L: CompiledLayer, q: FoundFeature, box: number[], shown: Shown[]): boolean {
     const own = shown.filter(t => t.of === q.at), where = `layer "${L.id}"`, tr = this.tr, z = tr.zoom, g = q.geometry, f: Feature = {type: 1, id: q.id, properties: q.properties};
-    if (own.some(t => touches(t.box, box) && !(t.icon && !t.line && groundIcon(L, f, z)))) return true;
+    if (own.some(t => hits(t, box) && !(t.icon && !t.line && groundIcon(L, f, z)))) return true;
     // (The icon of a label at a point with `text-pitch-alignment` `map` is found on the box that MapLibre GL JS projects from the ground
     // (`groundIconBox`), which differs by a few pixels from the box that placement keeps: #2336.)
     for (const t of own) if (t.icon && !t.line && t.m && groundIcon(L, f, z)) {
         const img = imageNamed.call(this, textOf(L.p.icon.eval(z, f), where, true).trim().split(VARIANT)[0]);
         // (An icon that `icon-text-fit` stretches around text is found on the box that placement made on the ground (#2505): its size is not the size of the image. #3036.)
-        if (!img || L.p.iconFit.eval(z, f) !== 'none') { if (touches(t.box, box)) return true; continue; }
+        if (!img || L.p.iconFit.eval(z, f) !== 'none') { if (hits(t, box)) return true; continue; }
         const depth = tr.pitch || tr.globeness ? tr.projectTile({z: 0, x: 0, y: 0, w: 0, key: ''}, t.m[0] * EXTENT, t.m[1] * EXTENT)[2] : 0;
         const [x0, y0, x1, y1] = groundIconBox.call(this, L, f, img.width / img.pixelRatio, img.height / img.pixelRatio, L.p.iconRotate.eval(z, f) * Math.PI / 180, t.m[0], t.m[1], depth, L.p.textAlign.eval(z, f) === 'map'), [mx, my] = this.iconMove(L, t.m[0], t.m[1], t.x, t.y);
         if (touches([x0 + mx, y0 + my, x1 + mx, y1 + my], box)) return true;
@@ -424,6 +477,8 @@ function underIcon(this: any, L: CompiledLayer, q: FoundFeature, box: number[], 
         const [x, y] = tr.project(lng, lat);
         // (On a tilted map or the globe a near icon is larger and a far icon is smaller, as it is drawn.)
         const depth = tr.pitch || tr.globeness ? tr.projectTile({z: 0, x: 0, y: 0, w: 0, key: ''}, tr.proj.x(lng, lat) * EXTENT, tr.proj.y(lng, lat) * EXTENT)[2] : 0;
+        // (`iconMove` takes the `icon-translate` of this layer, so the icon is found where it is drawn. MapLibre GL JS takes that of the
+        // lowest layer with the same layout, and finds the icon of another layer beside its picture: our result stays, #5712.)
         const pitch = L.p.textPitch.eval(z, f), align = L.p.textAlign.eval(z, f);
         if (pitch === 'map' || pitch !== 'viewport' && align === 'map') {
             const [x0, y0, x1, y1] = groundIconBox.call(this, L, f, image.width / image.pixelRatio, image.height / image.pixelRatio, turn, tr.proj.x(lng, lat), tr.proj.y(lng, lat), depth, align === 'map'), [mx, my] = this.iconMove(L, tr.proj.x(lng, lat), tr.proj.y(lng, lat), x, y);
@@ -496,7 +551,7 @@ export function iconReach(this: any, L: CompiledLayer, box: number[], least: num
     const tr = this.tr, z = tr.zoom, p = L.p;
     // (The size of the icons is kept while the tiles, the images and the zoom are the same: a question comes with each move of the pointer.)
     const at = `${this.tilesVersion}|${this.tiles.size}|${this.styleVersion}|${this.iconsRev}|${z}|${tr.symbolScale}`;
-    let kept: {at: string; /** The distance to the farthest corner of an icon, in each direction: an icon can turn with the map. */ far: number; move: number} = this.reaches.get(L.id);
+    let kept: {at: string; /** The distance to the farthest corner of an icon, in each direction: an icon can turn with the map. */ far: number} = this.reaches.get(L.id);
     if (kept?.at !== at) {
         const names = new Set<string>();
         // (`icon-padding` is taken as its largest side on every side. `off`: the longest `icon-offset` of a label.)
@@ -512,11 +567,12 @@ export function iconReach(this: any, L: CompiledLayer, box: number[], least: num
         const b = this.iconBox(L, w, h, size, p.iconRotate.dd ? 0 : p.iconRotate.eval(z) * Math.PI / 180, pad, undefined, [0, 0], tr, 0);
         // (An anchor, an offset or a turn that comes from the data is not in that box.)
         const far = Math.hypot(Math.max(b[2], -b[0]), Math.max(b[3], -b[1])) + (p.iconAnchor.dd || p.iconOffset.dd || p.iconRotate.dd ? (Math.hypot(w, h) + off) * size : 0);
-        this.reaches.set(L.id, kept = {at, far, move: Math.hypot(...p.iconTranslate.eval(z) as [number, number])});
+        this.reaches.set(L.id, kept = {at, far});
     }
     const {far} = kept, {cp, sp, d, ppm, ws} = tr.terms;
     // (`icon-translate` moves an icon along Mercator, and on the globe such a step is longest at the equator, which is 4.01e7 meters long.)
-    const move = kept.move * (tr.globeness ? 4.01e7 * ppm / ws : 1);
+    // (It is not kept: it changes in a transition, #5989.)
+    const move = Math.hypot(...p.iconTranslate.eval(z) as [number, number]) * (tr.globeness ? 4.01e7 * ppm / ws : 1);
     // (The height of the camera above the highest ground in view. The perspective of flat ground at that height is the
     // largest one along a line of sight: other ground and the sphere of the globe are behind it.)
     const high = Math.max(1e-6, d * cp - ((tr.groundRange?.[1] ?? tr.ground) - tr.elevation) * ppm);
