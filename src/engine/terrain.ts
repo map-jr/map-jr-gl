@@ -359,7 +359,7 @@ export function terrainTiles(this: any, wanted: Set<string>): TerrainTile[] {
         // Relief shading that is lit from the viewer's side turns with the map: the picture is drawn again when the
         // map has turned a dozen degrees (the renderer waits until the map is still, see updateDrapes).
         const base = fine.has(tkey) && big-- > 0 ? 2048 : 1024;
-        out.push({id, key: tkey, base, size: pictureSize(base, zt, this.dpr), matrix: tr.tileMatrix4(id), view, items, signature, labels, light: viewLit ? Math.round(tr.bearing / 12) : 0, around, shift: around.size ? shift : '', complete, dem: demUnder.call(this, id), heights: mesh.data, heightsVersion: mesh.version});
+        out.push({id, key: tkey, base, size: pictureSize(base, zt, this.dpr), matrix: tr.tileMatrix4(id), view, items, signature, style: this.styleVersion, labels, light: viewLit ? Math.round(tr.bearing / 12) : 0, around, shift: around.size ? shift : '', complete, dem: demUnder.call(this, id), heights: mesh.data, heightsVersion: mesh.version});
     }
     return out;
 }
@@ -494,7 +494,9 @@ export function updateDrapes(this: any, s: Scene) {
         // (Except when a tile of a source with labels has come: its labels show at once, and its fills and lines with them, #4300.)
         if (d && !t.complete && now - d.at! < 500 && !sharpen && !grid && d.labels === t.labels) { d.used = this.frame; behind = true; continue; }
         const rough = !!s.moving && !quick && (!d || !!d.rough) , size = rough ? 512 : full;
-        if (d && budget-- <= 0) { d.used = this.frame; behind = true; continue; }
+        // (On a map at rest, a changed style shows on the whole ground in one frame, as in MapLibre GL JS: otherwise the old and the
+        // new color are side by side for some frames, #6023.)
+        if (d && (s.moving || d.style === t.style) && budget-- <= 0) { d.used = this.frame; behind = true; continue; }
         if (!d && !t.complete && fresh < Infinity) {
             // A new tile whose data is still on its way: for a short time, the picture of a coarser tile shows in its
             // place. Most tiles are complete in that time, and their picture is then made once, not twice.
@@ -521,7 +523,7 @@ export function updateDrapes(this: any, s: Scene) {
             this.drapes.set(t.key, d);
         }
         d.rough = rough;
-        d.signature = t.signature + custom; d.labels = t.labels; d.light = t.light; d.shift = t.shift; d.used = this.frame; d.at = now;
+        d.signature = t.signature + custom; d.style = t.style; d.labels = t.labels; d.light = t.light; d.shift = t.shift; d.used = this.frame; d.at = now;
         gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbo);
         gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, d.tex, 0);
         // (The picture can still be bound from the mesh of the last frame or from its mipmaps. A draw into it is then a

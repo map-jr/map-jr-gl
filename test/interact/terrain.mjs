@@ -234,5 +234,36 @@ export default async function terrain({page, mode}) {
         if (mode === 'main') check('[main] 3D terrain: a transition draws each picture of the ground once, none after idle, and the map is idle once (#5996)',
             one > 0 && steps.every(([k, v]) => v.late === 0 && v.idles === 1 && v.made > 0 && (!k.startsWith('compat') || v.made <= one * (/translate|replaced|delay/.test(k) ? 2 : 1))), JSON.stringify(Object.fromEntries(steps.map(([k, v]) => [k, [v.made, v.late, v.idles]]))));
     }
+    // #6023: with 3D terrain on a map at rest, a changed paint value shows on the whole ground in one frame. Before, two ground tiles
+    // in each frame took the new color. Each drawn frame is read at 48 points.
+    {
+        const r = await page.evaluate(async renderer => {
+            const {Map} = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const flat = Object.assign(document.createElement('canvas'), {width: 256, height: 256}), c = flat.getContext('2d');
+            c.fillStyle = 'rgb(128,0,0)'; c.fillRect(0, 0, 256, 256);
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:900px;height:700px;z-index:60'}));
+            const map = new Map({container: el, renderer, center: [0, 0], zoom: 4.9, attributionControl: false, fadeDuration: 0, style: {version: 8, terrain: {source: 'dem'},
+                sources: {dem: {type: 'raster-dem', tiles: [flat.toDataURL('image/png')], encoding: 'terrarium', tileSize: 256, maxzoom: 4}},
+                layers: [{id: 'bg', type: 'background', paint: {'background-color': '#f00', 'background-color-transition': {duration: 0}}}]}});
+            await new Promise(ok => map.once('idle', ok));
+            const g = Object.assign(document.createElement('canvas'), {width: 8, height: 6}).getContext('2d', {willReadFrequently: true}), frames = [];
+            g.imageSmoothingEnabled = false;
+            const read = () => { g.drawImage(map.getCanvas(), 0, 0, 8, 6); const d = g.getImageData(0, 0, 8, 6).data; let blue = 0; for (let i = 0; i < d.length; i += 4) if (d[i + 2] > 128) blue++; frames.push(blue); };
+            map.on('render', read);
+            const all = [];
+            for (const [color, want] of [['#00f', 48], ['#f00', 0], ['#00f', 48]]) {
+                await new Promise(ok => setTimeout(ok, 300));
+                frames.length = 0;
+                map.setPaintProperty('bg', 'background-color', color);
+                // (A frame of the worker can reach the page late: it is waited for.)
+                for (const end = performance.now() + 5000; frames.at(-1) !== want && performance.now() < end;) await new Promise(ok => setTimeout(ok, 50));
+                all.push([...frames]);
+            }
+            map.remove(); el.remove();
+            return all;
+        }, mode);
+        check(`[${mode}] 3D terrain: a changed color shows on the whole ground in one frame on a map at rest (#6023)`,
+            r.length === 3 && r.every((f, i) => f.at(-1) === (i % 2 ? 0 : 48) && f.every(n => n === 0 || n === 48)), JSON.stringify(r));
+    }
     await page.screenshot({path: `${out}/terrain-${mode}.png`});
 }
