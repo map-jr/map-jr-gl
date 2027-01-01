@@ -96,6 +96,29 @@ for (const projection of ['mercator', 'globe', 'equal-earth']) test(`a query tes
     }
 });
 
+for (const projection of ['mercator', 'globe', 'equal-earth']) test(`text-anchor moves text in a column across its line, as in MapLibre GL JS, and the circles of a query with it: ${projection} (#6073)`, () => {
+    for (const pitch of [0, 60]) for (const bearing of [80, 280]) for (const [anchor, side] of [['top', -1], ['bottom', 1]] as const) for (const extra of [{}, {'text-pitch-alignment': 'viewport'}, {'text-rotate': 40}, {'text-field': '東京\n'}, {'text-field': 'A東b京'}]) {
+        const layout = {'text-field': '東京都中央区', 'text-size': 24, ...extra}, a = place({...layout, 'text-anchor': anchor}, projection, [pitch, bearing]), b = place(layout, projection, [pitch, bearing]), what = `pitch ${pitch}, bearing ${bearing}, ${anchor}, ${JSON.stringify(extra)}`;
+        // (How far each glyph moves along the line, which reads down, and across it, to the right of the screen. The characters of Chinese stand
+        // upright, a quarter turn back from the line, and the Latin letters go along it.)
+        const c = a.p.curve!, o = b.p.curve!, n = o.length, across: number[] = [];
+        let gx = 0, gy = 0;
+        for (let i = 0; i < n; i += 3) {
+            const dx = c[i] - o[i], dy = c[i + 1] - o[i + 1], turned = o[i + 2] + (Math.abs(Math.sin(o[i + 2])) < 0.7 ? Math.PI / 2 : 0);
+            gx = Math.cos(turned); gy = Math.sin(turned);
+            assert.ok(gy > 0.7, `${what}: the text stands in a column`);
+            across.push(dx * gy - dy * gx);
+            // (On the ground of a tilted map a right angle is another angle on the screen.)
+            assert.ok(Math.abs(dx * gx + dy * gy) < (pitch ? 5 : 0.5), `${what}: a glyph moves by ${dx}, ${dy}, and the column goes by ${gx}, ${gy}`);
+            // (Half of the height of a line, which is 1.2 times the size of 24 px.)
+            assert.ok(pitch ? across[i / 3] * side > 9 : Math.abs(across[i / 3] * side - 14.4) < 0.5, `${what}: ${across[i / 3]} px across`);
+        }
+        const mid = (p: typeof a, k: number) => { const boxes = asked(p, p.tr, true).map(t => t.box); return (Math.min(...boxes.map(q => q[k])) + Math.max(...boxes.map(q => q[k + 2]))) / 2; };
+        const move = (mid(a, 0) - mid(b, 0)) * gy - (mid(a, 1) - mid(b, 1)) * gx, want = across.reduce((v, d) => v + d, 0) / across.length;
+        assert.ok(Math.abs(move - want) < 2, `${what}: the circles move by ${move} px and the text by ${want} px`);
+    }
+});
+
 for (const projection of ['mercator', 'globe', 'equal-earth']) test(`a query tests circles along the whole longest row of text on a line, without gaps: ${projection} (#6069)`, () => {
     for (const pitch of [0, 60]) for (const anchor of ['center', 'left', 'right']) for (const field of ['Main\nStreet North', 'Main Street\nNo', 'A\nMain Street\nB', '\nA\nStreet North\n']) {
         const a = place({'text-field': field, 'text-anchor': anchor}, projection, [pitch, 0], false), what = `${JSON.stringify(field)}, pitch ${pitch}, ${anchor}`, before = structuredClone(a.p.boxes);
