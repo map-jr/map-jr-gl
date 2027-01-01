@@ -486,6 +486,31 @@ export default async function cameraEvents({page, mode}) {
                 check(`[${mode}] a press with the ${name} button ${when === 'started' ? 'during a fling' : `right after a drag (${when})`} ${goesOn ? 'lets the fling go on' : 'ends the movement'} with one moveend (${['#6077', '#6075', '#6061'][button]})`,
                     [ours, api].every(r => r.ends === 1 && r.moveendLast && r.goesOn === goesOn), JSON.stringify({ours, api}));
             }
+            // stop() after the release of a drag ends the movement with one `moveend`, and no fling follows, also when the fling has not started or the page
+            // has no report of it (#6089). `at once`: in the task of the release. (The main API has no stop(): this is the one of its inner map.)
+            for (const after of ['at once', 0, 5, 20, 50]) {
+                const halted = async lib => {
+                    await open(lib, false);
+                    return page.evaluate(async after => {
+                        const d = window.dragLog, m = d.m._map ?? d.m, c = [...document.querySelectorAll('canvas')].at(-1), wait = ms => new Promise(r => setTimeout(r, ms));
+                        d.on('idle', () => d.log.push('idle'));
+                        const send = (type, x, button, buttons) => c.dispatchEvent(new PointerEvent(type, {bubbles: true, cancelable: true, clientX: x, clientY: 200, button, buttons, pointerId: 1, pointerType: 'mouse', isPrimary: true}));
+                        send('pointerdown', 80, 0, 1);
+                        for (let i = 1; i <= 8; i++) { send('pointermove', 80 + 30 * i, -1, 1); await new Promise(requestAnimationFrame); await wait(10); }
+                        send('pointerup', 320, 0, 0);
+                        if (after !== 'at once') await wait(after);
+                        const at = m.getCenter().lng;
+                        m.stop();
+                        await wait(1200);
+                        // (A later call stops a fling that runs, and the worker can be a frame ahead of the page.)
+                        const stays = after !== 'at once' || Math.abs(m.getCenter().lng - at) < 0.01, moving = m.isMoving(), log = d.end().at(-1);
+                        return {stays, moving, log};
+                    }, after);
+                };
+                const ours = await halted('ours'), api = await halted('main API');
+                check(`[${mode}] stop() ${after === 'at once' ? after : `${after} ms`} after the release of a drag ends the movement with one moveend (#6089)`,
+                    [ours, api].every(r => r.stays && !r.moving && r.log.split('moveend').length === 2 && r.log.split('movestart').length === 2 && /moveend.* idle$/.test(r.log)), JSON.stringify({ours, api}));
+            }
             // A wheel zoom that a drag begins in, or that begins in a drag, ends during the drag, as in MapLibre GL JS (#6044). `moving`: the drag begins while the
             // zoom moves. `arrived`: it begins after the zoom reached its end, and before `zoomend`. (A loaded machine can be too late for that: then again.)
             for (const globe of [false, true]) for (const when of ['moving', 'arrived', 'in the drag']) {

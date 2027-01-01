@@ -1904,8 +1904,11 @@ export class Map {
         return this.easeTo({...o, aroundPoint: still ? o.aroundPoint : undefined, duration: o.duration ?? 1});
     }
     private flight?: number[];
-    /** Stops the animation of the camera, where it is. */
-    stop() { this.eased = undefined; this.post({type: 'stop'}); this.jumped = this.seq; return this; }
+    /**
+     * Stops the animation of the camera, where it is. The inertia of a drag that waits or has just started ends here, as no report
+     * of the engine would end it (#6089). `own`: the caller ends the movement.
+     */
+    stop(own?: boolean) { this.eased = undefined; this.post({type: 'stop'}); this.jumped = this.seq; if (!own && this.awaitingInertia) { this.silenced = this.seq; this.halt(); } return this; }
 
     /**
      * Returns the center and zoom that fit `bounds` in the view. `offset` ([x, y] or {x, y}, CSS pixels) moves the box by that much from the middle of the view.
@@ -4057,12 +4060,13 @@ export class Map {
                 noPanFrame();
                 requestAnimationFrame(() => {
                     if (this.removed) return;
-                    if (list !== samples || this.dragging) { this.awaitingInertia = false; return; }
+                    // (`stop()` or a camera call since the release has ended the movement: no inertia follows, #6089.)
+                    if (list !== samples || this.dragging || !this.moving) { this.awaitingInertia = false; return; }
                     const t = performance.now();
                     if (pendingPan) list.push({t, ...pendingPan}), pendingPan = null;
                     const inertia = inertiaAt(t), [a, b] = inertia ? [] : inertiaSpan(list, t);
                     if (a && b && (a.x !== b.x || a.y !== b.y)) this.post({type: 'fling', dx: b.x - a.x, dy: b.y - a.y, ms: t - a.t});
-                    else { this.awaitingInertia = false; if (this.moving) this.released(wasPinch, inertia); }
+                    else { this.awaitingInertia = false; this.released(wasPinch, inertia); }
                 });
             } else if (wasDragging && this.moving) this.released(wasPinch);
             if (moved <= 3 && !(rotating && strayed) && e.type === 'pointerup' && e.button === 0 && !suppressClick) {
