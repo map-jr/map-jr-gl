@@ -58,7 +58,7 @@ test('the compatibility block has a table with one number in each cell, and link
 });
 
 test('the speed block has one table for each measure, with one number in each cell and the ratio', () => {
-    const block = speedBlock({date: '2026-11-19T10:00:00Z', commit: 'dea6a7f0123', rows: [
+    const block = speedBlock({date: '2026-11-19T10:00:00Z', from: '2026-11-10T10:00:00Z', runs: 10, commit: 'dea6a7f0123', rows: [
         {system: 'macOS', browser: 'Chromium', load: {maplibre: 904.4, mapJr: 431.2}, moving: {maplibre: 22, mapJr: 26.4}, markers: {maplibre: 5, mapJr: 23}},
         {system: 'Linux', browser: 'WebKit', load: {maplibre: 1277, mapJr: 511}, moving: null, markers: null},
     ]}, '6.17.0');
@@ -67,56 +67,81 @@ test('the speed block has one table for each measure, with one number in each ce
         ['macOS, Chromium', '22', '26', '1.20'],
         ['macOS, Chromium', '5', '23', '4.60'],
     ]);
-    assert.match(block, /the run of 2026-11-19, for commit dea6a7f\./);
+    assert.match(block, /the median of 10 runs from 2026-11-10 to 2026-11-19, and the newest run is for commit dea6a7f\./);
 });
 
-test('the speed figures have a row for each browser on a system with a GPU, also when one figure is missing (#3775)', () => {
-    const run = (name: string, date: string, bench: object[]) => JSON.stringify({name, date, commit: 'a254711aaaa', env: 'MapLibre GL JS 6.20.0', bench});
-    const full = [
-        {scenario: 'load', lib: 'maplibre', load: 678}, {scenario: 'load', lib: 'main', load: 500}, {scenario: 'load', lib: 'worker', load: 384},
-        {scenario: 'camera', lib: 'maplibre', panFps: 8}, {scenario: 'camera', lib: 'worker', panFps: 9},
-        {scenario: 'markers10000', lib: 'maplibre', panFps: 8}, {scenario: 'markers10000', lib: 'worker', panFps: 10},
-    ];
-    // The MapLibre GL JS load of this run is missing, and the run has no worker entry for the camera.
-    const partial = [{scenario: 'load', lib: 'worker', load: 458}, {scenario: 'camera', lib: 'maplibre', panFps: 8}, {scenario: 'camera', lib: 'main', panFps: 7}];
-    const files: Record<string, string> = {
-        'darwin-chromium.json': run('darwin-chromium', '2026-12-08T10:43:08Z', full),
-        'darwin-webkit.json': run('darwin-webkit', '2026-12-08T10:43:55Z', partial),
-        'darwin-firefox.json': 'not json',
-        // The runners of Linux and Windows draw in software.
-        'linux-chromium.json': run('linux-chromium', '2026-12-08T10:43:55Z', full),
-        'win32-chromium.json': run('win32-chromium', '2026-12-08T10:43:55Z', full),
-    };
+// A run of one browser whose figures are all `n` for Map Jr. GL and `2 * n` for MapLibre GL JS.
+const speedRunOf = (n: number, {version = '6.20.0', day = 1, change = (bench: {scenario: string, lib: string}[]): object[] => bench} = {}) => () => {
+    const bench = [['load', 'load'], ['camera', 'panFps'], ['markers10000', 'panFps']].flatMap(([scenario, field]) =>
+        [{scenario, lib: 'maplibre', [field]: 2 * n}, {scenario, lib: 'worker', [field]: n}]);
+    return JSON.stringify({date: `2026-12-${String(day).padStart(2, '0')}T10:00:00Z`, commit: `commit${day}`, env: `MapLibre GL JS ${version}`, bench: change(bench)});
+};
+// The newest run first, as the script gives them.
+const speedRuns = (values: number[]) => values.map((n, i) => speedRunOf(n, {day: 28 - i}));
+const quietly = (run: () => void) => {
     const warn = console.warn;
     console.warn = () => {};
-    const speed = speedFigures((file: string) => files[file] ?? null);
-    console.warn = warn;
-    assert.deepEqual(speed.rows.map((r: {system: string, browser: string}) => `${r.system}, ${r.browser}`), ['macOS, Chromium', 'macOS, WebKit']);
-    assert.deepEqual(speed.rows[1].load, {maplibre: null, mapJr: 458});
-    assert.deepEqual(speed.rows[1].moving, {maplibre: 8, mapJr: 7});
-    assert.equal(speed.rows[1].markers, null);
-    assert.equal(speed.commit, 'a254711aaaa');
-    assert.equal(speed.maplibre, '6.20.0');
-    const block = speedBlock(speed, '6.20.0');
-    assert.ok(block.includes('| macOS, WebKit |  | 458 |  |'), block);
-    assert.ok(block.includes('| macOS, WebKit | 8 | 7 | 0.88 |'), block);
-    assert.equal(speedFigures(() => null), null);
-});
+    try { run(); } finally { console.warn = warn; }
+};
+const rowNames = (speed: {rows: {system: string, browser: string}[]}) => speed.rows.map(r => `${r.system}, ${r.browser}`);
+
+test('the speed figures are the median of the last ten complete runs of each browser (#6029)', () => quietly(() => {
+    let read = 0;
+    const older = () => { read++; return speedRunOf(1000)(); };
+    // Sorted: 9, 10, 11, 12, 14, 16, 17, 18, 40, 41. The newest run is far from the median.
+    const speed = speedFigures({
+        'darwin-chromium.json': [...speedRuns([41, 9, 10, 11, 12, 14, 16, 17, 18, 40]), older],
+        'darwin-webkit.json': speedRuns(Array(10).fill(50)),
+        // The runners of Linux and Windows draw in software.
+        'linux-chromium.json': speedRuns(Array(10).fill(1)),
+    });
+    assert.equal(read, 0);
+    assert.deepEqual(rowNames(speed), ['macOS, Chromium', 'macOS, WebKit']);
+    assert.deepEqual(speed.rows[0].moving, {maplibre: 30, mapJr: 15});
+    assert.deepEqual([speed.runs, speed.from, speed.date, speed.commit, speed.maplibre], [10, '2026-12-19T10:00:00Z', '2026-12-28T10:00:00Z', 'commit28', '6.20.0']);
+    assert.match(speedBlock(speed, '6.20.0'), /the median of 10 runs from 2026-12-19 to 2026-12-28, and the newest run is for commit commit2\./);
+}));
+
+test('the speed figures leave out a run that lacks a figure, which does not count as zero (#6029)', () => quietly(() => {
+    const incomplete = [
+        // No file, a file that is not JSON, no MapLibre GL JS figure, no scenario, and a benchmark that did not end.
+        () => null,
+        () => 'not json',
+        speedRunOf(0, {change: bench => bench.filter(x => !(x.lib === 'maplibre' && x.scenario === 'load'))}),
+        speedRunOf(0, {change: bench => bench.filter(x => x.scenario !== 'markers10000')}),
+        speedRunOf(0, {change: () => []}),
+    ];
+    const other = speedRunOf(0, {version: '6.19.0'}), ten = speedRuns(Array(10).fill(20));
+    const speed = speedFigures({'darwin-chromium.json': [...incomplete, ten[0], other, ...ten.slice(1)], 'darwin-firefox.json': incomplete});
+    // A browser with no complete run has no row.
+    assert.deepEqual(rowNames(speed), ['macOS, Chromium']);
+    assert.deepEqual(speed.rows[0].load, {maplibre: 40, mapJr: 20});
+}));
+
+test('fewer than ten complete runs give a message and no figures (#6029)', () => quietly(() => {
+    const ten = speedRuns(Array(10).fill(20));
+    assert.throws(() => speedFigures({'darwin-chromium.json': ten, 'darwin-webkit.json': ten.slice(1)}),
+        /needs 10 complete runs of the workflow Browsers, and WebKit on macOS has 9 with MapLibre GL JS 6\.20\.0\. .*The speed is not changed\./);
+    // One browser has run a new MapLibre GL JS and the other one has not.
+    const newer = Array(10).fill(speedRunOf(20, {version: '6.21.0', day: 29}));
+    assert.throws(() => speedFigures({'darwin-chromium.json': newer, 'darwin-webkit.json': ten}), /WebKit on macOS has 0 with MapLibre GL JS 6\.21\.0\./);
+    assert.throws(() => speedFigures({}), /No browser has a complete run/);
+}));
 
 test('the speed block names the MapLibre GL JS that the run measured, and the installed one only for a run that recorded none (#2765)', () => {
     const rows = [{system: 'Linux', browser: 'WebKit', load: {maplibre: 1277, mapJr: 511}, moving: null, markers: null}];
-    assert.match(speedBlock({date: '2026-11-19T10:00:00Z', commit: 'dea6a7f0123', maplibre: '6.17.0', rows}, '6.20.0'), /and MapLibre GL JS 6\.17\.0\./);
-    assert.match(speedBlock({date: '2026-11-19T10:00:00Z', commit: 'dea6a7f0123', rows}, '6.20.0'), /and MapLibre GL JS 6\.20\.0\./);
+    assert.match(speedBlock({date: '2026-11-19T10:00:00Z', from: '2026-11-10T10:00:00Z', runs: 10, commit: 'dea6a7f0123', maplibre: '6.17.0', rows}, '6.20.0'), /and MapLibre GL JS 6\.17\.0\./);
+    assert.match(speedBlock({date: '2026-11-19T10:00:00Z', from: '2026-11-10T10:00:00Z', runs: 10, commit: 'dea6a7f0123', rows}, '6.20.0'), /and MapLibre GL JS 6\.20\.0\./);
 });
 
 test('the blocks of the page of sizes have the same numbers, and no link of the README', () => {
     const sizes = sizesBlock(figures);
     assert.deepEqual(cellsOf(sizes), [['Worker file', '84.3', '145.0', '58.1%'], ['Server renderer', '47.7', '', '']]);
     assert.match(sizes, /^<!-- sizes:start -->\n[\s\S]*\n<!-- sizes:end -->$/);
-    const speed = speedBlock({date: '2026-11-19T10:00:00Z', commit: 'dea6a7f0123', rows: [
+    const speed = speedBlock({date: '2026-11-19T10:00:00Z', from: '2026-11-10T10:00:00Z', runs: 10, commit: 'dea6a7f0123', rows: [
         {system: 'macOS', browser: 'Chromium', load: {maplibre: 904.4, mapJr: 431.2}, moving: null, markers: null}]}, '6.17.0');
     assert.deepEqual(cellsOf(speed), [['macOS, Chromium', '904', '431', '0.48']]);
-    assert.match(speed, /the run of 2026-11-19, for commit dea6a7f\./);
+    assert.match(speed, /for commit dea6a7f\./);
     assert.doesNotMatch(speed, /[Mm]easured/);
 });
 
