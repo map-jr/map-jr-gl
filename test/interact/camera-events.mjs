@@ -415,6 +415,7 @@ export default async function cameraEvents({page, mode}) {
             check(`[${mode}] a quick click during an ease ends it before mouseup and click, as in MapLibre GL JS (#6077)`,
                 clickOurs === clickMl && clickApi === clickMl && clickMl === 'movestart zoomstart mousedown zoomend moveend mouseup click', JSON.stringify({clickOurs, clickMl, clickApi}));
             // Over 3D terrain the center comes to the ground after that `moveend`, and a marker stays on its place. (The ease does not follow the hills.)
+            // A tile that arrives, a repaint or a second click before that is no second movement (#6131).
             const landed = await page.evaluate(async renderer => {
                 const {Map, Marker, addProtocol, removeProtocol} = await import('/dist/map-jr-gl-maplibre-compat.js');
                 const tile = Object.assign(document.createElement('canvas'), {width: 256, height: 256}), x = tile.getContext('2d'), d = x.createImageData(256, 256);
@@ -426,17 +427,18 @@ export default async function cameraEvents({page, mode}) {
                 const m = new Map({container: el, renderer, center: [10, 46], zoom: 11, pitch: 50, attributionControl: false, style: {version: 8, sources: {dem: {type: 'raster-dem', tiles: ['slope6077://{z}/{x}/{y}'], encoding: 'terrarium', tileSize: 256, maxzoom: 12}}, terrain: {source: 'dem'}, layers: [{id: 'bg', type: 'background'}]}});
                 await new Promise(r => m.once('idle', r));
                 new Marker({element: dot}).setLngLat([10.03, 46]).addTo(m);
-                let height;
-                m.on('moveend', () => { height = m.getCenterElevation(); });
+                let height, ends = 0;
+                m.on('moveend', () => { height ??= m.getCenterElevation(); ends++; });
                 m.easeTo({center: [10.2, 46], duration: 1500, easing: t => t});
                 await new Promise(r => m.on('move', () => { if (m.getCenter().lng > 10.09) r(); }));
-                for (const [type, buttons] of [['pointerdown', 1], ['pointerup', 0]]) m.getCanvas().dispatchEvent(new PointerEvent(type, {bubbles: true, cancelable: true, clientX: 200, clientY: 200, button: 0, buttons, pointerId: 1, pointerType: 'mouse', isPrimary: true}));
+                for (const [type, buttons] of [['pointerdown', 1], ['pointerup', 0], ['pointerdown', 1], ['pointerup', 0]]) m.getCanvas().dispatchEvent(new PointerEvent(type, {bubbles: true, cancelable: true, clientX: 200, clientY: 200, button: 0, buttons, pointerId: 1, pointerType: 'mouse', isPrimary: true}));
+                m.triggerRepaint();
                 await new Promise(r => setTimeout(r, 800));
-                const at = dot.getBoundingClientRect(), to = m.project([10.03, 46]), out = {off: Math.hypot(at.x + 5 - to.x, at.y + 5 - to.y), rose: m.getCenterElevation() - height, lng: m.getCenter().lng};
+                const at = dot.getBoundingClientRect(), to = m.project([10.03, 46]), out = {off: Math.hypot(at.x + 5 - to.x, at.y + 5 - to.y), rose: m.getCenterElevation() - height, lng: m.getCenter().lng, ends};
                 m.remove(); el.remove(); removeProtocol('slope6077');
                 return out;
             }, mode);
-            check(`[${mode}] a quick click that ends an ease over 3D terrain keeps a marker on its place (#6077)`, landed.off < 1.5 && Math.abs(landed.rose) > 100 && landed.lng < 10.19, JSON.stringify(landed));
+            check(`[${mode}] a quick click that ends an ease over 3D terrain fires one moveend and keeps a marker on its place (#6077, #6131)`, landed.ends === 1 && landed.off < 1.5 && Math.abs(landed.rose) > 100 && landed.lng < 10.19, JSON.stringify(landed));
             // A drag that stays down after its wheel zoom keeps the `idle` that the map waited with, and `stop()` in that `zoomend` ends the movement (#6044).
             // For the `idle` check, the wait of 200 ms is made longer and a repaint during it gives the `idle` that the map holds.
             const held = async (lib, stop) => {
