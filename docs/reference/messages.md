@@ -1928,6 +1928,16 @@ The layer "<id>": "ref" names "<ref>", which is not a layer that has no "ref" of
 <method>("<image name>"): the data has <length> values, but an image of <width>×<height> needs <expected> (width × height × 4, RGBA). Pass an array of that length.
 ```
 
+## E6033
+
+`Warning` `Server renderer`
+
+A tile that only `symbol-height-offset` needs does not fit into "maxTiles", or its request fails. The render goes on without it. The message is shown once for each source of a render.
+
+```text
+server render: a tile of the source "<source>" that only "symbol-height-offset" needs is left out, so the render can lack a raised symbol: <reason>. Pass a larger "maxTiles" (0 sets no limit), or check the "tiles" or "url" of the source and "allowHosts".
+```
+
 ## E1634
 
 `Warning` `Both entries`
