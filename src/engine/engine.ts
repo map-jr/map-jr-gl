@@ -489,6 +489,8 @@ export class Engine {
     private lastView = '';
     private wasIdle = false;
     private inResize = false;
+    /** The last frame is the one that a resize drew at once, and no command has come since. */
+    private drawnSize = false;
     /** The map has been idle once: the overview tiles wait for that (#326). */
     private wentIdle = false;
     /** Whether an `idle` has gone to the page. A first `idle` that a command of the page canceled in its task (`send` below) is owed to it (#4543). */
@@ -758,6 +760,10 @@ export class Engine {
     private exaggeration = 0;
     /** Counts changes to the style and its images, so cached terrain pictures know when they are out of date. */
     private styleVersion = 0;
+    /** Counts changes to the layers on the ground of 3D terrain (see `groundStyle` in terrain.ts), with the style and its layers that it was counted for. */
+    private groundVersion = 0;
+    private groundOf?: ResolvedStyle;
+    private groundJSON?: string;
     /** The parameters of `setSourceTileLodParams` by source. */
     private lod: Record<string, number[]> = Object.create(null);
     private invalidate() { this.placeDirty = true; this.viewId++; this.repaint(); }
@@ -963,8 +969,11 @@ export class Engine {
     /** The tiles of a source that cover the view of `tr`. The elevation source of 3D terrain has tiles of twice its size (see `viewCover`), unless `size` gives a size. */
     private coverOf(tr: Transform, source: string, size?: number) {
         const src = this.style.sources[source], ground = !size && this.style.terrain?.source === source;
-        return tr.tileCover(src.minzoom, src.maxzoom, size ?? (ground ? src.tileSize * 2 : src.tileSize), !ground && (src.type === 'raster' || src.type === 'raster-dem'), this.lod[source]);
+        const tiles = tr.tileCover(src.minzoom, src.maxzoom, size ??= ground ? src.tileSize * 2 : src.tileSize, !ground && (src.type === 'raster' || src.type === 'raster-dem'), this.lod[source]);
+        return this.airCode ? this.airCode.coverRaised.call(this, tr, source, tiles, size) : tiles;
     }
+    /** The part `raised`, once a style has a layer with `symbol-height-offset`: it finds the tiles that only such symbols need (#6025). */
+    private airCode?: Parts['raised'];
     private viewCover(source: string) {
         let cover = this.viewCovers.get(source);
         if (!cover) {
@@ -1200,6 +1209,8 @@ export class Engine {
         // (Those of image, video and canvas sources, `loadPicture`, are in the same part.)
         const rare = style.layers.filter(l => RARE_LAYERS.test(l.type) || style.sources[l.source!]?.coordinates).map(l => l.id);
         if (this.asksFor('layers', rare.length && rare, m => { if (m) { this.layerCode = m; this.styleVersion++; } this.spritePending--; this.invalidate(); })) this.spritePending++;
+        // (The tiles that only the symbols of `symbol-height-offset` need: see `coverOf`.)
+        if (this.asksFor('raised', style.layers.filter(l => l.layout?.['symbol-height-offset']).length, m => { this.airCode = m; this.spritePending--; this.invalidate(); })) this.spritePending++;
         // Space around the globe and above the horizon of Mercator: its code loads with the first style whose `sky` has
         // space (#4108, #4458). A map whose view shows no space is idle without it, as for the sky below (#5253). (A flat projection draws no sky.)
         const skyUse = !flatName(style.projection?.type) && style.sky;
@@ -1490,7 +1501,8 @@ export class Engine {
         // container both send the size after one change. It gets no new canvas and no frame at once.)
         const cv = this.canvas, sameSize = c.type === 'resize' && c.width === tr.width && c.height === tr.height && c.dpr === this.dpr && !!c.width && !!c.height
             && cv.width === Math.max(1, Math.round(c.width * c.dpr)) && cv.height === Math.max(1, Math.round(c.height * c.dpr)) && !this.lost;
-        if (c.type !== 'query' && c.type !== 'elevation' && c.type !== 'queryRendered' && c.type !== 'ping' && c.type !== 'tileReport' && c.type !== 'tileLoads' && c.type !== 'pause') { this.wasIdle = false; if (!DATA.test(c.type)) this.rest = false; }
+        const sized = this.drawnSize, was = this.wasIdle;
+        if (c.type !== 'query' && c.type !== 'elevation' && c.type !== 'queryRendered' && c.type !== 'ping' && c.type !== 'tileReport' && c.type !== 'tileLoads' && c.type !== 'pause') { this.wasIdle = this.drawnSize = false; if (!DATA.test(c.type)) this.rest = false; }
         // (The page numbers its commands. `idle` and `source` carry the last number, so that the page can tell a report
         // about a state from before its last command.)
         const seq = (c as {seq?: number}).seq;
@@ -1502,9 +1514,10 @@ export class Engine {
         switch (c.type) {
             case 'resize':
                 if (sameSize) {
-                    // (The page still gets its answer, a frame, and `idle` after that frame, as after any resize.)
-                    this.wasIdle = false;
-                    this.repaint();
+                    // (The page still gets its answer, a frame, and `idle` after that frame, as after any resize. When the last thing that
+                    // the engine did was to draw the frame of this size, for the other of the two, that frame counts for both, #6067.)
+                    if (!sized || this.wants !== this.served || !was && this.dataOwed) this.repaint();
+                    else if (was) { this.wasIdle = true; this.idleSoon(); }
                     this.emit({type: 'resized', width: c.width, height: c.height, dpr: c.dpr, buffer: [this.renderer.gl.drawingBufferWidth, this.renderer.gl.drawingBufferHeight]});
                     return;
                 }
@@ -1516,6 +1529,7 @@ export class Engine {
                 // map, for example) must not change the layout in that callback (#751).
                 this.inResize = true;
                 try { this.frame(); } finally { this.inResize = false; }
+                this.drawnSize = true;
                 this.emit({type: 'resized', width: c.width, height: c.height, dpr: c.dpr, buffer: [this.renderer.gl.drawingBufferWidth, this.renderer.gl.drawingBufferHeight]});
                 return;
             case 'jump': // (A change of the field of view alone keeps a running animation, as in MapLibre GL JS; #1858.)
@@ -2062,12 +2076,25 @@ export class Engine {
         this.wants++;
         if (this.scheduled) return;
         this.scheduled = true;
-        // (A resize draws its frame at once. When nothing has asked for a frame since that frame started, the frame
-        // that was asked for before it would draw the same picture a second time.)
+        if (!this.armed) this.nextFrame();
+    }
+    /**
+     * On the page, the engine also asks for the animation frame after each frame that it draws, and draws nothing there when nothing
+     * has changed. A callback of the page that runs before the one of the engine and changes a value in each frame would otherwise
+     * ask for the frame after it each second time, and the map drew 30 frames a second (#4173). It asks in a task after the frame, so that
+     * its callback stays behind those of the page: in front of them, it drew a frame, and a `resize()` of the page drew a second one.
+     */
+    private armed = false;
+    private nextFrame() {
         raf(() => {
+            this.armed = false;
+            if (!this.scheduled) return;
             const t = performance.now();
             this.gap = Math.min(t - this.rafAt, this.gap + 1); this.rafAt = t;
+            // (A resize draws its frame at once. When nothing has asked for a frame since that frame started, the frame
+            // that was asked for before it would draw the same picture a second time.)
             this.scheduled = false; this.idleSend?.(); if (this.paused && this.rest) this.catchUp(); else if (this.wants !== this.served) { if (this.gpuBehind()) { const skip = this.skipPreFrame; this.wants--; this.repaint(); this.skipPreFrame = skip; } else if (this.held && !this.ahead?.(this.took)) this.owed = t; else this.frame(); }
+            if (typeof document !== 'undefined') setTimeout(() => { if (!this.scheduled && !this.armed) { this.armed = true; this.nextFrame(); } });
         });
     }
     /** What a paused engine at rest does in place of a frame (see `rest`). */
@@ -2141,6 +2168,13 @@ export class Engine {
     }
     /** The `idle` of the last frame, waiting for the task after the frame (see `frame`). */
     private idleSend?: () => void;
+    /** Sends `idle` in a task after this one. */
+    private idleSoon() {
+        const seq = this.seq;
+        // (Not after the loss of the context: the page would fire `idle` before the new engine has the images, #5631.)
+        const send = this.idleSend = () => { if (this.idleSend === send) { this.idleSend = undefined; if (this.wasIdle && !this.lost && seq === this.seq) { this.idleSent = this.rest = true; this.emit({type: 'idle', seq}); } } };
+        setTimeout(send);
+    }
 
     /** The only movement is one that waits for its tiles (see `hold` of `Ease`). */
     private holding = false;
@@ -2794,14 +2828,14 @@ export class Engine {
         const calls = this.cameraCalls;
         const tr = this.tr, frameNo = ++this.frameNo, began = performance.now(), now = began, skipPre = this.skipPreFrame, frozen = this.frozen, clockAt = frozen ?? began;
         if (this.terrainPart && !this.terrainCode && this.renderer.linked('terrain')) this.terrainCode = this.terrainPart;
-        this.skipPreFrame = false;
+        this.skipPreFrame = this.drawnSize = false;
         this.served = this.wants;
         // (After the last paint transition the layers get their new values back, and a frame does no work for them, #960. A translate of
-        // a symbol layer that ends has moved its symbols: the labels are placed again, and a query takes the reach of the icons again, #5980.)
+        // a symbol layer that ends has moved its symbols: the labels are placed again, #5980.)
         this.drawnAt = clockAt;
         // (Before the line that ends the transitions: the pictures of the ground take the new values too, #5996.)
         if (this.transitionEnd) this.terrainCode?.landPaint.call(this, clockAt);
-        if (this.transitionEnd && clockAt >= this.transitionEnd) { this.transitionEnd = 0; for (const l of [...this.layers, this.light]) for (const k in l.p) { const to = (l.p[k] as any).to; if (!to) continue; l.p[k] = to; if (l.type === 'symbol' && (k === 'translate' || k === 'iconTranslate')) this.placeDirty = true, this.reaches.clear(); } }
+        if (this.transitionEnd && clockAt >= this.transitionEnd) { this.transitionEnd = 0; for (const l of [...this.layers, this.light]) for (const k in l.p) { const to = (l.p[k] as any).to; if (!to) continue; l.p[k] = to; if (l.type === 'symbol' && (k === 'translate' || k === 'iconTranslate')) this.placeDirty = true; } }
         compileFor(this.states); // (the sky of the style is compiled when it is drawn)
         if (this.lost || (tr.globeStops && !tr.globe)) return;
         // A map of size 0 (a container with `display: none`) needs no tiles and draws nothing. As in MapLibre GL JS, it is
@@ -3542,12 +3576,7 @@ export class Engine {
             clearTimeout(this.restTimer);
             if (this.terrainCode) this.restTimer = setTimeout(() => { if (this.wasIdle && !this.lost) this.terrainCode!.freeUnseen.call(this.renderer); }, 10000);
             if (typeof document !== 'undefined' && !this.inResize) { this.idleSent = true; this.rest = !moved; this.emit({type: 'idle', seq: this.seq}); }
-            else {
-                const seq = this.seq;
-                // (Not after the loss of the context: the page would fire `idle` before the new engine has the images, #5631.)
-                const send = this.idleSend = () => { if (this.idleSend === send) { this.idleSend = undefined; if (this.wasIdle && !this.lost && seq === this.seq) { this.idleSent = this.rest = true; this.emit({type: 'idle', seq}); } } };
-                setTimeout(send);
-            }
+            else this.idleSoon();
         }
         // (The page sets data in each frame before `load`: the tiles are never those of the newest data. The page decides whether this picture is enough, #5698.)
         if (settledDraw && !idle && !this.inResize) {

@@ -946,8 +946,9 @@ export function svgParts(s: SVGScene): SVGParts {
                 // character, for a label along a line, whose characters each have a place.)
                 // A CJK glyph of a glyph file whose font places its ideographs otherwise than the font of the browser on the baseline
                 // moves down by its `drops` with a `dy` at the start of its run, as the map draws it by `top` of the file (#3762).
+                // A section also moves by the `dy` of its glyphs, which has its "font-scale" and "vertical-align" (#6007).
                 const sections = (line: ShapedLine, keep?: boolean) => {
-                    const gs = rich(line), drops = keep ? undefined : line.drops, locals = keep ? undefined : line.glyphs?.some(g => g.local) ? line.glyphs : undefined;
+                    const gs = rich(line), drops = keep ? undefined : line.drops, locals = keep ? undefined : line.glyphs?.some(g => g.local || g.dy && !g.image) ? line.glyphs : undefined;
                     // (Text along a line keeps one character for each position, so an image becomes a space there; #4815.)
                     const blank = (ch: string) => keep && ch.length === 1 && !!shaped.images && ch.charCodeAt(0) - 0xE100 in shaped.images ? ' ' : ch;
                     if (!gs && !drops && !locals) return escapeXML(keep ? line.chars.map(blank).join('') : line.text.replace(/[\uE000-\uF8FF]/g, ''));
@@ -955,7 +956,7 @@ export function svgParts(s: SVGScene): SVGParts {
                     line.chars.forEach((ch, j) => {
                         const g = gs?.[j];
                         if (!keep && (g?.image || /[\uE000-\uF8FF]/.test(ch))) return;
-                        const at = g ? look(g) : '', d = ((drops?.[j] ?? 0) + (locals?.[j]?.local ? LOCAL_DROP : 0)) * k * z * (g?.scale ?? 1);
+                        const at = g ? look(g) : '', d = (((drops?.[j] ?? 0) + (locals?.[j]?.local ? LOCAL_DROP : 0)) * (g?.scale ?? 1) + (locals?.[j]?.dy ?? 0)) * k * z;
                         if (at !== cur || d !== moved) { out += span(open, run); open = (cur = at) + (d !== moved ? ` dy="${num(d - moved)}"` : ''); moved = d; run = ''; }
                         run += blank(ch);
                     });
@@ -982,7 +983,7 @@ export function svgParts(s: SVGScene): SVGParts {
                     // Text along a line: one position and rotation per character, which SVG text supports directly.
                     // A CJK glyph of a glyph file moves down by its `drops` in its own frame, as in a horizontal line (#3768).
                     let c = l.curve, g = l.ground;
-                    const line = joined(shaped), chars = line.chars, gs = rich(line), d = (i: number) => (line.drops?.[i] ?? 0) * k * (gs?.[i].scale ?? 1),
+                    const line = joined(shaped), chars = line.chars, gs = rich(line), d = (i: number) => ((line.drops?.[i] ?? 0) * (gs?.[i].scale ?? 1) + (line.glyphs?.[i]?.dy ?? 0)) * k,
                         at = (j: number) => chars.map((_, i) => (j ? Y : X)(c[i * 3 + j] + (j ? l.y + d(i) * Math.cos(c[i * 3 + 2]) : l.x - d(i) * Math.sin(c[i * 3 + 2])))).join(' ');
                     // `text-rotate` turns each glyph about the middle of its advance, 17/24 em above the middle of the line, as the map does (`textQuads`; #5557).
                     if (src.rotate) {
@@ -1017,6 +1018,8 @@ export function svgParts(s: SVGScene): SVGParts {
                     soften();
                     // An image inside the text has the place and the angle of its glyph on the line, one pixel times its font-scale after
                     // its place, 5 units above and 3 such pixels below the middle of the line, as the map draws it (see `iconQuads`; #3963, #5936), and `text-rotate` turns it as it does there (#5602).
+                    // (The scale of the row of each character; #5946.)
+                    const scales = shaped.images && shaped.lines.flatMap(r => r.chars.map(() => r.scale ?? 1));
                     if (shaped.images) chars.forEach((ch, i) => {
                         const c = l.curve!, g = l.ground, name = shaped.images![ch.charCodeAt(0) - 0xE100] ?? '', d = s.images?.get(name), r = s.sprite?.icons[name], along = g ? g[i * 3] : 1;
                         if (!(d || r) || !along) return;
@@ -1024,7 +1027,7 @@ export function svgParts(s: SVGScene): SVGParts {
                         const w = line.advances[i] * k, h = d ? w * d.height / d.width : w * r!.height / r!.width, gl = line.glyphs?.[i];
                         // (The image turns about the middle of its advance, 3 pixels times its font-scale above its top.)
                         const fs = gl?.scale ?? 1, rc = Math.cos(src.rotate), rs = Math.sin(src.rotate), rx = fs, ry = 3 * fs + h / 2;
-                        const u = w / 2 + rx * rc - ry * rs, v = ((gl?.dy ?? 0) - 5 - EM * BASELINE * (line.scale ?? 1)) * k - h / 2 + rx * rs + ry * rc;
+                        const u = w / 2 + rx * rc - ry * rs, v = ((gl?.dy ?? 0) - 5 - EM * BASELINE * scales![i]) * k - h / 2 + rx * rs + ry * rc;
                         const f = fit(i, [ax, ay, px, py], u, v, w / 2, h / 2), F = [f[0] * rc + f[2] * rs, f[1] * rc + f[3] * rs, f[2] * rc - f[0] * rs, f[3] * rc - f[1] * rs, f[4], f[5]], x = l.x + c[i * 3] + u * f[0] + v * f[2] + f[4], y = l.y + c[i * 3 + 1] + u * f[1] + v * f[3] + f[5];
                         put(name, !d, undefined, x, y, w, h, turn(x, y, a + src.rotate, g && F.slice(0, 4)), alpha('opacity', (l.alpha ?? 1) * (src.op ?? 1)));
                     });
