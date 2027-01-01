@@ -309,18 +309,21 @@ export default async function globe({page, mode, workerCan}) {
         // #6025: a symbol that `symbol-height-offset` raises to 500 km is drawn where MapLibre GL JS draws it while the ground of its
         // tile is out of view, also with a height from the data (known once its tile was in view), and a query finds it. The fill
         // of the same tile is not drawn, because its ground is behind the horizon. With the height 0 the symbol is gone too.
-        {
-            const cameras = [[[2.3522, 52.0566], 4.3, 179.9, 95], [[-6, 46], 4.3, 90, 95], [[12, 42], 4.5, -60, 93], [[2.3, 39], 4.2, 0, 95]], got = {};
-            for (const lib of ['ml', 'jr']) got[lib] = await page.evaluate(async ({lib, mode, cameras}) => {
+        // #6032: the same on a flat map with a pitch, for a height of 5 km and a tile below the bottom edge of the view.
+        for (const {type, name, issue, high, half, near, cameras} of [
+            {type: 'globe', name: 'the globe', issue: 6025, high: 5e5, half: 1, near: 4, cameras: [[[2.3522, 52.0566], 4.3, 179.9, 95], [[-6, 46], 4.3, 90, 95], [[12, 42], 4.5, -60, 93], [[2.3, 39], 4.2, 0, 95]]},
+            {type: 'mercator', name: 'a flat map with a pitch', issue: 6032, high: 5000, half: 0.01, near: 12, cameras: [[[2.468, 45.985], 11.2, 54, 62], [[2.528, 45.898], 10.9, 104, 68], [[2.56, 46.052], 10.3, 46, 72], [[2.594, 45.734], 10.4, 137, 80]]}]) {
+            const got = {};
+            for (const lib of ['ml', 'jr']) got[lib] = await page.evaluate(async ({lib, mode, cameras, type, high, half, near}) => {
                 const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
                 if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
                 const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:500px;height:500px;z-index:60'})), [x, y] = [2.3522, 45.9188];
                 const map = new mod.Map({container: el, ...lib === 'jr' && {renderer: mode}, attributionControl: false, fadeDuration: 0, pixelRatio: 1, maxPitch: 179, center: [100, 0], zoom: 4,
-                    canvasContextAttributes: {preserveDrawingBuffer: true}, style: {version: 8, projection: {type: 'globe'}, sources: {s: {type: 'geojson', data: {type: 'FeatureCollection', features: [
-                        {type: 'Feature', properties: {h: 5e5}, geometry: {type: 'Point', coordinates: [x, y]}},
-                        {type: 'Feature', properties: {}, geometry: {type: 'Polygon', coordinates: [[[x - 1, y - 1], [x + 1, y - 1], [x + 1, y + 1], [x - 1, y + 1], [x - 1, y - 1]]]}}]}}},
+                    canvasContextAttributes: {preserveDrawingBuffer: true}, style: {version: 8, projection: {type}, sources: {s: {type: 'geojson', data: {type: 'FeatureCollection', features: [
+                        {type: 'Feature', properties: {h: high}, geometry: {type: 'Point', coordinates: [x, y]}},
+                        {type: 'Feature', properties: {}, geometry: {type: 'Polygon', coordinates: [[[x - half, y - half], [x + half, y - half], [x + half, y + half], [x - half, y + half], [x - half, y - half]]]}}]}}},
                     layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, {id: 'fill', type: 'fill', source: 's', filter: ['!', ['has', 'h']], paint: {'fill-color': '#00f', 'fill-antialias': false}},
-                        {id: 'air', type: 'symbol', source: 's', filter: ['has', 'h'], layout: {'icon-image': 'red', 'icon-allow-overlap': true, 'icon-ignore-placement': true, 'symbol-height-offset': 5e5, 'symbol-height-anchor': 'absolute'}}]}});
+                        {id: 'air', type: 'symbol', source: 's', filter: ['has', 'h'], layout: {'icon-image': 'red', 'icon-allow-overlap': true, 'icon-ignore-placement': true, 'symbol-height-offset': high, 'symbol-height-anchor': 'absolute'}}]}});
                 map.addImage('red', {width: 24, height: 24, data: new Uint8Array(24 * 24 * 4).map((_, i) => i % 4 === 0 || i % 4 === 3 ? 255 : 0)});
                 const idle = () => new Promise(r => { map.once('idle', () => r(true)); map.triggerRepaint(); setTimeout(() => r(false), 20000); });
                 const look = async (center, zoom, bearing, pitch) => {
@@ -341,13 +344,13 @@ export default async function globe({page, mode, workerCan}) {
                     map.setLayoutProperty('air', 'symbol-height-offset', 0);
                     out.zero = await look(...cameras[1]);
                     map.setLayoutProperty('air', 'symbol-height-offset', ['get', 'h']);
-                    out.above = await look([x, y], 4, 0, 0);
+                    out.above = await look([x, y], near, 0, 0);
                     for (const c of cameras) out.data.push(await look(...c));
                     return out;
                 } finally { map.remove(); el.remove(); }
-            }, {lib, mode, cameras});
+            }, {lib, mode, cameras, type, high, half, near});
             const same = (a, b) => a.red > 300 && a.found === 1 && a.blue === 0 && Math.hypot(a.at[0] - b.at[0], a.at[1] - b.at[1]) <= 2;
-            check(`[${mode}] the globe: a symbol raised by symbol-height-offset is drawn where MapLibre GL JS draws it, and a query finds it, while its tile is out of view (#6025)`,
+            check(`[${mode}] ${name}: a symbol raised by symbol-height-offset is drawn where MapLibre GL JS draws it, and a query finds it, while its tile is out of view (#${issue})`,
                 got.jr.fixed.every((a, i) => same(a, got.ml.fixed[i])) && got.jr.data.every((a, i) => same(a, got.ml.data[i])) && got.jr.zero.red === 0 && got.jr.above.blue > 0, JSON.stringify(got));
         }
         // The atmosphere of a `sky` is drawn under the labels (#4097): a black label in the bright band of the atmosphere near

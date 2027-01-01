@@ -755,6 +755,8 @@ export class Transform {
     /** Where the engine ends flat ground, and the most tiles of a cover (`EngineTransform`). The page has neither: its cover ends at the horizon. */
     groundTop?(): number;
     declare maxTiles?: number;
+    /** The height in meters above the ground up to which the cover holds the tiles of symbols in the air. `withRaised` (raised-tiles.ts) sets it for its own cover. */
+    declare aloft?: number;
 
     /** With 3D terrain: where the camera itself is (mercator), and its height in the same meters as the terrain. */
     cameraPosition(): [number, number, number] {
