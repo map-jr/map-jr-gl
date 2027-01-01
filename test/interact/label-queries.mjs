@@ -1705,6 +1705,41 @@ export default async function labelQueries({page, mode, workerCan}) {
         });
         check('[compat] a query finds the icon of a point label with a text-field of only whitespace, with and without icon-allow-overlap, as in MapLibre GL JS, with both renderers (#6065)',
             ['ml', 'main', 'worker'].every(r => spaceText[r].on === 'false0,true0 false1,true1 false2,true2 false3,true3' && !spaceText[r].beside.trim()), JSON.stringify(spaceText));
+        // `text-anchor` top and bottom move CJK text that stands in a column across its line, as in MapLibre GL JS, and a query finds the text
+        // where it is drawn (#6073). `ink` is the middle of the text and `found` that of the points that a query finds, in pixels from the middle of the line.
+        const columnAnchors = await page.evaluate(async () => {
+            const out = {}, g = Object.assign(document.createElement('canvas'), {width: 600, height: 400}).getContext('2d', {willReadFrequently: true});
+            const cases = [['top', 80], ['bottom', 80], ['center', 80], ['top', -70], ['bottom', -70], ['bottom', 80, 'A東b京']], places = cases.map((_, k) => [k % 3 * 200 + 100, k < 3 ? 100 : 300]);
+            for (const [lib, renderer] of [['ml'], ['ours', 'main'], ['ours', 'worker']]) {
+                const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
+                if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:600px;height:400px'}));
+                // (At zoom 4 the world is 8192 px wide, and the middle of the map is at 0, 0.)
+                const at = (x, y) => [(x - 300) / 8192 * 360, Math.atan(Math.sinh((200 - y) / 8192 * 2 * Math.PI)) * 180 / Math.PI];
+                const line = (k, [x, y] = places[k], c = Math.cos(cases[k][1] * Math.PI / 180) * 90, s = Math.sin(cases[k][1] * Math.PI / 180) * 90) => ({type: 'Feature', properties: {k}, geometry: {type: 'LineString', coordinates: [at(x - c, y - s), at(x + c, y + s)]}});
+                const m = new mod.Map({container: el, ...renderer && {renderer}, center: [0, 0], zoom: 4, attributionControl: false, fadeDuration: 0, pixelRatio: 1, canvasContextAttributes: {preserveDrawingBuffer: true}, style: {version: 8, glyphs: location.origin + '/test-glyphs-2942/{fontstack}/{range}.pbf',
+                    sources: {l: {type: 'geojson', data: {type: 'FeatureCollection', features: cases.map((_, k) => line(k))}}}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, ...cases.map(([anchor,, field], k) => ({id: `c${k}`, type: 'symbol', source: 'l', filter: ['==', ['get', 'k'], k],
+                        layout: {'symbol-placement': 'line-center', 'text-field': field ?? '東京都', 'text-size': 20, 'text-anchor': anchor, 'text-allow-overlap': true, 'text-font': ['Open Sans Semibold,Arial Unicode MS Bold']}, paint: {'text-color': '#00f'}}))]}});
+                const event = name => new Promise((ok, no) => { m.once(name, ok); setTimeout(() => no(Error('no ' + name)), 30000); });
+                try {
+                    await event('idle');
+                    const drawn = event('render').then(() => { g.fillStyle = '#fff'; g.fillRect(0, 0, 600, 400); g.drawImage(m.getCanvas(), 0, 0, 600, 400); });
+                    m.triggerRepaint(); await drawn;
+                    const px = g.getImageData(0, 0, 600, 400).data;
+                    out[renderer ?? lib] = await Promise.all(places.map(async ([x, y], k) => {
+                        const middle = list => { const n = list.reduce((n, p) => n + p[2], 0); return [0, 1].map(i => Math.round(list.reduce((v, p) => v + p[i] * p[2], 0) / n * 10) / 10); }, ink = [], asks = [];
+                        for (let b = -99; b < 100; b++) for (let a = -99; a < 100; a++) { const v = 255 - px[((y + b) * 600 + x + a) * 4]; if (v) ink.push([a, b, v]); }
+                        for (let b = -60; b <= 60; b += 4) for (let a = -60; a <= 60; a += 4) asks.push((async () => (await m.queryRenderedFeatures([x + a, y + b], {layers: [`c${k}`]})).length && [a, b, 1])());
+                        const found = (await Promise.all(asks)).filter(Boolean);
+                        return {ink: middle(ink), found: middle(found), n: found.length};
+                    }));
+                } catch (e) { out[renderer ?? lib] = e.message; }
+                m.remove(); el.remove();
+            }
+            return out;
+        });
+        check('[compat] text-anchor top and bottom move CJK text in a column across its line, as in MapLibre GL JS, and a query finds it where it is drawn, with both renderers (#6073)',
+            ['main', 'worker'].every(r => columnAnchors.ml.length === 6 && columnAnchors[r].length === 6 && columnAnchors.ml.every((b, k) => { const a = columnAnchors[r][k]; return a.n > 30 && [0, 1].every(i => Math.abs(a.ink[i] - b.ink[i]) < 1 && Math.abs(a.found[i] - a.ink[i]) < 4); })), JSON.stringify(columnAnchors));
         // At pitch 0 and 1 a symbol that `symbol-height-offset` raises or lowers by 5 km has the size and the place of MapLibre GL JS, and a query finds it
         // there (#6070): text, text on the ground and icons, with a height of the layer and one of the data. `ink` is the middle of the symbol in
         // pixels from the middle of the map, `dark` its pixels, and `found` and `n` the middle and the count of the points that a query finds.

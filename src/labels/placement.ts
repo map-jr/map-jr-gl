@@ -2201,7 +2201,8 @@ function followLine(
     const v = side(l.anchor, .5, true), over = flip || !!v || !!l.rotate || top.width < sh.width || last.width < sh.width, seen = drawn && over;
     // (A line of rich text puts its baseline where the same line at a point has it (`lineMiddle`): a line with a larger
     // "font-scale" is taller, and its baseline is lower, as in MapLibre GL JS (`shapeLines`, `align`; #4143).)
-    // (`lane`: how far the empty rows move the one row of a column across the line, as in MapLibre GL JS, and `empty` is their height (#6064).)
+    // (`lane`: how far the vertical part of `text-anchor` (#6073) and the empty rows, whose height is `empty` (#6064), move the one row of a column across
+    // the line, as in MapLibre GL JS.)
     let drop = 0, away = 0, row = 0, next = 0, lane = 0;
     const empty = col ? (rows.length - 1) * sh.lineHeight * size : 0;
     // (The first `nc`, `ng`, `nm` and `ns` numbers of these lists: `mids` has the center of each glyph, and `at` its distance along the line.)
@@ -2216,7 +2217,7 @@ function followLine(
             seg = 1; pen = start + (top.width - r.width) * shift * size; next += r.advances.length;
             away = k && !col && (up || !bend) ? (lineMiddle(sh, row) + v * sh.height) * size : 0;
             drop = (lineMiddle(sh, row) + v * sh.height + BASELINE * EM * (r.scale ?? 1)) * size - away;
-            lane = empty && row * sh.lineHeight * size + (v - .5) * empty;
+            lane = col ? v * sh.height * size + (empty && (row * sh.lineHeight * size - .5 * empty)) : 0;
         }
         const a = ad[i] * size, mid = pen + a / 2;
         // (A glyph at a point of the line takes the direction of the piece that ends there, as in MapLibre GL JS
@@ -2293,9 +2294,9 @@ function followLine(
         // (On the ground its baseline and its half advance are on the axes of `upright`.)
         let gx = upright ? upright[0] : dx, gy = upright ? upright[1] : dy, hx = upright ? upright[2] : bx, hy = upright ? upright[3] : by;
         if (seen) {
-            // (The middle of the whole text at this glyph. A glyph that stands upright in a column moves along the line with `text-anchor`: see `dn` below.)
-            const along = col && F.vu[i], lift = along ? v * empty * fit : 0, d = (v * sh.height * size - away) * fit - lift;
-            mids[nm++] = cx + (along ? gx : up && !k ? 0 : hx) * d + hx * lift; mids[nm++] = cy + (along ? gy : up && !k ? 1 : hy) * d + hy * lift;
+            // (The middle of the whole text at this glyph.)
+            const along = col && F.vu[i], d = (v * sh.height * size - away) * fit;
+            mids[nm++] = cx + (up && !k ? 0 : hx) * d; mids[nm++] = cy + (up && !k ? 1 : hy) * d;
             if (l.rotate) {
                 // (The axes of the glyph: a glyph that stands upright in a column is a quarter turn back from the line.)
                 const level = up && !k, turnX = -17 * Math.sin(l.rotate) * size * fit, turnY = -17 * (1 - Math.cos(l.rotate)) * size * fit;
