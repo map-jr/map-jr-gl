@@ -3478,6 +3478,8 @@ export class Map {
         let taken = false;
         /** Where the first pointer went down, and whether it has been 3 pixels or more away from there. */
         let pressAt = {x: 0, y: 0}, strayed = false;
+        /** Where the last button of the mouse went down. */
+        let clickAt = pressAt;
         /** The `contextmenu` that came while a mouse button is down: it fires after `mouseup`, as in MapLibre GL JS (#6043). Chromium sends it at the
          * press on Linux and macOS, and after the release on Windows. `noMenu`: the press has become a gesture, which opens no menu. */
         let menu: MouseEvent | undefined, noMenu = false;
@@ -3660,7 +3662,7 @@ export class Map {
             try { if (capture) el.setPointerCapture(e.pointerId); } catch { /* synthetic events have no capturable pointer */ }
             // (A press after a release that waits is a new gesture: it waits too, and so do its moves and a double click.)
             if (holding && late) return later(e, () => down(e, false), true);
-            const p = pos(e), now = came(e);
+            const p = clickAt = pos(e), now = came(e);
             lastPointerType = e.pointerType;
             pointers.set(e.pointerId, p);
             if (e.pointerType === 'touch') fingers.add(e.pointerId);
@@ -3720,6 +3722,7 @@ export class Map {
             // (The left button lifts while another one is down: the browser sends this move and no `pointerup`. As in MapLibre GL JS, the drag ends here. The pointer stays and moves nothing, #6075.)
             else if (e.pointerType === 'mouse' && this.dragging && !rotating && !(e.buttons & 1)) { up(e); pointers.set(e.pointerId, pos(e)); inert = true; pressed = 0; }
             const p = pos(e), prev = pointers.get(e.pointerId);
+            if (!e.button && e.buttons & 1) clickAt = p;
             if (!prev) {
                 mouseEvent('mousemove', e);
                 return;
@@ -4161,6 +4164,13 @@ export class Map {
             if (wheelKind && value) send(value);
         }, {passive: false});
         listen('dblclick', e => inTurn(e, () => { if (lastPointerType === 'touch') return; /* touch double-taps are handled above, uniformly across browsers */ const p = pos(e); mouseEvent('dblclick', e, {}, () => { if (this.doubleClickZoom.isEnabled()) zoomStep(e.shiftKey ? -1 : 1, p.x, p.y); }); }));
+        // (A click while another button stays down: the browser sends no `pointerup` for it, #6103.)
+        const click = (e: MouseEvent): void => {
+            if (holding) return later(e, () => click(e));
+            const p = pos(e);
+            if (pointers.size && lastPointerType === 'mouse' && Math.hypot(p.x - clickAt.x, p.y - clickAt.y) < 3) mouseEvent('click', e);
+        };
+        listen('click', click);
         listen('contextmenu', e => {
             e.preventDefault();
             inTurn(e, () => {

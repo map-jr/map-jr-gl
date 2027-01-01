@@ -410,6 +410,23 @@ export default async function cameraEvents({page, mode}) {
                 check(`[${mode}] a turn during which the left button was pressed comes to rest when the ${first} button is released first, as in MapLibre GL JS (#6083)`,
                     [ours, ml, api].every(r => r.rests), JSON.stringify({ours, ml, api}));
             }
+            // A click with the left button while the middle one is down fires `click`, and a drag then fires none, as in MapLibre GL JS (#6103).
+            const clicksWhileDown = async lib => {
+                await open(lib, false);
+                const counts = [];
+                await page.evaluate(() => { const d = window.dragLog; d.clicks = 0; d.on('click', () => d.clicks++); });
+                for (const by of [0, 60]) {
+                    await page.mouse.move(150, 200); await page.mouse.down({button: 'middle'}); await page.mouse.move(200, 200);
+                    await page.mouse.down(); if (by) await page.mouse.move(200 + by, 200, {steps: 4}); await page.mouse.up();
+                    await page.mouse.up({button: 'middle'}); await page.waitForTimeout(150);
+                    counts.push(await page.evaluate(() => window.dragLog.clicks));
+                }
+                await page.evaluate(() => window.dragLog.end());
+                return counts.join();
+            };
+            const downOurs = await clicksWhileDown('ours'), downMl = await clicksWhileDown('ml'), downApi = await clicksWhileDown('main API');
+            check(`[${mode}] a left click while the middle button is down fires click, and a drag does not, as in MapLibre GL JS (#6103)`,
+                downOurs === downMl && downApi === downMl && downMl === '1,1', JSON.stringify({downOurs, downMl, downApi}));
             // A quick click ends an ease before `mouseup` and `click`, as in MapLibre GL JS (#6077). The page is busy before it, so the worker is a frame
             // ahead: the camera at `moveend` is the one that stays. (MapLibre GL JS reads the mouse events, and this library the pointer events.)
             const clicked = async lib => {
