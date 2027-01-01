@@ -1905,8 +1905,11 @@ export class Map {
         return this.easeTo({...o, aroundPoint: still ? o.aroundPoint : undefined, duration: o.duration ?? 1});
     }
     private flight?: number[];
-    /** Stops the animation of the camera, where it is. */
-    stop() { this.eased = undefined; this.post({type: 'stop'}); this.jumped = this.seq; return this; }
+    /**
+     * Stops the animation of the camera, where it is. The inertia of a drag that waits or has just started ends here, as no report
+     * of the engine would end it (#6089). `own`: the caller ends the movement.
+     */
+    stop(own?: boolean) { this.eased = undefined; this.post({type: 'stop'}); this.jumped = this.seq; if (!own && this.awaitingInertia) { this.silenced = this.seq; this.halt(); } return this; }
 
     /**
      * Returns the center and zoom that fit `bounds` in the view. `offset` ([x, y] or {x, y}, CSS pixels) moves the box by that much from the middle of the view.
@@ -3673,8 +3676,13 @@ export class Map {
             rolls = this.rollEnabled && ctrlRight; // MapLibre GL JS `rollEnabled`: Ctrl and the right button roll (and tilt) the map
             moved = pressed = 0; pinch = null; this.held = null; this.turned = 0;
             taken &&= pointers.size > 1;
+            const {listeners} = this;
             if (pointerEvent('start', e)) inert = taken = true;
             if (inert) return;
+            // (A press that moves nothing stops no ease: with another button, such as the middle one (#6075), or while `dragPan` is off (#6076). A fling that has not started goes on too: it needs its samples.)
+            const idle = !rotating && (e.button > 0 || e.pointerType === 'mouse' && !this.dragPan.isEnabled());
+            // (A listener of the press removed the map: as in MapLibre GL JS, the movement that this press stops still ends, with its events, #6102.)
+            if (this.removed) { if (!idle && !rotating) { this.listeners = listeners; this.silenced = this.seq; this.halt(); this.listeners = {}; } return; }
             // Shift and drag: a box to zoom to.
             if (e.shiftKey && e.button === 0 && e.pointerType === 'mouse' && this.boxZoom.isEnabled()) {
                 box = {x: p.x, y: p.y, el: this.container.appendChild(Object.assign(document.createElement('div'), {className: cls(this, 'boxzoom')}))};
@@ -3685,8 +3693,6 @@ export class Map {
             }
             flushPan();
             // (As in MapLibre GL JS, a press does not end a wheel zoom, #4274, and a press that can turn the map stops an ease only once it turns, #6061.)
-            // (Nor does a press that moves nothing: with another button, such as the middle one (#6075), or while `dragPan` is off (#6076). A fling that has not started goes on too: it needs its samples.)
-            const idle = !rotating && (e.button > 0 || e.pointerType === 'mouse' && !this.dragPan.isEnabled());
             if (!idle) samples = [];
             // (A press that stops a fling which has not started ends the movement here, as no report of the engine would.)
             if (pointers.size > 1 || !idle && (!rotating || this.awaitingInertia)) { stopAtPress(); if (this.awaitingInertia) endStopped(true); }
@@ -3851,7 +3857,7 @@ export class Map {
                     const list = pinchSamples;
                     pinchFrame ||= requestAnimationFrame(() => { pinchFrame = 0; list.push({t: performance.now(), x: pinchZ, y: pinchB}); });
                 }
-            } else if (rotating) { if (turnOff || !strayed && e.pointerType !== 'touch') return; if (!this.turned) { stopAtPress(); aim = {b: this.tr.bearing, p: this.tr.pitch}; } endStopped(); if (!this.removed) { const from = this.dragRotate.active ? prev : pressAt, dy = p.y - from.y; this.dragRotate.active = noMenu = true; const b = ctrlRight ? 0 : turn(from, p), t = performance.now(); aim = {b: aim.b + b, p: Math.max(this.tr.minPitch, Math.min(this.tr.maxPitch, aim.p - dy * 0.5))}; addTurnSample(samples, {t, x: aim.b, y: aim.p}); postTurn({type: 'rotate', delta: b, pitch: -dy * 0.5, ...rolls && {roll: (p.x - from.x) * (p.y < this.tr.cy ? -.3 : .3)}}); } } // right- or ctrl-drag: turn and tilt (of a mouse from 3 px, where the first step has the whole way from the press, as in MapLibre GL JS, #6042)
+            } else if (rotating) { if (turnOff || !(dx || dy) || !strayed && e.pointerType !== 'touch') return; if (!this.turned) { stopAtPress(); aim = {b: this.tr.bearing, p: this.tr.pitch}; } endStopped(); if (!this.removed) { const from = this.dragRotate.active ? prev : pressAt, dy = p.y - from.y; this.dragRotate.active = noMenu = true; const b = ctrlRight ? 0 : turn(from, p), t = performance.now(); aim = {b: aim.b + b, p: Math.max(this.tr.minPitch, Math.min(this.tr.maxPitch, aim.p - dy * 0.5))}; addTurnSample(samples, {t, x: aim.b, y: aim.p}); postTurn({type: 'rotate', delta: b, pitch: -dy * 0.5, ...rolls && {roll: (p.x - from.x) * (p.y < this.tr.cy ? -.3 : .3)}}); } } // right- or ctrl-drag: turn and tilt (of a mouse from 3 px, where the first step has the whole way from the press, as in MapLibre GL JS, #6042). Another button sends a move of no length: the engine reports no camera for it, and the turn would not end (#6083)
             else if (moved > 3 && pointers.size === 1 && (e.pointerType !== 'mouse' || e.buttons & 1 && (dx || dy)) && !panOff && this.dragPan.isEnabled() && !(e.pointerType === 'touch' && this.gated && (solo(e), true))) {
                 const pan = () => {
                     if (!this.dragging) startDrag(e);
@@ -4058,12 +4064,13 @@ export class Map {
                 noPanFrame();
                 requestAnimationFrame(() => {
                     if (this.removed) return;
-                    if (list !== samples || this.dragging) { this.awaitingInertia = false; return; }
+                    // (`stop()` or a camera call since the release has ended the movement: no inertia follows, #6089.)
+                    if (list !== samples || this.dragging || !this.moving) { this.awaitingInertia = false; return; }
                     const t = performance.now();
                     if (pendingPan) list.push({t, ...pendingPan}), pendingPan = null;
                     const inertia = inertiaAt(t), [a, b] = inertia ? [] : inertiaSpan(list, t);
                     if (a && b && (a.x !== b.x || a.y !== b.y)) this.post({type: 'fling', dx: b.x - a.x, dy: b.y - a.y, ms: t - a.t});
-                    else { this.awaitingInertia = false; if (this.moving) this.released(wasPinch, inertia); }
+                    else { this.awaitingInertia = false; this.released(wasPinch, inertia); }
                 });
             } else if (wasDragging && this.moving) this.released(wasPinch);
             if (moved <= 3 && !(rotating && strayed) && e.type === 'pointerup' && e.button === 0 && !suppressClick) {

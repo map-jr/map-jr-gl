@@ -393,6 +393,23 @@ export default async function cameraEvents({page, mode}) {
                 check(`[${mode}] a drag ${first === 'left' ? `with the ${other} button pressed during it` : `begun while the ${first} button is down`} ends when the left button lifts, as in MapLibre GL JS (#6075)`,
                     rest(ml) && [ours, api].every(r => rest(r) && r[0].at === ml[0].at), JSON.stringify({ours, ml, api}));
             }
+            // A turn with the right button ends when another button is pressed during it and the two are released in either order (#6083). The browser sends a
+            // move of no length for the other button.
+            for (const first of ['left', 'right']) {
+                const turned = async lib => {
+                    await open(lib, false); await page.mouse.move(150, 150);
+                    await page.evaluate(() => { const d = window.dragLog; d.on('idle', () => d.log.push('idle')); });
+                    const move = async from => { for (let v = from; v < from + 80; v += 20) { await page.mouse.move(150 + v, 150 + v / 4); await page.waitForTimeout(16); } };
+                    await page.mouse.down({button: 'right'}); await page.mouse.down();
+                    await move(20); await page.mouse.up({button: first});
+                    await move(100); await page.mouse.up({button: first === 'left' ? 'right' : 'left'});
+                    const rests = await page.waitForFunction(() => { const {log, m} = window.dragLog; return log.includes('moveend') && log.lastIndexOf('idle') > log.lastIndexOf('moveend') && !(m._map ?? m).isMoving(); }, null, {timeout: 4000, polling: 20}).then(() => true, () => false);
+                    return page.evaluate(rests => { const log = window.dragLog.end().at(-1), count = t => log.split(t).length; return {rests: rests && count('movestart') === count('moveend') && count('rotatestart') > 1 && count('rotatestart') === count('rotateend'), log}; }, rests);
+                };
+                const ours = await turned('ours'), ml = await turned('ml'), api = await turned('main API');
+                check(`[${mode}] a turn during which the left button was pressed comes to rest when the ${first} button is released first, as in MapLibre GL JS (#6083)`,
+                    [ours, ml, api].every(r => r.rests), JSON.stringify({ours, ml, api}));
+            }
             // A quick click ends an ease before `mouseup` and `click`, as in MapLibre GL JS (#6077). The page is busy before it, so the worker is a frame
             // ahead: the camera at `moveend` is the one that stays. (MapLibre GL JS reads the mouse events, and this library the pointer events.)
             const clicked = async lib => {
@@ -414,6 +431,21 @@ export default async function cameraEvents({page, mode}) {
             const clickOurs = await clicked('ours'), clickMl = await clicked('ml'), clickApi = await clicked('main API');
             check(`[${mode}] a quick click during an ease ends it before mouseup and click, as in MapLibre GL JS (#6077)`,
                 clickOurs === clickMl && clickApi === clickMl && clickMl === 'movestart zoomstart mousedown zoomend moveend mouseup click', JSON.stringify({clickOurs, clickMl, clickApi}));
+            // remove() in a listener of the press that stops an ease: the movement still ends, with its events, as in MapLibre GL JS (#6102). (An ease that ended
+            // before the press, on a loaded machine, runs again.)
+            const removedAt = async lib => {
+                for (let i = 0; ; i++) {
+                    await open(lib, false); await page.mouse.move(200, 150);
+                    await page.evaluate(() => { const d = window.dragLog; d.on('mousedown', () => { d.log.push('press'); if (d.m.remove) d.m.remove(); else d.m.destroy(); }); d.ease(); });
+                    await logged('zoom');
+                    await page.mouse.down(); await page.waitForTimeout(50); await page.mouse.up(); await page.waitForTimeout(100);
+                    const r = await page.evaluate(() => { const {log, m} = window.dragLog; for (const el of document.querySelectorAll('div[style*="z-index: 99"], div[style*="z-index:99"]')) el.remove(); return log.join(' ').replace(/ zoom\b/g, '') + ((m._map ?? m).isMoving() ? ', moving' : ''); });
+                    if (i === 4 || !(r.indexOf('moveend') > 0 && r.indexOf('moveend') < r.indexOf('press'))) return r;
+                }
+            };
+            const goneOurs = await removedAt('ours'), goneMl = await removedAt('ml'), goneApi = await removedAt('main API');
+            check(`[${mode}] remove() in a mousedown listener during an ease fires zoomend and moveend, as in MapLibre GL JS (#6102)`,
+                goneOurs === goneMl && goneApi === goneMl && goneMl === 'movestart zoomstart press zoomend moveend', JSON.stringify({goneOurs, goneMl, goneApi}));
             // Over 3D terrain the center comes to the ground after that `moveend`, and a marker stays on its place. (The ease does not follow the hills.)
             const landed = await page.evaluate(async renderer => {
                 const {Map, Marker, addProtocol, removeProtocol} = await import('/dist/map-jr-gl-maplibre-compat.js');
@@ -485,6 +517,31 @@ export default async function cameraEvents({page, mode}) {
                 const ours = await flung('ours'), api = await flung('main API');
                 check(`[${mode}] a press with the ${name} button ${when === 'started' ? 'during a fling' : `right after a drag (${when})`} ${goesOn ? 'lets the fling go on' : 'ends the movement'} with one moveend (${['#6077', '#6075', '#6061'][button]})`,
                     [ours, api].every(r => r.ends === 1 && r.moveendLast && r.goesOn === goesOn), JSON.stringify({ours, api}));
+            }
+            // stop() after the release of a drag ends the movement with one `moveend`, and no fling follows, also when the fling has not started or the page
+            // has no report of it (#6089). `at once`: in the task of the release. (The main API has no stop(): this is the one of its inner map.)
+            for (const after of ['at once', 0, 5, 20, 50]) {
+                const halted = async lib => {
+                    await open(lib, false);
+                    return page.evaluate(async after => {
+                        const d = window.dragLog, m = d.m._map ?? d.m, c = [...document.querySelectorAll('canvas')].at(-1), wait = ms => new Promise(r => setTimeout(r, ms));
+                        d.on('idle', () => d.log.push('idle'));
+                        const send = (type, x, button, buttons) => c.dispatchEvent(new PointerEvent(type, {bubbles: true, cancelable: true, clientX: x, clientY: 200, button, buttons, pointerId: 1, pointerType: 'mouse', isPrimary: true}));
+                        send('pointerdown', 80, 0, 1);
+                        for (let i = 1; i <= 8; i++) { send('pointermove', 80 + 30 * i, -1, 1); await new Promise(requestAnimationFrame); await wait(10); }
+                        send('pointerup', 320, 0, 0);
+                        if (after !== 'at once') await wait(after);
+                        const at = m.getCenter().lng;
+                        m.stop();
+                        await wait(1200);
+                        // (A later call stops a fling that runs, and the worker can be a frame ahead of the page.)
+                        const stays = after !== 'at once' || Math.abs(m.getCenter().lng - at) < 0.01, moving = m.isMoving(), log = d.end().at(-1);
+                        return {stays, moving, log};
+                    }, after);
+                };
+                const ours = await halted('ours'), api = await halted('main API');
+                check(`[${mode}] stop() ${after === 'at once' ? after : `${after} ms`} after the release of a drag ends the movement with one moveend (#6089)`,
+                    [ours, api].every(r => r.stays && !r.moving && r.log.split('moveend').length === 2 && r.log.split('movestart').length === 2 && /moveend.* idle$/.test(r.log)), JSON.stringify({ours, api}));
             }
             // A wheel zoom that a drag begins in, or that begins in a drag, ends during the drag, as in MapLibre GL JS (#6044). `moving`: the drag begins while the
             // zoom moves. `arrived`: it begins after the zoom reached its end, and before `zoomend`. (A loaded machine can be too late for that: then again.)
