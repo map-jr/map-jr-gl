@@ -1,11 +1,13 @@
 import type {LngLatBoundsInput} from './geo/lnglat.ts';
-import {EXTENT, MAX_PITCH, TILE_SIZE, projectionOf, type TileID, demLevel, fitBox, flatName, globeStops, globenessAt, groundHeight, heightsChanged, sides, toLngLat, type HeightGrid, type LngLatLike, type PaddingInput} from './geo/geo.ts';
+import {EXTENT, MAX_PITCH, TILE_SIZE, projectionOf, type TileID, demLevel, fitBox, flatName, typeOf, globeStops, globenessAt, groundHeight, heightsChanged, sides, toLngLat, type HeightGrid, type LngLatLike, type PaddingInput} from './geo/geo.ts';
 import {EngineTransform as Transform} from './geo/engine-transform.ts';
 import {FIRST_VIEW_KEY, applySSROverrides, type FirstViewOverrides, compileLayer, loadSprite, promoteIds, geometrySeeds, mltSources, resolveStyle, tileURL, type CompiledLayer, type Sprite} from './style/style.ts';
 import {TileBuilder, type ElevationTile} from './tiles/tiles.ts';
 import {encodePNG, reliefTile, shadeTile, tileImage} from './server/hillshade.ts';
 import {type Shaded, warpParts, warpView} from './server/warp.ts';
 import {filterForm} from './server/filter-form.ts';
+import {camera as flatCamera} from './geo/reproject.ts';
+import {withRaised} from './geo/raised-tiles.ts';
 import {covering, fit as globeFit, frame, globePath, glyphSecond, hidden, points, side, sphere, toLngLat as globeLngLat, toMerc, toScreen} from './geo/globe.ts';
 import type {TileImage, TileIR} from './tiles/tile.ts';
 import {CollisionGrid, LineLists, moveLabel, placeLabels, renderItems, seenOf, type RenderItem} from './labels/placement.ts';
@@ -387,9 +389,9 @@ function box(bounds: LngLatBoundsInput) {
  * `own` is the padding of the view (`padding` of the description), which moves the center already: the box fits into the part that
  * it leaves free, as `cameraForBounds` of the map does.
  */
-function fitBounds(bounds: LngLatBoundsInput, padding: PaddingInput | undefined, width: number, height: number, maxZoom = 22, own?: PaddingInput | null, bearing = 0) {
+function fitBounds(bounds: LngLatBoundsInput, padding: PaddingInput | undefined, width: number, height: number, maxZoom = 22, own?: PaddingInput | null, bearing = 0, proj?: Transform['proj']) {
     const p = sides(padding), o = sides(own ?? 0);
-    return fitBox(box(bounds), width, height, p.map((v, i) => v + o[i]), p, maxZoom, bearing);
+    return fitBox(box(bounds), width, height, p.map((v, i) => v + o[i]), p, maxZoom, bearing, undefined, proj);
 }
 
 const BASE64 = new TextEncoder().encode('ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/');
@@ -564,7 +566,7 @@ function viewFields(o: RenderOptions, warn: (message: string) => void = message 
 /** The prefix of the ids of the SVG of a first view: `m` and two characters made from its content (see `renderFirstView`). */
 const idPrefix = (svg: string) => 'm' + (1296 + parseInt(textKey(svg), 36) % 1296).toString(36).slice(1);
 
-/** The box of `initialView.bounds` of `renderElement`, and the camera of its fit on the globe, which the render writes. */
+/** The box of `initialView.bounds` of `renderElement`, and the camera of its fit on the globe or in a flat projection, which the render writes. */
 const ELEMENT_FIT = Symbol();
 type ElementFitOptions = {[ELEMENT_FIT]?: {bounds: LngLatBoundsInput; camera?: {center: {lng: number; lat: number}; zoom: number}}};
 
@@ -693,15 +695,24 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
     if (f.maxBounds) tr.maxBounds = box(f.maxBounds) as Transform['maxBounds'];
     tr.elevation = f.elevation ?? 0;
     const max = o.fitMaxZoom ?? (o as FirstViewOptionsBase).maxZoom ?? 22, element = (o as ElementFitOptions)[ELEMENT_FIT], bounds = o.bounds ?? element?.bounds;
-    const fit = o.bounds ? fitBounds(o.bounds, o.padding, o.width, o.height, max, f.padding, o.bearing ?? 0) : {center: o.center!, zoom: o.zoom!};
+    const fit = bounds ? fitBounds(bounds, o.padding, o.width, o.height, max, f.padding, o.bearing ?? 0, tr.proj) : {center: o.center!, zoom: o.zoom!};
+    // (The world of `identity` is not that of Mercator, in which `renderElement` fitted the box.)
+    if (element && tr.proj.name === 'identity') element.camera = fit as {center: {lng: number; lat: number}; zoom: number};
     tr.set(fit.center, fit.zoom, o.bearing ?? 0, pitch, o.roll ?? 0);
     // On the globe the fit goes on there, as `cameraForBounds` of the map does (`fit` of globe.ts). `renderElement` gives
-    // the flat fit as the center and the zoom, with its box beside them, and gets the camera of the globe back (#5993).
-    if (bounds && tr.globe) {
-        const pad = sides(o.padding), own = sides(f.padding ?? 0), [lng, lat] = toLngLat(fit.center), flat = {center: {lng, lat}, zoom: fit.zoom};
-        const g = tr.globe.fit(Object.assign(new Transform(), tr, {padding: own}), box(bounds), flat, pad.map((v, i) => v + own[i]), pad, max, o.bearing ?? 0);
+    // the fit in Mercator as the center and the zoom, with its box beside them, and gets the camera of the map back (#5993).
+    // In a flat projection (`fit` of reproject.ts) only that element does (#5997): an image with `bounds` stays the Mercator
+    // map that holds the box (E13208).
+    const name = typeOf(full.projection), flat = element && flatName(name);
+    if (bounds && (tr.globe || flat)) {
+        const pad = sides(o.padding), own = sides(f.padding ?? 0), [lng, lat] = toLngLat(fit.center), merc = {center: {lng, lat}, zoom: fit.zoom};
+        const t = Object.assign(new Transform(), tr, {padding: own});
+        if (flat) Object.assign(t, {flat, globeStops: globeStops(name), globe: flatCamera(flat) as unknown as Transform['globe']});
+        const g = t.globe!.fit(t, box(bounds), merc, pad.map((v, i) => v + own[i]), pad, max, o.bearing ?? 0);
+        // (A flat projection keeps the center on its world, as the map does when it takes the camera of the fit.)
+        if (flat) { t.set(g.center, g.zoom, o.bearing ?? 0); g.center = {lng: t.lng, lat: t.lat}; g.zoom = t.zoom; }
         tr.set(g.center, g.zoom, o.bearing ?? 0, pitch, o.roll ?? 0);
-        if (element && g !== flat) element.camera ??= g;
+        if (element && g !== merc) element.camera ??= g;
     }
     // The map keeps its first camera inside `maxBounds` as if it had no padding, and then again with the padding, which
     // comes later (MapLibre GL JS does the same with a padding that `jumpTo` sets after the start).
@@ -799,7 +810,10 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
     let req = 0, sprite: Sprite | null = null;
     const pictures: SVGScene['pictures'] = new Map(), views: SVGScene['views'] = new Map();
     const tooMany = (source: string) => new Error(`[map-jr-gl] E3243 server render: the view needs more than the "maxTiles" of ${tr.maxTiles} tiles from the source "${source}". Pass a smaller "width", "height" or "pitch", a higher "zoom", or a larger "maxTiles" (0 sets no limit).`);
-    const cover = (source: string, minzoom: number, maxzoom: number, tileSize: number, round?: boolean) => { try { return tr.tileCover(minzoom, maxzoom, tileSize, round); } catch (e) { if (e instanceof RangeError && e.message === 'tiles') throw tooMany(source); throw e; } };
+    // (Also the tiles out of view whose symbols `symbol-height-offset` raises into view, as in the map (#6025, #6032). A height from the
+    // data is not known before the tiles are built, so it brings no tile here.)
+    const aloft = (source: string, tiles: TileID[], minzoom: number, maxzoom: number, tileSize: number) => !(tr.flat && tr.globeness) ? withRaised(tr, tiles, Math.max(0, ...layers.map(l => l.type === 'symbol' && l.source === source && l.visible && tr.zoom >= l.minzoom && tr.zoom < l.maxzoom && !l.p.lift.dd && +l.p.lift.eval(tr.zoom) || 0)), minzoom, maxzoom, tileSize) : tiles;
+    const cover = (source: string, minzoom: number, maxzoom: number, tileSize: number, round?: boolean) => { try { return aloft(source, tr.tileCover(minzoom, maxzoom, tileSize, round), minzoom, maxzoom, tileSize); } catch (e) { if (e instanceof RangeError && e.message === 'tiles') throw tooMany(source); throw e; } };
     // A tile outside the `bounds` of its source is empty and is not requested, as in the map (`request` of the engine; #3679).
     const outside = ({bounds: b}: {bounds?: number[]}, z: number, x: number, y: number, n = 2 ** z, P = tr.proj) => !!b && (x + 1 <= P.x(b[0], b[3]) * n || x >= P.x(b[2], b[1]) * n || y + 1 <= P.y(b[0], b[3]) * n || y >= P.y(b[2], b[1]) * n);
     // 3D terrain (#3212): the heights of the elevation tiles of the view, as the map has them at rest. The tiles are those that
@@ -1628,7 +1642,7 @@ export async function renderElement(description: MapDescription, options: Elemen
     // The element has no attribute for `bounds`: it gets the center and the zoom of the fit, and the first view shows them (#1669).
     // (The map fits up to `fitMaxZoom`, else up to `maxZoom`. Bounds that cannot be read go to the render, which reports them.)
     let fit: unknown = !d.view && d.initialView?.bounds;
-    // (On the globe the fit goes on in the render, which has the style and its projection.)
+    // (On the globe and in a flat projection the fit goes on in the render, which has the style and its projection.)
     let element: ElementFitOptions[typeof ELEMENT_FIT];
     if (fit) try { const {center, zoom} = fitBounds(fit as LngLatBoundsInput, d.initialView?.fitPadding, width, height, d.initialView?.fitMaxZoom ?? d.maxZoom ?? 22, viewFields({viewPadding: d.padding} as RenderOptions).padding, Number(view.bearing) || 0); Object.assign(view, {center: [center.lng, center.lat], zoom}); element = {bounds: fit as LngLatBoundsInput}; fit = undefined; } catch { /* see above */ }
     let first = '';

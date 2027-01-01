@@ -73,6 +73,37 @@ test('globe: unproject inverts project while the globe is mixed with Mercator', 
     }
 });
 
+test('globe: unproject of the sky gives the place at the horizon in front of the camera, at a high pitch and in the mix with Mercator (#5804)', () => {
+    // (MapLibre GL JS 6.23.1 gives this place for each pixel of the sky that was read.)
+    const view = (center: [number, number], zoom: number, bearing: number, pitch: number) => {
+        const tr = make(center, zoom, 0, 0, [11, 1, 12, 0]);
+        tr.width = 1000; tr.height = 700; tr.maxPitch = 85;
+        tr.set(center, zoom, bearing, pitch);
+        return tr;
+    };
+    const example = view([-163.931, 41.939], 11.137, 93.7, 82.3);
+    for (const y of [0, 103, 200, 230]) {
+        const [lng, lat] = example.unproject(500, y);
+        assert.ok(Math.abs(lng + 161.6441) < 1e-3 && Math.abs(lat - 41.8061) < 1e-3, `y ${y}: ${lng},${lat}`);
+    }
+    let seed = 1, sky = 0;
+    const random = () => (seed = seed * 16807 % 2147483647) / 2147483647;
+    for (let i = 0; i < 400; i++) {
+        // (Below zoom 11 the map is a whole globe.)
+        const tr = view([random() * 360 - 180, random() * 120 - 60], 10.5 + random() * 1.5, random() * 360, 70 + random() * 15);
+        for (let k = 0; k < 10; k++) {
+            const px = random() * 1000, py = random() * 350, [lng, lat] = tr.unproject(px, py), [x, y] = tr.project(lng, lat), where = `${tr.lng},${tr.lat} ${tr.zoom} ${tr.bearing} ${tr.pitch}: ${px},${py} gives ${lng},${lat}`;
+            // (The degrees from the center in the direction of the view. A place behind the camera can also go back to the point.)
+            const ahead = ((lng - tr.lng + 540) % 360 - 180) * Math.cos(tr.lat * Math.PI / 180) * Math.sin(tr.bearing * Math.PI / 180) + (lat - tr.lat) * Math.cos(tr.bearing * Math.PI / 180);
+            if (Math.hypot(x - px, y - py) < 1 && ahead > 0) continue;
+            sky++;
+            assert.ok(ahead > 0, `behind the camera: ${where}`);
+            assert.ok(Math.abs(globe.side(tr, mercX(lng), mercY(lat))) < 1e-9, `not at the horizon: ${where}`);
+        }
+    }
+    assert.ok(sky > 500, `${sky} points of the sky`);
+});
+
 test('globe: unproject gives a latitude past 85.05° on a polar cap, and project goes back to the point (#703)', () => {
     const tr = make([0, 80], 2);
     const [lng, lat] = tr.unproject(400, 100), [x, y] = tr.project(lng, lat);

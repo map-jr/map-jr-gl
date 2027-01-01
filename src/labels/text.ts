@@ -508,12 +508,14 @@ abstract class BaseShaper implements Shaper {
                         if (g.align != null || g.image) g.dy = (h - (g.image ? g.imageHeight! : EM * (g.scale ?? 1))) * ((g.align ?? 1) - (g.image ? 0.5 : 1)) - (g.image ? (h - EM * l.scale + (LINE_HEIGHT - EM) * (l.scale - 1)) / 2 : 0);
                         // MapLibre GL JS scales a glyph about the top of its glyph box, which is 27.5 units above the baseline of a
                         // local glyph and 26.12 above that of a glyph file, and places that box as if it were 24 units tall: a
-                        // section of font-scale s sits lower by (top - 24) * (s - 1) units. It also puts the baseline of a line of
-                        // scale l 0.4 * 24 * l units below its top, where this library puts it BASELINE * 24 * l (#3042). A glyph
+                        // section of font-scale s sits lower by (top - 24) * (s - 1) units. The place of a line of scale l in MapLibre GL JS
+                        // is 24 * l units below its top, whatever the line height is, where `lineMiddle` and the baseline are half the
+                        // line height plus BASELINE * 24 units times l below it (#3042, #6007). A glyph
                         // from a local font has the difference in its `top` (LOCAL_DROP), which scales with it (#3960, #4027).
-                        if (!g.image) g.dy = (g.dy ?? 0) + ((g.file || g.local ? 17 + BASELINE * EM : 27.5) - EM) * ((g.scale ?? 1) - 1) + (0.4 - BASELINE) * EM * (l.scale - 1);
+                        if (!g.image) g.dy = (g.dy ?? 0) + ((g.file || g.local ? 17 + BASELINE * EM : 27.5) - EM) * ((g.scale ?? 1) - 1) + ((1 - BASELINE) * EM - LINE_HEIGHT / 2) * (l.scale - 1);
                     }
-                    tallest = Math.max(tallest, h - EM * l.scale + LINE_HEIGHT * l.scale);
+                    // (MapLibre GL JS does not count an empty line here, #6046.)
+                    if (l.chars.length) tallest = Math.max(tallest, h - EM * l.scale + LINE_HEIGHT * l.scale);
                 }
                 // When the tallest line is not as tall as the line height, MapLibre centers the block from its baseline
                 // offset (17 units) rather than from half the line height, which moves every line down by the difference.
