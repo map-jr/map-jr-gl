@@ -13,7 +13,7 @@ import {overlaps, type LabelSrc} from '../tiles/tile.ts';
 import {isGeometrySource, mapTranslate, tileURL, type CompiledLayer, type SourceInfo} from '../style/style.ts';
 import {VARIANT} from '../style/markers.ts';
 import {boxAround, CollisionGrid, eastAngle, flatSize, frameAt, groundSteps, liftOf, moveLabel, padBy, placeLabels, stretchAt, type Placed, type PlacedIcon} from '../labels/placement.ts';
-import type {Shaped} from '../labels/text.ts';
+import {EM, type Shaped} from '../labels/text.ts';
 import {boxOf, circleCenters, circleRadius, circleTouches, featureKey, fromWorld, meets, moveReach, movedCenter, pitchedCircles, queryTile, setReach, shiftBox, tileShift, tilesUnderBox, typed, type FoundFeature, type QueriedFeature, type TileQuery} from '../tiles/query.ts';
 import {buildingDepth, groundBehind, inTile, place} from '../tiles/query-buildings.ts';
 import type {Command} from './engine.ts';
@@ -361,6 +361,8 @@ export function labelBoxes(this: any, L: CompiledLayer, q: number[]) {
         const times = p.curve && /left|right/.test(p.src.anchor) ? 4 : 2;
         let far = 32;
         for (const b of [...p.boxes ?? [], p.iconBox ?? []]) for (let i = 0; i < b.length; i++) if (i < 4) far = Math.max(far, 32 + times * Math.abs(b[i] - (i % 2 ? p.ay : p.ax)));
+        // (The boxes of text with several rows on a line do not reach to the ends of its longest row: #6069.)
+        if (p.curve && p.shaped!.lines[1]) far += p.shaped!.width * p.size / EM;
         const near = ([mx, my]: number[]) => x + mx >= q[0] - far && x + mx <= q[2] + far && y + my >= q[1] - far && y + my <= q[3] + far;
         if (!near([0, 0]) && !leads.some(t => near(offset(p, t, x, y)))) continue;
         now.set(p, null);
@@ -460,8 +462,9 @@ function underIcon(this: any, L: CompiledLayer, q: FoundFeature, box: number[], 
     if (own.length) return false;
     const points = g?.type === 'Point' ? [g.coordinates as number[]] : g?.type === 'MultiPoint' ? g.coordinates as number[][] : null;
     // (A `{name}` token of the text is replaced as the tiles replace it, so that the text is the one that is drawn: a name that
-    // every object has, such as `constructor`, is a property only when the feature has it. #4268.)
-    const field = textOf(L.p.field.eval(z, f), where), text = L.p.field.tokens ? field.replace(/\{([^}]+)\}/g, (_, k) => textOf(ownProperty(f.properties, k), where, true)) : field;
+    // every object has, such as `constructor`, is a property only when the feature has it. #4268. A text of only whitespace is no text,
+    // as in the tiles, which can draw its icon apart from the labels: #6065.)
+    const field = textOf(L.p.field.eval(z, f), where), text = (L.p.field.tokens ? field.replace(/\{([^}]+)\}/g, (_, k) => textOf(ownProperty(f.properties, k), where, true)) : field).trim();
     const name = pickImage(textOf(L.p.icon.eval(z, f), where, true), n => imageNamed.call(this, n.split(VARIANT)[0])).split(VARIANT)[0];
     const image = imageNamed.call(this, (L.p.icon.tokens ? name.replace(/\{([^}]+)\}/g, (_, k) => textOf(ownProperty(f.properties, k), where, true)) : name).trim());
     // (A line or a polygon with an icon and no text is found only on its shown labels, as in MapLibre GL JS: its icon is always
