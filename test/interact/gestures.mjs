@@ -228,9 +228,8 @@ export default async function gestures({page, mode}) {
         'with touchZoomRotate off, two fingers pan': {at: 'all', off: 'touchZoomRotate', cam: [2.5, 2.542, 35.028, 0, 0], events: 'movestart dragstart dragend moveend', drags: true},
         // (`held`: each touch move is `defaultPrevented`. The canvas has `touch-action: pinch-zoom` then, and the browser would take the two fingers.)
         'with touchZoomRotate and touchPitch off, two fingers pan': {at: 'all', off: 'touchZoomRotate touchPitch', cam: [2.5, 2.542, 35.028, 0, 0], events: 'movestart dragstart dragend moveend', drags: true, held: true},
-        // (A pan on the globe changes the zoom with the latitude. It fired a pair of `zoomstart` and `zoomend` for each touch move. MapLibre GL JS
-        // has the same camera and fires no zoom event.)
-        'on the globe with touchZoomRotate off, the zoom ends once': {at: 'pan', off: 'touchZoomRotate', from: 5, globe: true, cam: [2.393, -4.073, 36.456, 0, 0], events: 'movestart dragstart zoomstart dragend zoomend moveend', drags: true},
+        // (A pan on the globe changes the zoom with the latitude. As in MapLibre GL JS, it fires no zoom event, #6060.)
+        'on the globe with touchZoomRotate off, two fingers pan and fire no zoom event': {at: 'pan', off: 'touchZoomRotate', from: 5, globe: true, cam: [2.393, -4.073, 36.456, 0, 0], events: 'movestart dragstart dragend moveend', drags: true},
         'with dragPan off, two fingers that keep their distance fire nothing': {at: 'pan', off: 'dragPan', cam: [2.5, 10, 30, 0, 0], events: '', drags: false},
         'touchZoomRotate.disable() during a pinch ends the zoom, and the pan goes on (#5921)': {at: 'all', off: 'touchZoomRotate', from: 7, cam: [3.178, 3.008, 33.952, 0, 0], events: 'movestart dragstart zoomstart zoomend dragend moveend', drags: true},
         'the zoom also ends once when the last step of the zoom and the next move come in one frame (#5921)': {at: 'all', off: 'touchZoomRotate', from: 7, quick: true, cam: [3.178, 3.008, 33.952, 0, 0], events: 'movestart dragstart zoomstart zoomend dragend moveend', drags: true},

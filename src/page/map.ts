@@ -1219,7 +1219,7 @@ export class Map {
         this.fire('error', {error: new Error(`[map-jr-gl] E242 The map could not copy data to its workers (${(e as Error).message}). Pass plain objects (toRaw() in Vue).`, {cause})});
     }
 
-    protected seen?: {zoom: number; bearing: number; pitch: number; roll: number};
+    protected seen?: {lat: number; zoom: number; bearing: number; pitch: number; roll: number};
     /**
      * The last pointer move of a drag pan whose `drag` event has not fired. As in MapLibre GL JS, `drag` fires after the
      * `move` of the frame that applies the move, once for the moves of one frame (or at the release).
@@ -1284,6 +1284,8 @@ export class Map {
     }
     /** The compat entry holds `idle` while a custom layer has not started: its first frame is not drawn yet (#2134), and until a wheel zoom ends (#5064). */
     protected holdIdle(_e: EngineEvent) { return false; }
+    /** Whether the zoom of the report `e` is a change that fires the events of the zoom. (The compat entry leaves out the one of a drag on the globe, #6060.) */
+    protected zoomed(e: {lat: number; zoom: number}, was: {lat: number; zoom: number}) { return e.zoom !== was.zoom; }
     /** @internal */
     protected onEngineEvent(e: EngineEvent) {
         if (__DEV__ && e.type !== 'camera' && e.type !== 'heights' && e.type !== 'result') this.note('engine: ' + e.type, e.type === 'pong' ? e.n : e.type === 'idle' ? {seq: e.seq, expected: this.seq} : e.type === 'frame' ? {first: !this.drew} : e.type === 'error' ? e.message : undefined);
@@ -1294,8 +1296,8 @@ export class Map {
             this.drawnAll = !!e.tiles && e.seq === this.seq;
             // Compared with the last camera that the engine reported, not with `this.tr`: jumpTo writes `this.tr` in advance.
             const was = this.seen ?? this.tr, late = (e.seq ?? Infinity) <= this.axesEnded;
-            const axes = ([['zoom', 'zooming', 'zoom'], ['bearing', 'rotating', 'rotate'], ['pitch', 'pitching', 'pitch'], ['roll', 'rolling', 'roll']] as const).map(([of, on, type]) => [!late && e[of] !== was[of], on, type] as const);
-            this.seen = {zoom: e.zoom, bearing: e.bearing, pitch: e.pitch, roll: e.roll};
+            const axes = ([['zoom', 'zooming', 'zoom'], ['bearing', 'rotating', 'rotate'], ['pitch', 'pitching', 'pitch'], ['roll', 'rolling', 'roll']] as const).map(([of, on, type]) => [!late && (of === 'zoom' ? this.zoomed(e, was) : e[of] !== was[of]), on, type] as const);
+            this.seen = {lat: e.lat, zoom: e.zoom, bearing: e.bearing, pitch: e.pitch, roll: e.roll};
             if (e.seq !== undefined) this.wheelsTo(this.reported = e.seq, e.wheel);
             this.cameraAt = e.at;
             // (The engine can have moved before its first report, to a point that the camera follows.)

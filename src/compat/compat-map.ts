@@ -14,7 +14,7 @@ import {defaults as loadDefaults} from '../page/loader.ts';
 import {absolute, baseOf, before, fromPage, LAYER_TYPES} from '../style/resolve.ts';
 import type {SpriteInput} from '../page/host.ts';
 import {coverTiles, levelsVary, lodZoom} from '../geo/tile-cover.ts';
-import {Transform, demLevel, clamp, MIN_TILE_SIZE, sides, toLngLat, globenessAt, TILE_SIZE, FOV, EARTH_CIRCUMFERENCE, type LngLatLike} from '../geo/geo.ts';
+import {Transform, demLevel, clamp, MIN_TILE_SIZE, sides, toLngLat, globenessAt, keepSize, TILE_SIZE, FOV, EARTH_CIRCUMFERENCE, type LngLatLike} from '../geo/geo.ts';
 import {LngLat, LngLatBounds, lngLat, type LngLatBoundsInput} from '../geo/lnglat.ts';
 import {followClock, isTimeFrozen, now} from './clock.ts';
 import type {ScrollZoomHandler, TouchZoomRotateHandler, SetClusterOptions, AddLayerObject, CustomLayerInterface, StyleImageInterface, GeoJSONFeature, MapGeoJSONFeature, MapEventType, MapLayerEventType, Source, MapOptions, EaseToOptions, PreloadOption, AnimationOptions, StyleSwapOptions, FitBoundsOptions, QuerySourceFeatureOptions, FeatureIdentifier, StyleSpecification, Subscription} from './compat-types.ts';
@@ -691,6 +691,16 @@ export class Map extends CoreMap {
     /** The wait for the end of a wheel zoom, and the `idle` of the engine that came during it. */
     declare private wheelRest?: ReturnType<typeof setTimeout>;
     declare private idleHeld?: EngineEvent;
+    /**
+     * As in MapLibre GL JS, a drag on the globe fires no events of the zoom, which changes with the latitude so that the globe keeps its
+     * size (#6060). A wheel or a pinch during the drag changes that size too. (At `maxZoom` a drag to the equator makes the globe smaller.)
+     */
+    protected override zoomed(e: {lat: number; zoom: number; moving?: boolean}, was: {lat: number; zoom: number}) {
+        const {tr} = this;
+        if (!this.forMapLibre || !tr.globeness || !this.dragging && (!this.awaitingInertia || e.moving)) return super.zoomed(e, was);
+        const by = e.zoom - was.zoom - keepSize(tr.scaleLat(was.lat), tr.scaleLat(e.lat));
+        return by > 1e-9 || by < -1e-9 && e.zoom < tr.maxZoom;
+    }
     /** As in MapLibre GL JS, a wheel zoom ends 200 ms after its last frame, and an event before that goes on with it (#5064). */
     protected override rested() { if (this.scrollZoom.isActive()) this.endWheel(200); else this.halt(); }
     private endWheel(ms: number) {
