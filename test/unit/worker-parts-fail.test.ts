@@ -17,7 +17,8 @@ test('a GeoJSON part that fails in a tile worker answers the message with its er
         await port.onmessage({data: {type: 'geojson', id: -1, source: 'g', data: {type: 'Point', coordinates: [0, 0]}}});
         await new Promise(r => setTimeout(r, 20));
         assert.equal(unhandled.length, 0, String(unhandled[0]));
-        assert.deepEqual(sent, [{id: -1, error: failure}]);
+        // (The answer names the other fields of an error too, which are undefined here.)
+        assert.deepEqual(JSON.parse(JSON.stringify(sent)), [{id: -1, error: failure}]);
     } finally { process.off('unhandledRejection', onUnhandled); }
 });
 

@@ -79,7 +79,7 @@ adds.
 | `cooperativeGestures` (read only) | `{enable(): void; disable: () => void; isEnabled: () => boolean; isActive: () => boolean; isBypassed: (event: MouseEvent \| PointerEvent \| WheelEvent) => boolean}` | As in MapLibre GL JS: with it on, the wheel zooms only with Ctrl (⌘ on a Mac), and one finger scrolls the page. |
 | `coveringTiles` | `(o: {tileSize: number; minzoom?: number; maxzoom?: number; roundZoom?: boolean}) => {canonical: {z: number; x: number; y: number; key: string}; wrap: number; overscaledZ: number; key: string}[]` | Returns the tiles that cover the view, as plain objects `{canonical: {z, x, y, key}, wrap, overscaledZ, key}`. |
 | `doubleClickZoom` (read only) | `InteractionHandler` | A double click or a double tap zooms in by one level. |
-| `dragPan` (read only) | `InteractionHandler` | A drag with the mouse or one finger moves the map. |
+| `dragPan` (read only) | `InteractionHandler` | A drag with the mouse, one finger or two fingers moves the map. |
 | `dragRotate` (read only) | `InteractionHandler` | A drag with the right mouse button, or with Ctrl and the left one, turns and tilts the map. |
 | `easeTo` | `(o: EaseToOptions, eventData?: EventData) => this` | Moves the camera to a view with an animation of 500 ms unless `o` sets `duration`, as in MapLibre GL JS. |
 | `fire` | `(type: string \| {type: string}, data?: Record<string, unknown>) => void \| PromiseLike<unknown>` | Calls the listeners of the event `type` with `data` as the event, as in MapLibre GL JS. |
@@ -106,7 +106,7 @@ adds.
 | `getLayersOrder` | `() => string[]` | Returns the ids of the style layers, from the bottom layer up. |
 | `getLayoutProperty` | `(layerId: string, name: string) => unknown` | Returns the value of a layout property as the style sets it, or `undefined` when the style does not set it. |
 | `getLight` | `() => {anchor?: string; position?: number[]; color?: string; intensity?: number; 'ambient-color'?: string; 'ambient-intensity'?: number}` | Returns the fields of the light that the map draws with, or `{}` when no style and no `setLight` call gave one. |
-| `getMaxBounds` | `() => LngLatBounds \| null` | The box that the center stays in, as a `LngLatBounds`, or `null`. |
+| `getMaxBounds` | `() => LngLatBounds \| null` | Returns the box that the map center stays in, or `null` when there is none. |
 | `getMaxPitch` | `() => number` | Returns the largest pitch that the user can reach, in degrees. |
 | `getMaxZoom` | `() => number` | Returns the largest zoom level that the user can reach. |
 | `getMinPitch` | `() => number` | Returns the smallest pitch that the user can reach, in degrees. |

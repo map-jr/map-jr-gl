@@ -16,7 +16,7 @@ test('each part of the worker has its URL on the page, and the worker file expor
     const loader = src('loader.ts'), worker = src('worker.ts');
     const exported = new Set([...worker.matchAll(/^export \{([^}]+)\} from/gm)].flatMap(m => m[1].split(',').map(s => s.trim())));
     for (const {name, file} of parts) {
-        assert.ok(loader.includes(`${name}: at('${name}', () => new URL(/* @vite-ignore */ './map-jr-gl-worker-${name}.js?no-inline', import.meta.url))`), `loader.ts has no URL for the part ${name}`);
+        assert.ok(loader.includes(`${name}: () => new URL(/* @vite-ignore */ './map-jr-gl-worker-${name}.js?no-inline', import.meta.url)`), `loader.ts has no URL for the part ${name}`);
         // (A part file reads the modules that it imports from the worker file: a name that is not exported would be undefined.)
         // (A part made of other modules, as dem.ts is, imports what they import. The part `query` contains query-buildings.ts, which engine-query.ts imports, and `raised` contains query-screen.ts.)
         const own = [file, ...[...src(file + '.ts').matchAll(/^export \* from '(?:\.\.?\/)+(?:[\w-]+\/)*([\w-]+)\.ts';$/gm)].map(m => m[1]), ...name === 'query' ? ['query-buildings'] : name === 'raised' ? ['query-screen'] : []];

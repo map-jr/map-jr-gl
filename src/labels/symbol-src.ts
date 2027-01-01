@@ -9,7 +9,7 @@ import {justification, overlaps, type LabelSrc} from '../tiles/tile.ts';
 import {radialOffset} from './placement.ts';
 
 /** A letter of a cursive script (Arabic, Syriac, Mongolian, ...) turns `text-letter-spacing` off for the whole label, also for the Latin letters in it, as in MapLibre GL JS (#1791). Only the letters of the basic plane count. */
-const CURSIVE = /(?![\u{10000}-\u{10FFFF}])[\p{sc=Arab}\p{sc=Syrc}\p{sc=Nkoo}\p{sc=Mand}\p{sc=Mong}\p{sc=Phag}]/u;
+const CURSIVE = /(?![\u{10000}-\u{10ffff}])[\p{sc=Arab}\p{sc=Syrc}\p{sc=Nkoo}\p{sc=Mand}\p{sc=Mong}\p{sc=Phag}]/u;
 
 /** `parts.map(each).join(sep)` without the array of `map`: the arrays of `map` are packed or holey to V8 by whether the
  * caller runs optimized, and `buildTile` left its optimized code at `join` when it met the other kind (#3361). */
@@ -46,7 +46,7 @@ export function symbolSrc(p: CompiledLayer['p'], f: Feature, zl: number, zs: num
     if (tt === 'uppercase' || tt === 'lowercase') {
         // (Image names inside the text and the style marks of `format` sections are left as they are: #4253.)
         const change = (t: string) => tt === 'uppercase' ? t.toUpperCase() : t.toLowerCase();
-        text = mapJoin(text.split(/(\uE000[^\uE001]*\uE001|\uE002[^\uE003]*\uE003)/), (part, i) => i % 2 ? part : change(part), '');
+        text = mapJoin(text.split(/(\ue000[^\ue001]*\ue001|\ue002[^\ue003]*\ue003)/), (part, i) => i % 2 ? part : change(part), '');
     }
     // An opacity or a size that is the same for the whole layer is found again when labels are placed, at the zoom
     // of the map: a tile is shown at zooms other than its own. Only a value for each feature is kept here.
