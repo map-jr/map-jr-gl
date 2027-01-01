@@ -2197,7 +2197,7 @@ function followLine(
     // The circles reach from the first glyph of the first row to the last glyph of the last row, as in MapLibre GL JS, and those of a query
     // along the longest row, which covers the others, because the rows are centered (#6069).)
     // (`text-rotate` turns each glyph about a point 17 units above the middle of its row (see `textQuads` in gl.ts), which moves
-    // its middle by (`turnX`, `turnY`) along and across the glyph. The circles of a query move so too.)
+    // its middle by (`turnX`, `turnY`) along and across the line. The circles of a query move so too.)
     const v = side(l.anchor, .5, true), over = flip || !!v || !!l.rotate || top.width < sh.width || last.width < sh.width, seen = drawn && over;
     // (A line of rich text puts its baseline where the same line at a point has it (`lineMiddle`): a line with a larger
     // "font-scale" is taller, and its baseline is lower, as in MapLibre GL JS (`shapeLines`, `align`; #4143).)
@@ -2295,13 +2295,12 @@ function followLine(
         let gx = upright ? upright[0] : dx, gy = upright ? upright[1] : dy, hx = upright ? upright[2] : bx, hy = upright ? upright[3] : by;
         if (seen) {
             // (The middle of the whole text at this glyph.)
-            const along = col && F.vu[i], d = (v * sh.height * size - away) * fit;
+            const d = (v * sh.height * size - away) * fit;
             mids[nm++] = cx + (up && !k ? 0 : hx) * d; mids[nm++] = cy + (up && !k ? 1 : hy) * d;
             if (l.rotate) {
-                // (The axes of the glyph: a glyph that stands upright in a column is a quarter turn back from the line.)
                 const level = up && !k, turnX = -17 * Math.sin(l.rotate) * size * fit, turnY = -17 * (1 - Math.cos(l.rotate)) * size * fit;
-                mids[nm - 2] += (along ? -hx : level ? 1 : gx) * turnX + (along ? gx : level ? 0 : hx) * turnY;
-                mids[nm - 1] += (along ? -hy : level ? 0 : gy) * turnX + (along ? gy : level ? 1 : hy) * turnY;
+                mids[nm - 2] += (level ? 1 : gx) * turnX + (level ? 0 : hx) * turnY;
+                mids[nm - 1] += (level ? 0 : gy) * turnX + (level ? 1 : hy) * turnY;
             }
         } else { mids[nm++] = away ? mx : cx; mids[nm++] = away ? my : cy; }
         at[i] = mid;
@@ -2312,7 +2311,14 @@ function followLine(
             // line, and the middle of its em is 10/24 em down its step of one em, 2/24 em before the middle of the step. That
             // is where MapLibre GL JS draws it (`getGlyphQuads`), measured in its images of the render tests of #3967: 0.07 em
             // and 0.12 em gave 35% and 70% more pixels that differ.)
-            const half = line.advances[i] * size / 2 + lane, dn = drop - lane - EM / 12 * size;
+            let half = line.advances[i] * size / 2 + lane, dn = drop - lane - EM / 12 * size;
+            if (l.rotate) {
+                // (MapLibre GL JS turns this glyph about the same point of the line as a glyph on its side: 17 units across the line from the
+                // middle of the row, where the middle of its advance would be without the quarter turn. `textQuads` turns each glyph about a
+                // point above its own middle, `x` and `y` from that one in the axes of the glyph, so its place moves by the difference, #6096.)
+                const x = 17 * size, y = ((line.advances[i] - a / size) / 2 + 17 + BASELINE * EM) * size - dn, c = 1 - Math.cos(l.rotate), t = Math.sin(l.rotate);
+                half -= x * c + y * t; dn += y * c - x * t;
+            }
             curve[nc++] = cx + (gx * dn + hx * half) * fit - ax; curve[nc++] = cy + (gy * dn + hy * half) * fit - ay;
             if (bend) { tr.globe!.glyphSecond(Q, dn * fit, half * fit, gx, gy, hx, hy, true, SG); curve[nc - 2] += SG[0]; curve[nc - 1] += SG[1]; gx = SG[2]; gy = SG[3]; hx = SG[4]; hy = SG[5]; }
             curve[nc++] = Math.atan2(-hy, -hx);
