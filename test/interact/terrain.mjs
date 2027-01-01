@@ -133,5 +133,106 @@ export default async function terrain({page, mode}) {
         check(`[${mode}] 3D terrain: the labels of a vector tile that arrives show in the same frame as its fills, also while the picture of the ground tile waits for more data (#4300)`,
             go && bad === 0 && last?.[0] > 1000 && last?.[1] > 100, JSON.stringify({go, bad, frames: Array.isArray(frames) ? frames.length : 0, last, renderer: result?.renderer, ms: result?.ms}));
     }
+    // #5996: with 3D terrain a changed paint value shows on the ground at `idle`, also with the default transition, as on a map
+    // without terrain. Before, the pictures of the ground were made at the start of the transition and kept the old value, as in
+    // MapLibre GL JS 6.23. Each step changes one value and compares five points with a map without terrain (`off`: the largest
+    // difference), and `moved` is how much the points changed. The main renderer also counts the pictures, up to `idle` and after it.
+    {
+        const r = await page.evaluate(async renderer => {
+            const [compat, {createMap}] = await Promise.all([import('/dist/map-jr-gl-maplibre-compat.js'), import('/dist/map-jr-gl.js')]);
+            const wait = ms => new Promise(r => setTimeout(r, ms)), W = 300, H = 300;
+            const image = paint => { const c = Object.assign(document.createElement('canvas'), {width: 256, height: 256}); paint(c.getContext('2d')); return c.toDataURL('image/png'); };
+            const plain = color => image(g => { g.fillStyle = color; g.fillRect(0, 0, 256, 256); });
+            // (Terrain at 0 m, and for the relief another source, whose ground falls 65 km to the east in each tile.)
+            const slope = image(g => { for (let x = 0; x < 256; x++) { g.fillStyle = `rgb(${255 - x},0,0)`; g.fillRect(x, 0, 1, 256); } });
+            const box = (x, y, w, h) => ({type: 'geojson', data: {type: 'Polygon', coordinates: [[[x, y], [x + w, y], [x + w, y + h], [x, y + h], [x, y]]]}});
+            const style = (ground, projection) => ({version: 8, projection: {type: projection}, ...ground && {terrain: {source: 'dem'}}, sources: {
+                dem: {type: 'raster-dem', tiles: [plain('rgb(128,0,0)')], encoding: 'terrarium', tileSize: 256, maxzoom: 4}, slope: {type: 'raster-dem', tiles: [slope], encoding: 'terrarium', tileSize: 256, maxzoom: 4},
+                photo: {type: 'raster', tiles: [plain('rgb(0,200,0)')], tileSize: 256, maxzoom: 4}, fill: box(2, 2, 5, 5), road: {type: 'geojson', data: {type: 'LineString', coordinates: [[-10, -4], [-1, -4]]}}, dot: {type: 'geojson', data: {type: 'Point', coordinates: [-4, 4]}}},
+            layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}},
+                {id: 'height', type: 'color-relief', source: 'slope', paint: {'color-relief-color': ['interpolate', ['linear'], ['elevation'], -32768, '#00f', 32768, '#00f'], 'color-relief-opacity': 0.2}},
+                {id: 'photo', type: 'raster', source: 'photo', paint: {'raster-opacity': 0.2, 'raster-fade-duration': 0}},
+                {id: 'relief', type: 'hillshade', source: 'slope', paint: {'hillshade-exaggeration': 0.5, 'hillshade-shadow-color': '#000', 'hillshade-highlight-color': '#000', 'hillshade-accent-color': '#000'}},
+                {id: 'fill', type: 'fill', source: 'fill', paint: {'fill-color': '#f00', 'fill-antialias': false}}, {id: 'road', type: 'line', source: 'road', paint: {'line-color': '#f00', 'line-width': 40}},
+                {id: 'dot', type: 'circle', source: 'dot', paint: {'circle-radius': 20, 'circle-color': '#f00'}}]});
+            const P = WebGL2RenderingContext.prototype, mipmap = P.generateMipmap, out = {};
+            let pictures = 0, counted;
+            P.generateMipmap = function (...a) { if (this.canvas === counted) pictures++; return mipmap.apply(this, a); };
+            // (`next`: the next `idle`. `idles` counts them.)
+            const open = async (make, ground, projection) => {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: `position:fixed;left:0;top:0;width:${W}px;height:${H}px;z-index:60`}));
+                const m = {idles: 0, waits: []}, idle = () => { m.idles++; for (const ok of m.waits.splice(0)) ok(); };
+                m.next = () => new Promise((ok, no) => { const t = setTimeout(() => no(new Error('no idle within 30 s')), 30000); m.waits.push(() => { clearTimeout(t); ok(); }); });
+                Object.assign(m, make(el, style(ground, projection), idle));
+                m.gone = () => { m.map.remove?.(); m.map.destroy?.(); el.remove(); };
+                await m.next();
+                m.canvas = el.querySelector('canvas');
+                return m;
+            };
+            const g = Object.assign(document.createElement('canvas'), {width: W, height: H}).getContext('2d', {willReadFrequently: true});
+            // The ground alone, the fill, the line and the place that the fill moves to and the circle, read in the frame that draws them.
+            const points = image => { g.drawImage(image, 0, 0, W, H); return [[150, 150], [230, 60], [60, 241], [230, 170], [59, 59]].flatMap(([x, y]) => [...g.getImageData(x, y, 1, 1).data].slice(0, 3)); };
+            const apart = (a, b) => Math.max(...a.map((v, i) => Math.abs(v - b[i])));
+            const scene = async (name, make, projection, steps) => {
+                const maps = [];
+                try {
+                    for (const ground of [true, false]) maps.push(await open(make, ground, projection));
+                    const [m, flat] = maps;
+                    counted = m.canvas;
+                    let before = await flat.read();
+                    for (const [step, change] of Object.entries(steps)) {
+                        await wait(300);
+                        pictures = m.idles = 0;
+                        const rest = Promise.all(maps.map(m => m.next()));
+                        await Promise.all(maps.map(m => change(m.map)));
+                        await rest;
+                        const made = pictures;
+                        await wait(500);
+                        const idles = m.idles, late = pictures - made, want = await flat.read();
+                        // (Read again for up to 3 s: a frame of the worker can reach the page late. The old value stays for good.)
+                        let off = 255;
+                        for (const end = performance.now() + 3000; off > 6 && performance.now() < end;) off = apart(await m.read(), want);
+                        out[`${name}: ${step}`] = {off, moved: apart(want, before), made, late, idles};
+                        before = want;
+                    }
+                } catch (e) { out[`${name}: error`] = String(e.message); }
+                counted = undefined;
+                for (const m of maps) m.gone();
+            };
+            const view = {center: [0, 0], zoom: 4}, set = (id, key, value) => m => { m.setPaintProperty(id, key, value); };
+            const make = (container, style, idle) => {
+                const map = new compat.Map({container, style, ...view, renderer, attributionControl: false, fadeDuration: 0});
+                map.on('idle', idle);
+                return {map, read: () => new Promise(ok => { map.once('render', () => ok(points(map.getCanvas()))); map.triggerRepaint(); })};
+            };
+            // (The main API: `paint` is an update() with the changed layer.)
+            const makeMain = (el, style, idle) => {
+                const map = createMap(el, {style, initialView: view, renderer});
+                map.state.subscribe(s => s.idle, on => { if (on) idle(); });
+                map.paint = (id, paint) => { style = {...style, layers: style.layers.map(l => l.id === id ? {...l, paint: {...l.paint, ...paint}} : l)}; map.update({style, initialView: view, renderer}); };
+                return {map, read: async () => points(await createImageBitmap(await map.toBlob()))};
+            };
+            await scene('compat', make, 'mercator', {
+                background: set('bg', 'background-color', '#f0f'), 'color-relief': set('height', 'color-relief-opacity', 0.7), raster: set('photo', 'raster-opacity', 0.6),
+                hillshade: m => { for (const k of ['shadow', 'highlight', 'accent']) m.setPaintProperty('relief', `hillshade-${k}-color`, '#fff'); },
+                fill: set('fill', 'fill-color', '#00f'), line: set('road', 'line-color', '#00f'), translate: set('fill', 'fill-translate', [0, 110]),
+                replaced: async m => { m.setPaintProperty('fill', 'fill-color', '#ff0'); await wait(100); m.setPaintProperty('fill', 'fill-color', '#0ff'); },
+                delay: m => { m.setPaintProperty('fill', 'fill-color-transition', {duration: 200, delay: 400}); m.setPaintProperty('fill', 'fill-color', '#f00'); },
+                'delay alone': m => { m.setPaintProperty('fill', 'fill-color-transition', {duration: 0, delay: 400}); m.setPaintProperty('fill', 'fill-color', '#0f0'); },
+                circle: set('dot', 'circle-color', '#00f'),
+                'no transition': m => { m.setPaintProperty('fill', 'fill-color-transition', {duration: 0}); m.setPaintProperty('fill', 'fill-color', '#000'); },
+            });
+            await scene('globe', make, 'globe', {fill: set('fill', 'fill-color', '#00f'), background: set('bg', 'background-color', '#ff0')});
+            await scene('update()', makeMain, 'mercator', {fill: m => m.paint('fill', {'fill-color': '#00f'}), background: m => m.paint('bg', {'background-color': '#ff0'})});
+            P.generateMipmap = mipmap;
+            return out;
+        }, mode);
+        const steps = Object.entries(r), one = r['compat: no transition']?.made;
+        check(`[${mode}] 3D terrain: a changed paint value of each layer type shows on the ground at idle, as without terrain, with a transition, a delay and a replaced change, on the globe and with update() (#5996)`,
+            steps.length === 16 && steps.every(([, v]) => v.off <= 6 && v.moved > 25), JSON.stringify(Object.fromEntries(steps.map(([k, v]) => [k, v.off === undefined ? v : [v.off, v.moved]]))));
+        // (Two times for a delay and a replaced change, which also draw the value before, and for a translate, which waits for the tiles around.)
+        if (mode === 'main') check('[main] 3D terrain: a transition draws each picture of the ground once, none after idle, and the map is idle once (#5996)',
+            one > 0 && steps.every(([k, v]) => v.late === 0 && v.idles === 1 && v.made > 0 && (!k.startsWith('compat') || v.made <= one * (/translate|replaced|delay/.test(k) ? 2 : 1))), JSON.stringify(Object.fromEntries(steps.map(([k, v]) => [k, [v.made, v.late, v.idles]]))));
+    }
     await page.screenshot({path: `${out}/terrain-${mode}.png`});
 }

@@ -236,6 +236,7 @@ export class TileBuilder {
     private fetchFn: typeof fetch;
     /** The PMTiles archives of this builder, which belongs to one map or one render. */
     readonly pm = newPMCache();
+    setHead(url: string, bytes: Uint8Array) { this.pm.heads.set(url, bytes); }
     constructor(fetchFn: typeof fetch = fetch) { this.fetchFn = withTimeout((...a) => fetchFn(...a)); }
     /** Replaces how this builder makes its requests (see requests.ts). Every request has the timeout of `withTimeout`. */
     setFetch(fetchFn: typeof fetch) { this.fetchFn = withTimeout(fetchFn); }
@@ -474,7 +475,7 @@ export class LocalBackend implements TileBackend {
     setFeatureState(source: string, states: FeatureStates, replace?: boolean) { this.builder.setFeatureState(source, states, replace); }
     setTemplates(templates: Record<string, string[]>) { this.builder.setTemplates(templates); }
     setContours(sources: Record<string, ContourConfig>, ids?: Record<string, string | Record<string, string>>, mlt?: string[], seeds?: Record<string, string>) { this.builder.setContours(sources, ids, mlt, seeds); }
-    setHead(url: string, bytes: Uint8Array) { this.builder.pm.heads.set(url, bytes); }
+    setHead(url: string, bytes: Uint8Array) { this.builder.setHead(url, bytes); }
     need(names: PartName[]) { this.builder.need(names); }
     async load(req: TileRequest) {
         const tile = (await finish(await this.builder.loadIR(req), req)).tile;
@@ -530,7 +531,9 @@ export class PortBackend implements TileBackend {
             else p.resolve(e.data.result);
         };
     }
-    setStyle(layers: LayerJSON[], state?: Record<string, unknown>) { this.port.postMessage({type: 'style', layers, state}); }
+    /** Calls the method of the `TileBuilder` in the worker that has this name. */
+    private call<K extends 'setStyle' | 'setFeatureState' | 'setTemplates' | 'setContours' | 'setHead' | 'need' | 'cancel' | 'forget'>(name: K, args: Parameters<TileBackend[K]>) { this.port.postMessage({type: 'call', name, args}); }
+    setStyle(...a: Parameters<TileBackend['setStyle']>) { this.call('setStyle', a); }
     private ask?: Ask;
     setRequests(rules: RequestRules, ask: Ask) { this.ask = ask; this.port.postMessage({type: 'requests', rules}); }
     loadElevation(req: ElevationRequest): Promise<ElevationTile | null> {
@@ -548,11 +551,11 @@ export class PortBackend implements TileBackend {
         this.port.postMessage({type: 'geojson', id, source, json, data: json ? undefined : data, options, maxzoom});
         return new Promise((resolve, reject) => this.pending.set(id, {resolve, reject}));
     }
-    setFeatureState(source: string, states: FeatureStates, replace?: boolean) { this.port.postMessage({type: 'featureState', source, states, replace}); }
-    setTemplates(templates: Record<string, string[]>) { this.port.postMessage({type: 'templates', templates}); }
-    setContours(sources: Record<string, ContourConfig>, ids?: Record<string, string | Record<string, string>>, mlt?: string[], seeds?: Record<string, string>) { this.port.postMessage({type: 'contours', sources, ids, mlt, seeds}); }
-    setHead(url: string, bytes: Uint8Array) { this.port.postMessage({type: 'head', url, bytes}); }
-    need(names: PartName[]) { this.port.postMessage({type: 'need', names}); }
+    setFeatureState(...a: Parameters<TileBackend['setFeatureState']>) { this.call('setFeatureState', a); }
+    setTemplates(...a: Parameters<TileBackend['setTemplates']>) { this.call('setTemplates', a); }
+    setContours(...a: Parameters<TileBackend['setContours']>) { this.call('setContours', a); }
+    setHead(...a: Parameters<TileBackend['setHead']>) { this.call('setHead', a); }
+    need(...a: Parameters<TileBackend['need']>) { this.call('need', a); }
     hub?: Hub;
     load(req: TileRequest) {
         // (The worker gives the bytes of a tile with roofs as soon as it has them, and a load that fails gives none.)
@@ -561,9 +564,9 @@ export class PortBackend implements TileBackend {
         if (e) p.then(() => e.done(null), () => e.done(null));
         return p;
     }
-    cancel(id: number) { this.port.postMessage({type: 'cancel', id}); }
+    cancel(...a: Parameters<TileBackend['cancel']>) { this.call('cancel', a); }
     forget(source?: string, shown?: (string | undefined)[]) {
-        this.port.postMessage({type: 'forget', source, shown});
+        this.call('forget', [source, shown]);
         if (this.hub && !shown) for (const [k, e] of this.hub) if (!source || k.startsWith(source + '|')) { e.done(null); this.hub.delete(k); }
     }
     query(url: string, q: TileQuery) {
@@ -606,30 +609,21 @@ export function serveTiles(port: Port) {
     builder.onPage = bytes => new Promise((done, fail) => { asked.set(++nextAsk, a => { const {pixels, error} = a as {pixels?: Pixels; error?: string}; if (pixels) done(pixels); else fail(new Error(error)); }); port.postMessage({type: 'pixels', id: nextAsk, bytes}); });
     builder.post = (key, bytes) => port.postMessage({type: 'bytes', key, bytes});
     const fail = (id: number, err: any) => port.postMessage({id, error: err.name === 'AbortError' ? 'aborted' : String(err.message), final: err.final, built: err.built, retryAfter: err.retryAfter, status: err.status, url: err.url});
+    const answer = async <T>(id: number, run: () => Promise<T>, transfer?: (result: NonNullable<T>) => Transferable[]) => {
+        try { const result = await run(); port.postMessage({id, result}, result && transfer?.(result)); } catch (err) { fail(id, err); }
+    };
     port.onmessage = async e => {
         const m = e.data;
         if (m.type === 'requests') rules = m.rules;
         else if (m.type === 'resourceResult') { asked.get(m.id)?.(m); asked.delete(m.id); }
-        else if (m.type === 'style') builder.setStyle(m.layers, m.state);
+        else if (m.type === 'call') (builder as any)[m.name](...m.args);
         // (A failure, as of the part of the GeoJSON code, goes back to the engine, which reports it: #79.)
-        else if (m.type === 'geojson') {
-            try { await builder.setGeoJSON(m.source, m.json ? JSON.parse(m.json) : m.data, m.options, m.maxzoom); port.postMessage({id: m.id, result: null}); }
-            catch (err) { port.postMessage({id: m.id, error: String((err as Error).message)}); }
-        }
-        else if (m.type === 'need') builder.need(m.names);
-        else if (m.type === 'featureState') builder.setFeatureState(m.source, m.states, m.replace);
-        else if (m.type === 'templates') builder.setTemplates(m.templates);
-        else if (m.type === 'contours') builder.setContours(m.sources, m.ids, m.mlt, m.seeds);
-        else if (m.type === 'head') builder.pm.heads.set(m.url, m.bytes);
-        else if (m.type === 'cancel') builder.cancel(m.id);
-        else if (m.type === 'forget') builder.forget(m.source, m.shown);
+        else if (m.type === 'geojson') await answer(m.id, () => builder.setGeoJSON(m.source, m.json ? JSON.parse(m.json) : m.data, m.options, m.maxzoom));
         else if (m.type === 'close') { port.onmessage = null; (port as any).close?.(); }
-        else if (m.type === 'query') {
-            builder.query(m.url, m.q).then(result => port.postMessage({id: m.id, result}), err => port.postMessage({id: m.id, error: String(err.message)}));
-        } else if (m.type === 'dem' || m.type === 'image') {
-            (m.type === 'dem' ? builder.loadElevation(m.req) : builder.loadImage(m.req)).then(result => port.postMessage({id: m.req.id, result}, !result ? [] : 'grid' in result ? [result.pixels.buffer, result.grid.h.buffer] : result.image ? [result.image] : []),
-                err => fail(m.req.id, err));
-        } else if (m.type === 'load') {
+        else if (m.type === 'query') answer(m.id, () => builder.query(m.url, m.q));
+        else if (m.type === 'dem') answer(m.req.id, () => builder.loadElevation(m.req), t => [t.pixels.buffer, t.grid.h.buffer]);
+        else if (m.type === 'image') answer(m.req.id, () => builder.loadImage(m.req), t => t.image ? [t.image] : []);
+        else if (m.type === 'load') {
             clearTimeout(rest);
             try {
                 const ir = await builder.loadIR(m.req), {tile, transfer} = await finish(ir, m.req).catch(e => { throw final(e); });

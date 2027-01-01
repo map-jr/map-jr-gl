@@ -1110,8 +1110,23 @@ export default async function globe({page, mode, workerCan}) {
                 edges[name] = [m.getZoom(), m.getCenter().lng, m.getCenter().lat].map(v => +v.toFixed(4));
                 at(14).forEach((p, k) => send('pointerup', 41 + k, p)); await wait(60);
             }
+            // A third finger lands during a pinch with a turn and during a tilt, moves alone, and lifts before the others.
+            const third = {};
+            for (const [name, at] of Object.entries({turn: i => two(200, 200, 50 + 5 * i, .08 * i), tilt: i => [[150, 260 - 6 * i], [250, 260 - 6 * i]]})) {
+                m.jumpTo({center: [10, 30], zoom: 2.5, bearing: 0, pitch: 0}); await wait(60);
+                at(0).forEach((p, k) => send('pointerdown', 41 + k, p));
+                for (let i = 1; i <= 12; i++) {
+                    if (i === 6) send('pointerdown', 43, [330, 330]);
+                    if (i === 8) send('pointermove', 43, [330, 320]);
+                    if (i === 10) send('pointerup', 43, [330, 320]);
+                    at(i).forEach((p, k) => send('pointermove', 41 + k, p)); c.dispatchEvent(new Event('touchmove', {bubbles: true, cancelable: true})); await new Promise(requestAnimationFrame);
+                }
+                await wait(300);
+                third[name] = [m.getZoom(), m.getBearing(), m.getPitch()].map(v => +v.toFixed(4));
+                at(12).forEach((p, k) => send('pointerup', 41 + k, p)); await wait(60);
+            }
             m.remove(); el.remove();
-            return {...out, lags, ends, rests, edges};
+            return {...out, lags, ends, rests, edges, third};
         }, mode);
         // (In MapLibre GL JS each touch move is drawn in the next frame, and the center goes 1.48 px away. Before, the changes came a frame late
         // and one finger at a time after the first finger had moved alone: 3.3 px, and the pinch ended at 10.0199, 29.9946.)
@@ -1123,6 +1138,9 @@ export default async function globe({page, mode, workerCan}) {
         // (The cameras of MapLibre GL JS 6.23.1 for the same touches. The moves before the gesture was decided came as one step: `bottom` ended at -6.3.)
         check(`[${mode}] the globe: a pinch near the visible edge or a pole ends at the camera of MapLibre GL JS (#5915)`,
             Object.entries({side: [1.8183, 45.4496, -25.2413], bottom: [2.4627, -12.0593, 1.2721], out: [0.4327, 46.9833, 39.0922], pole: [-2.7941, 31.0461, -85.5739]}).every(([k, v]) => v.every((n, i) => Math.abs(touched.edges[k][i] - n) < 0.01)), JSON.stringify(touched.edges));
+        // (The zoom, the bearing and the pitch of MapLibre GL JS 6.23.1. The third finger stopped the gesture: the tilt ended at 15.)
+        check(`[${mode}] a third finger does not stop a pinch, a turn or a tilt of the first two (#5961)`,
+            Object.entries({turn: [3.6375, -27.502, 0], tilt: [2.5, 0, 36]}).every(([k, v]) => v.every((n, i) => Math.abs(touched.third[k][i] - n) < 0.01)), JSON.stringify(touched.third));
         if (mode === 'main') check(`[${mode}] a pinch is drawn in the frame after the touch move, also when one finger rests (#5894)`, /^1{8,}$/.test(touched.lags.alone) && /^1{8,}$/.test(touched.lags.rests), JSON.stringify(touched.lags));
         check(`[${mode}] the globe: a pinch, a turn and a pan of two fingers end at the camera of MapLibre GL JS, and a pinch or a turn keeps the center until it zooms away from the middle (#5894, #5914)`,
             Object.entries(fingers).every(([k, v]) => v.every((n, i) => Math.abs(touched[k][i] - n) < 0.01)), JSON.stringify(touched));

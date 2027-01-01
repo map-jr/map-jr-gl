@@ -15,7 +15,7 @@ import {absolute, baseOf, before, fromPage, LAYER_TYPES} from '../style/resolve.
 import type {SpriteInput} from '../page/host.ts';
 import {coverTiles, levelsVary, lodZoom} from '../geo/tile-cover.ts';
 import {Transform, demLevel, clamp, MIN_TILE_SIZE, sides, toLngLat, globenessAt, TILE_SIZE, FOV, EARTH_CIRCUMFERENCE, type LngLatLike} from '../geo/geo.ts';
-import {LngLat, LngLatBounds, lngLat, boundsOf, type LngLatBoundsInput} from '../geo/lnglat.ts';
+import {LngLat, LngLatBounds, lngLat, type LngLatBoundsInput} from '../geo/lnglat.ts';
 import {followClock, isTimeFrozen, now} from './clock.ts';
 import type {ScrollZoomHandler, TouchZoomRotateHandler, SetClusterOptions, AddLayerObject, CustomLayerInterface, StyleImageInterface, GeoJSONFeature, MapGeoJSONFeature, MapEventType, MapLayerEventType, Source, MapOptions, EaseToOptions, PreloadOption, AnimationOptions, StyleSwapOptions, FitBoundsOptions, QuerySourceFeatureOptions, FeatureIdentifier, StyleSpecification, Subscription} from './compat-types.ts';
 import {templateSlots} from '../style/markers.ts';
@@ -821,8 +821,6 @@ export class Map extends CoreMap {
     }
     protected override stepZoom(d: number) { return this.tr.zoom + d * Math.max(1, this.zoomSnap); }
     cameraForBounds(...args: Parameters<CoreMap['cameraForBounds']>) { const r = this.snapped(super.cameraForBounds(...args), -1); return {...r, center: lngLat(r.center.lng, r.center.lat)}; }
-    /** The box that the center stays in, as a `LngLatBounds`, or `null`. */
-    override getMaxBounds() { const b = this.tr.maxBounds; return b ? boundsOf(b) : null; }
     /** @internal (A turn of a mouse wheel ends at a multiple of zoomSnap, as in MapLibre GL JS.) */
     /** @internal As in MapLibre GL JS, the inertia of a rotate drag that ends closer to north than bearingSnap ends at bearing 0 (#1834). */
     protected override spinBearing(bearing: number) { const b = (bearing % 360 + 540) % 360 - 180; return b !== 0 && Math.abs(b) < this.bearingSnap ? 0 : bearing; }
