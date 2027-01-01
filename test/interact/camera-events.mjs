@@ -121,6 +121,188 @@ export default async function cameraEvents({page, mode}) {
             check(`[${mode}] ${second} during a drag, released while it runs, fires dragend and moveend and then the rest of the ease with no second movestart, as in MapLibre GL JS (#2469)`,
                 earlyOurs === earlyMl && earlyMl === '|call movestart zoomstart |ret move zoom dragend moveend move zoom zoomend moveend', JSON.stringify({earlyOurs, earlyMl}));
         }
+        // A drag that starts right after the press that stops a movement: the movement ends with its events before `movestart` of the drag, as in
+        // MapLibre GL JS (ran next to it in Chromium; #6001). `gap` is the time from the press to the first move; 0 is the same task.
+        // (The same for a turn and tilt with the right button, #6024.)
+        for (const [kind, end] of [['flyTo', 'zoomend moveend'], ['easeTo', 'zoomend moveend'], ['fling', 'moveend']]) for (const turn of [false, true]) {
+            const r = await page.evaluate(async ([renderer, kind, turn]) => {
+                const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:400px;z-index:99'}));
+                const m = new mod.Map({container: el, renderer, center: [0, 0], zoom: 5, attributionControl: false, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}});
+                await new Promise(r => m.once('idle', r));
+                const log = [], out = [], c = m.getCanvas(), wait = ms => new Promise(r => setTimeout(r, ms));
+                const until = async (f, ms) => { for (const t = performance.now(); !f() && performance.now() - t < ms;) await wait(5); return f(); };
+                for (const t of ['movestart', 'moveend', 'dragstart', 'dragend', 'zoomstart', 'zoomend', 'rotatestart', 'rotateend', 'pitchstart', 'pitchend']) m.on(t, () => log.push(t));
+                const send = (type, x, y, b = 0) => c.dispatchEvent(new PointerEvent('pointer' + type, {pointerId: 1, pointerType: 'mouse', isPrimary: true, clientX: x, clientY: y, button: type === 'move' ? -1 : b, buttons: type === 'up' ? 0 : b || 1, bubbles: true, cancelable: true}));
+                const button = turn ? 2 : 0, last = turn ? 'rotateend' : 'dragend';
+                for (const gap of [0, 8, 0, 8]) {
+                    // (The movement must still run at the press: a fling can end before it on a busy machine, and is then thrown again.)
+                    let runs = false;
+                    for (let i = 0; i < 8 && !runs; i++) {
+                        m.stop(); m.jumpTo({center: [0, 0], zoom: 5, bearing: 0, pitch: 20}); await wait(100); log.length = 0;
+                        if (kind !== 'fling') m[kind]({center: [10, 5], zoom: 6, duration: 20000});
+                        else { send('down', 100, 200); for (let k = 1; k <= 6; k++) { send('move', 100 + 30 * k, 200); await wait(12); } send('up', 280, 200); }
+                        let moves = 0; const count = () => { moves++; };
+                        m.on('move', count); await until(() => moves > 3, 3000); m.off('move', count);
+                        runs = m.isMoving() && !log.includes('moveend');
+                    }
+                    if (!runs) { out.push('no movement at the press'); continue; }
+                    log.length = 0;
+                    send('down', 250, 200, button); if (gap) await wait(gap);
+                    for (let k = 1; k <= 6; k++) { send('move', 250 - 8 * k, 200 + 4 * k, button); await wait(16); }
+                    await wait(200); send('up', 202, 224, button);
+                    await until(() => log.includes(last) && log.lastIndexOf('moveend') > log.indexOf(last) && !m.isMoving(), 8000); await wait(100);
+                    out.push(log.join(' '));
+                }
+                m.remove(); el.remove();
+                return out;
+            }, [mode, kind, turn]).catch(e => [String(e)]);
+            const events = turn ? ' movestart rotatestart pitchstart rotateend pitchend moveend' : ' movestart dragstart dragend moveend';
+            check(`[${mode}] a ${turn ? 'turn' : 'drag'} right after the press that stops ${kind === 'fling' ? 'a fling' : kind} has a movestart and a moveend of its own, as in MapLibre GL JS (${turn ? '#6024' : '#6001'})`,
+                r.length === 4 && r.every(l => l === end + events), JSON.stringify(r));
+        }
+        // A turn or a tilt with the mouse starts where the pointer is 3 px from the press, and its first step has the whole way from there, as in
+        // MapLibre GL JS (#6042). Each case is the button, Ctrl, and the places of the pointer from the press.
+        {
+            const turns = lib => page.evaluate(async ([lib, renderer]) => {
+                const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
+                if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:400px;z-index:99'}));
+                const m = new mod.Map({container: el, renderer, center: [10, 45], zoom: 3, attributionControl: false, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}});
+                await new Promise(r => m.once('idle', r));
+                const log = [], out = {}, c = m.getCanvas(), wait = ms => new Promise(r => setTimeout(r, ms));
+                for (const t of ['movestart', 'moveend', 'rotatestart', 'rotateend', 'pitchstart', 'pitchend', 'click']) m.on(t, () => log.push(t));
+                const send = (type, [x, y], button, ctrlKey) => {
+                    const o = {bubbles: true, cancelable: true, clientX: 200 + x, clientY: 250 + y, button: type === 'move' ? -1 : button, buttons: type === 'up' ? 0 : button || 1, ctrlKey, pointerId: 1, pointerType: 'mouse', isPrimary: true, view: window};
+                    c.dispatchEvent(lib === 'ml' ? new MouseEvent('mouse' + type, {...o, button: Math.max(0, o.button)}) : new PointerEvent('pointer' + type, o));
+                    if (type === 'up' && !button && lib === 'ml') c.dispatchEvent(new MouseEvent('click', o));
+                };
+                for (const [name, button, ctrl, ...at] of [['2 px', 2, false, [2, 0]], ['2 px up', 2, false, [0, -2]], ['there and back', 2, false, [2, 0], [0, 2], [0, 0]], ['3 px', 2, false, [3, 0]],
+                    ['3 px up', 2, false, [0, -3]], ['in steps', 2, false, [1, 0], [2, 0], [3, 0], [10, 4]], ['Ctrl, 2 px', 0, true, [2, 0]], ['Ctrl, 3 px', 0, true, [3, 0]]]) {
+                    m.jumpTo({bearing: 40, pitch: 20}); await wait(100); log.length = 0;
+                    send('down', [0, 0], button, ctrl);
+                    for (const p of at) { send('move', p, button, ctrl); await wait(30); }
+                    // (A pause before the release, so that the turn has no inertia. The `moveend` of a turn can come late on a loaded machine.)
+                    await wait(250); send('up', at.at(-1), button, ctrl);
+                    for (let i = 0; i < 400 && !log.includes('moveend') && at.some(p => Math.hypot(...p) >= 3); i++) await wait(20);
+                    await wait(150);
+                    out[name] = [m.getBearing().toFixed(1), m.getPitch().toFixed(1), ...log].join(' ');
+                }
+                m.remove(); el.remove();
+                return out;
+            }, [lib, mode]).catch(e => String(e));
+            const ours = await turns('ours'), ml = await turns('ml');
+            check(`[${mode}] a turn and a tilt with the mouse start 3 px from the press, with the whole way from there, as in MapLibre GL JS (#6042)`,
+                JSON.stringify(ours) === JSON.stringify(ml) && ml['2 px'] === '40.0 20.0' && ml['3 px'] === '42.4 20.0 movestart rotatestart rotateend moveend', JSON.stringify({ours, ml}));
+        }
+        // `contextmenu` comes once, after `mouseup`, and not for a press that turned the map or that a listener took, as in MapLibre GL JS (ran next to
+        // it in Chromium; #6043). The browser sends the DOM event at the press on Linux and macOS, and after the release on Windows. The key for the
+        // menu (no button, no pointer) and a long press on a touch screen fire it at once. The layer `f` covers the map.
+        for (const entry of ['compat', 'main API']) {
+            const r = await page.evaluate(async ([entry, renderer]) => {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:400px;z-index:99'}));
+                const world = {type: 'Polygon', coordinates: [[[-90, -60], [90, -60], [90, 60], [-90, 60], [-90, -60]]]}, log = [], out = {}, wait = ms => new Promise(r => setTimeout(r, ms));
+                const style = {version: 8, sources: {f: {type: 'geojson', data: {type: 'Feature', properties: {}, geometry: world}}}, layers: [{id: 'f', type: 'fill', source: 'f'}]}, compat = entry === 'compat';
+                let m, block = false;
+                if (compat) { m = new (await import('/dist/map-jr-gl-maplibre-compat.js')).Map({container: el, renderer, center: [0, 0], zoom: 3, attributionControl: false, style}); m.on('contextmenu', 'f', e => log.push('layer' + e.features.length)); }
+                else m = (await import('/dist/map-jr-gl.js')).createMap(el, {style, renderer, attribution: false, initialView: {center: [0, 0], zoom: 3}});
+                const on = (t, f) => compat ? m.on(t, f) : m.listen(t, f);
+                await m.once('idle');
+                for (const t of ['mouseup', 'contextmenu']) on(t, e => log.push(t + (t === 'contextmenu' ? '@' + Math.round(e.point.x) : '')));
+                on('mousedown', e => { if (block) e.preventDefault(); });
+                const c = el.querySelector('canvas'), prevented = [];
+                const send = (type, x, button, more) => c.dispatchEvent(new PointerEvent(type, {bubbles: true, cancelable: true, clientX: x, clientY: 250, button, buttons: type === 'pointerup' ? 0 : 2, pointerId: 1, pointerType: 'mouse', isPrimary: true, ...more}));
+                const menu = (x, button = 2, more) => prevented.push(!send('contextmenu', x, button, more));
+                const click = (late, to = 200) => { send('pointerdown', 200, 2); if (!late) menu(200); if (to !== 200) send('pointermove', to, -1); send('pointerup', to, 2); if (late) menu(to); };
+                const done = async name => { await wait(500); out[name] = log.join(' '); log.length = 0; };
+                click(false); await done('click'); click(true); await done('click on Windows');
+                click(false, 202); await done('2 px'); click(true, 202); await done('2 px on Windows');
+                click(false, 240); await done('turn'); click(true, 240); await done('turn on Windows');
+                menu(150, -1); await done('key after a turn');
+                click(true); await done('click after a turn');
+                block = true; click(false); await done('taken'); click(true); await done('taken on Windows'); block = false;
+                const touch = {pointerType: 'touch', pointerId: 2}; send('pointerdown', 200, 0, touch); menu(200, 0, touch); await wait(100); out['long press'] = log.join(' '); send('pointerup', 200, 0, touch); await wait(500);
+                out.prevented = prevented.length === 11 && prevented.every(Boolean);
+                if (compat) m.remove(); else m.destroy(); el.remove();
+                return out;
+            }, [entry, mode]).catch(e => ({error: String(e)}));
+            const at = x => `contextmenu@${x}` + (entry === 'compat' ? ' layer1' : ''), want = {click: 'mouseup ' + at(200), 'click on Windows': 'mouseup ' + at(200), '2 px': 'mouseup ' + at(200), '2 px on Windows': 'mouseup ' + at(202),
+                turn: 'mouseup', 'turn on Windows': 'mouseup', 'key after a turn': at(150), 'click after a turn': 'mouseup ' + at(200), taken: 'mouseup', 'taken on Windows': 'mouseup', 'long press': at(200), prevented: true};
+            check(`[${mode}] ${entry}: contextmenu comes once after mouseup, and not for a press that turns the map (#6043)`, JSON.stringify(r) === JSON.stringify(want), JSON.stringify(r));
+        }
+        // A drag on the globe changes the zoom with the latitude, so that the globe keeps its size. As in MapLibre GL JS, the compat entry fires only the
+        // events of the drag and of the move (#6060). The main API tells the page of the zoom. (Real mouse input, and a pause before the release, so that
+        // the drag has no inertia.)
+        {
+            const open = (lib, globe) => page.evaluate(async ([lib, renderer, globe]) => {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:400px;z-index:99'}));
+                const view = {center: [10, 30], zoom: 2.5}, style = {version: 8, ...globe && {projection: {type: 'globe'}}, sources: {}, layers: [{id: 'bg', type: 'background'}]}, log = [];
+                let m, on, place;
+                if (lib === 'main API') {
+                    m = (await import('/dist/map-jr-gl.js')).createMap(el, {style, renderer, attribution: false, initialView: view});
+                    on = (t, f) => m.listen(t, f); place = () => { const v = m.state.get().view; return [v.center[1], v.zoom]; };
+                } else {
+                    const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
+                    if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+                    m = new mod.Map({container: el, renderer, attributionControl: false, style, ...view});
+                    on = (t, f) => m.on(t, f); place = () => [m.getCenter().lat, m.getZoom()];
+                }
+                await new Promise(r => { on('idle', r); });
+                for (const t of ['movestart', 'moveend', 'zoomstart', 'zoom', 'zoomend', 'dragstart', 'dragend']) on(t, () => { if (log.at(-1) !== t) log.push(t); });
+                window.dragLog = {log, place, on, stopMap: () => m.stop(), repaint: () => m.triggerRepaint(), end: () => { if (m.remove) m.remove(); else m.destroy(); el.remove(); return [...place.at ?? [], log.join(' ')]; }};
+            }, [lib, mode, globe]);
+            const logged = type => page.waitForFunction(t => window.dragLog.log.includes(t), type, {timeout: 8000, polling: 20}).then(() => true, () => false);
+            const pull = async () => { await page.mouse.move(200, 150); await page.mouse.down(); for (let i = 1; i <= 10; i++) { await page.mouse.move(200, 150 + 8 * i); await page.waitForTimeout(16); } return logged('dragstart'); };
+            const drop = async () => {
+                await page.waitForTimeout(300); await page.mouse.up(); await logged('moveend'); await page.waitForTimeout(150);
+                return page.evaluate(() => { const d = window.dragLog; d.place.at = d.place().map(v => v.toFixed(2)); return d.end(); });
+            };
+            const turned = async lib => { await open(lib, true); await pull(); return drop(); };
+            const ours = await turned('ours'), ml = await turned('ml'), api = await turned('main API');
+            check(`[${mode}] a drag on the globe to another latitude fires no zoom events, as in MapLibre GL JS, and the main API fires them (#6060)`,
+                ours + '' === ml + '' && ml[2] === 'movestart dragstart dragend moveend' && ml[1] < 2.45 && api[1] === ml[1] && /zoomstart zoom .*zoomend/.test(api[2]), JSON.stringify({ours, ml, api}));
+            // A drag that stays down after its wheel zoom keeps the `idle` that the map waited with, and `stop()` in that `zoomend` ends the movement (#6044).
+            // For the `idle` check, the wait of 200 ms is made longer and a repaint during it gives the `idle` that the map holds.
+            const held = async (lib, stop) => {
+                await open(lib, false);
+                await page.evaluate(stop => { const {log, on, stopMap} = window.dragLog; on('idle', () => log.push('idle')); if (stop) on('zoomend', stopMap); }, stop);
+                await pull();
+                if (!stop) await page.evaluate(() => { const set = window.setTimeout; window.setTimeout = (f, ms, ...a) => set(f, ms === 200 ? 2000 : ms, ...a); window.restoreTimeout = () => { window.setTimeout = set; }; });
+                await page.mouse.wheel(0, -200);
+                if (!stop) { await page.waitForTimeout(1300); await page.evaluate(() => window.dragLog.repaint()); }
+                await logged('zoomend');
+                await page.evaluate(() => window.restoreTimeout?.());
+                await page.waitForTimeout(500);
+                await page.mouse.up();
+                if (!stop) await page.waitForFunction(() => { const {log} = window.dragLog, i = log.indexOf('moveend'); return i >= 0 && log.indexOf('idle', i) > 0; }, null, {timeout: 4000, polling: 50}).catch(() => {});
+                else await page.waitForTimeout(800);
+                return page.evaluate(() => window.dragLog.end().at(-1).replace(/ zoom\b/g, ''));
+            };
+            const rests = await held('ours', false), stopped = await held('ours', true), stoppedMl = await held('ml', true);
+            check(`[${mode}] an idle follows the moveend of a drag whose wheel zoom ended while the button was down (#6044)`, /zoomend .*moveend.* idle/.test(rests), rests);
+            check(`[${mode}] stop() in the zoomend of a wheel zoom during a drag fires one moveend, as in MapLibre GL JS (#6044)`,
+                [stopped, stoppedMl].every(r => r.split('moveend').length === 2 && /zoomend .*dragend .*moveend/.test(r)), JSON.stringify({stopped, stoppedMl}));
+            // A wheel zoom that a drag begins in, or that begins in a drag, ends during the drag, as in MapLibre GL JS (#6044). `moving`: the drag begins while the
+            // zoom moves. `arrived`: it begins after the zoom reached its end, and before `zoomend`. (A loaded machine can be too late for that: then again.)
+            for (const globe of [false, true]) for (const when of ['moving', 'arrived', 'in the drag']) {
+                const wheeled = async lib => {
+                    for (let i = 0; ; i++) {
+                        await open(lib, globe);
+                        if (when === 'in the drag') await pull(); else await page.mouse.move(200, 150);
+                        await page.mouse.wheel(0, -200);
+                        await logged('zoom');
+                        if (when === 'arrived') await page.evaluate(async () => { const zoom = () => window.dragLog.place()[1]; for (let z, n = 0; n < 3; n = z === (z = zoom()) ? n + 1 : 0) await new Promise(requestAnimationFrame); });
+                        if (when !== 'in the drag') await pull();
+                        await logged('zoomend');
+                        const r = (await drop())[2].replace(/ zoom\b/g, '');
+                        if (i === 7 || r.indexOf('dragstart') < r.indexOf('zoomend')) return r;
+                    }
+                };
+                const ours = await wheeled('ours'), ml = await wheeled('ml');
+                check(`[${mode}] a wheel zoom ends during a drag${globe ? ' on the globe' : ''} (${when}), as in MapLibre GL JS (#6044)`,
+                    ours === ml && ml === (when === 'in the drag' ? 'movestart dragstart zoomstart' : 'movestart zoomstart dragstart') + ' zoomend dragend moveend', JSON.stringify({ours, ml}));
+            }
+        }
         // During a gesture, stop() ends the gesture, and jumpTo() or a second easeTo() ends the ease that runs, as in MapLibre
         // GL JS (#2529). A pinch fires drag events only when its center moves, and the end of an ease during it does not end
         // its zoom (#2530). Each case ends with the map at rest and `idle`. (The gesture is held by real input: a mouse, and

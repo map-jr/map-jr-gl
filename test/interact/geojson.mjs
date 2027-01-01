@@ -56,9 +56,10 @@ export default async function geojson({page, mode, canWorker}) {
     const leaves = await page.evaluate(() => window.leaves.join());
     check(`[${mode}] layer mouseleave fires when the pointer leaves the canvas`, atOnce === 'enter,leave:0' && leaves === 'enter,leave:0,enter', atOnce + ' / ' + leaves);
     // A listener of `mousedown` (and of mouseup, dblclick, contextmenu) for a layer is called with the features, and its preventDefault() stops the drag pan (#4873).
+    // (Only the left button: as in MapLibre GL JS, a right press with preventDefault() fires no contextmenu, #6043.)
     await page.evaluate(() => {
         window.pressed = []; window.map.dragPan.enable();
-        const heard = window.heard = ['mousedown', 'mouseup', 'dblclick', 'contextmenu'].map(t => [t, 'zones-fill', e => { window.pressed.push(t + ':' + e.features[0].properties.name); if (t === 'mousedown') e.preventDefault(); }]);
+        const heard = window.heard = ['mousedown', 'mouseup', 'dblclick', 'contextmenu'].map(t => [t, 'zones-fill', e => { window.pressed.push(t + ':' + e.features[0].properties.name); if (t === 'mousedown' && !e.originalEvent.button) e.preventDefault(); }]);
         for (const h of heard) window.map.on(...h);
     });
     await page.mouse.move(gj.inside.x, gj.inside.y); await page.waitForTimeout(300);

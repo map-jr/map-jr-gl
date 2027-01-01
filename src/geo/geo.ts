@@ -545,7 +545,7 @@ export class Transform {
      * `cameraDistance` away, then turned by the roll about the map center on the screen. With no pitch this reduces to the plain 2D rotation.
      * `tileProjector` repeats these steps for many points: change both together.
      */
-    protected view(dx: number, dy: number, z = 0, out?: [number, number, number], terms = this.terms): [number, number, number] {
+    view(dx: number, dy: number, z = 0, out?: [number, number, number], terms = this.terms): [number, number, number] {
         const {cos, sin, cp, sp, d} = terms, rx = cos * dx - sin * dy, ry = sin * dx + cos * dy;
         const depth = d - ry * sp - z * cp, k = d / depth;
         const o = out ?? [0, 0, 0];
@@ -755,6 +755,8 @@ export class Transform {
     /** Where the engine ends flat ground, and the most tiles of a cover (`EngineTransform`). The page has neither: its cover ends at the horizon. */
     groundTop?(): number;
     declare maxTiles?: number;
+    /** The height in meters above the ground up to which the cover holds the tiles of symbols in the air. `withRaised` (raised-tiles.ts) sets it for its own cover. */
+    declare aloft?: number;
 
     /** With 3D terrain: where the camera itself is (mercator), and its height in the same meters as the terrain. */
     cameraPosition(): [number, number, number] {

@@ -310,7 +310,7 @@ Each of these is a decision and will stay.
 ### `loaded()` while the camera jumps
 
 - **MapLibre GL JS:** `loaded()` is `false` from a camera change until the next render, and `true` after that render when no tile is missing.
-- **This library:** After a `jumpTo`, `loaded()` and `areTilesLoaded()` are `false` until the next frame of the page, and then the latest report of the engine decides, as with `setData` of a GeoJSON source. With the worker renderer that report can be a frame or two behind, so for that time `loaded()` can be `true` although the jump needs new tiles. A map that has not been idle once does not fire `load` while the page calls `jumpTo` in each frame, because `idle` waits for 200 ms without a camera change. After a camera change, `loaded()` can also be `true` before the labels are placed: this library places labels after the camera stops, and MapLibre GL JS places them in the frame that it draws. A page that needs the labels in an image waits for `idle`.
+- **This library:** After a `jumpTo`, `loaded()` and `areTilesLoaded()` are `false` until the map draws the jump, or until the next frame of the page when that comes first, and then the latest report of the engine decides, as with `setData` of a GeoJSON source. With the worker renderer that report can be a frame or two behind, so for that time `loaded()` can be `true` although the jump needs new tiles. A map that has not been idle once does not fire `load` while the page calls `jumpTo` in each frame, because `idle` waits for 200 ms without a camera change. After a camera change, `loaded()` can also be `true` before the labels are placed: this library places labels after the camera stops, and MapLibre GL JS places them in the frame that it draws. A page that needs the labels in an image waits for `idle`.
 
 ### A new style with other layer ids
 
@@ -328,7 +328,7 @@ This library keeps the heights of 3D terrain as 16-bit numbers, which take half 
 ### A changed paint value of the ground with 3D terrain
 
 - **MapLibre GL JS 6.23:** The ground (`background`, `fill`, `line`, `raster`, `hillshade` and `color-relief` layers) is drawn at the start of the transition and not again, so it keeps the old value until something else draws it again. With the duration 0 it takes the new value.
-- **This library:** The ground takes the new value at once, or after the `delay` of the transition, with no steps between. Each step would draw every tile of the ground in view again. The other layers move to their new values as without terrain.
+- **This library:** The ground takes the new value at once, or after the `delay` of the transition, with no steps between. Each step would draw every tile of the ground in view again. On a map at rest, the whole ground changes in one frame. While the camera moves, one or two tiles change in each frame, so that the movement stays smooth. The other layers move to their new values as without terrain.
 
 ### The tiles of the ground with 3D terrain
 

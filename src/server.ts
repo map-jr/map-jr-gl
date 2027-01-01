@@ -1,11 +1,13 @@
 import type {LngLatBoundsInput} from './geo/lnglat.ts';
-import {EXTENT, MAX_PITCH, TILE_SIZE, projectionOf, type TileID, demLevel, fitBox, flatName, globeStops, globenessAt, groundHeight, heightsChanged, sides, toLngLat, type HeightGrid, type LngLatLike, type PaddingInput} from './geo/geo.ts';
+import {EXTENT, MAX_PITCH, TILE_SIZE, projectionOf, type TileID, demLevel, fitBox, flatName, typeOf, globeStops, globenessAt, groundHeight, heightsChanged, sides, toLngLat, type HeightGrid, type LngLatLike, type PaddingInput} from './geo/geo.ts';
 import {EngineTransform as Transform} from './geo/engine-transform.ts';
 import {FIRST_VIEW_KEY, applySSROverrides, type FirstViewOverrides, compileLayer, loadSprite, promoteIds, geometrySeeds, mltSources, resolveStyle, tileURL, type CompiledLayer, type Sprite} from './style/style.ts';
 import {TileBuilder, type ElevationTile} from './tiles/tiles.ts';
 import {encodePNG, reliefTile, shadeTile, tileImage} from './server/hillshade.ts';
 import {type Shaded, warpParts, warpView} from './server/warp.ts';
 import {filterForm} from './server/filter-form.ts';
+import {camera as flatCamera} from './geo/reproject.ts';
+import {withRaised} from './geo/raised-tiles.ts';
 import {covering, fit as globeFit, frame, globePath, glyphSecond, hidden, points, side, sphere, toLngLat as globeLngLat, toMerc, toScreen} from './geo/globe.ts';
 import type {TileImage, TileIR} from './tiles/tile.ts';
 import {CollisionGrid, LineLists, moveLabel, placeLabels, renderItems, seenOf, type RenderItem} from './labels/placement.ts';
@@ -387,9 +389,9 @@ function box(bounds: LngLatBoundsInput) {
  * `own` is the padding of the view (`padding` of the description), which moves the center already: the box fits into the part that
  * it leaves free, as `cameraForBounds` of the map does.
  */
-function fitBounds(bounds: LngLatBoundsInput, padding: PaddingInput | undefined, width: number, height: number, maxZoom = 22, own?: PaddingInput | null, bearing = 0) {
+function fitBounds(bounds: LngLatBoundsInput, padding: PaddingInput | undefined, width: number, height: number, maxZoom = 22, own?: PaddingInput | null, bearing = 0, proj?: Transform['proj']) {
     const p = sides(padding), o = sides(own ?? 0);
-    return fitBox(box(bounds), width, height, p.map((v, i) => v + o[i]), p, maxZoom, bearing);
+    return fitBox(box(bounds), width, height, p.map((v, i) => v + o[i]), p, maxZoom, bearing, undefined, proj);
 }
 
 const BASE64 = new TextEncoder().encode('ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/');
@@ -564,7 +566,7 @@ function viewFields(o: RenderOptions, warn: (message: string) => void = message 
 /** The prefix of the ids of the SVG of a first view: `m` and two characters made from its content (see `renderFirstView`). */
 const idPrefix = (svg: string) => 'm' + (1296 + parseInt(textKey(svg), 36) % 1296).toString(36).slice(1);
 
-/** The box of `initialView.bounds` of `renderElement`, and the camera of its fit on the globe, which the render writes. */
+/** The box of `initialView.bounds` of `renderElement`, and the camera of its fit on the globe or in a flat projection, which the render writes. */
 const ELEMENT_FIT = Symbol();
 type ElementFitOptions = {[ELEMENT_FIT]?: {bounds: LngLatBoundsInput; camera?: {center: {lng: number; lat: number}; zoom: number}}};
 
@@ -693,15 +695,24 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
     if (f.maxBounds) tr.maxBounds = box(f.maxBounds) as Transform['maxBounds'];
     tr.elevation = f.elevation ?? 0;
     const max = o.fitMaxZoom ?? (o as FirstViewOptionsBase).maxZoom ?? 22, element = (o as ElementFitOptions)[ELEMENT_FIT], bounds = o.bounds ?? element?.bounds;
-    const fit = o.bounds ? fitBounds(o.bounds, o.padding, o.width, o.height, max, f.padding, o.bearing ?? 0) : {center: o.center!, zoom: o.zoom!};
+    const fit = bounds ? fitBounds(bounds, o.padding, o.width, o.height, max, f.padding, o.bearing ?? 0, tr.proj) : {center: o.center!, zoom: o.zoom!};
+    // (The world of `identity` is not that of Mercator, in which `renderElement` fitted the box.)
+    if (element && tr.proj.name === 'identity') element.camera = fit as {center: {lng: number; lat: number}; zoom: number};
     tr.set(fit.center, fit.zoom, o.bearing ?? 0, pitch, o.roll ?? 0);
     // On the globe the fit goes on there, as `cameraForBounds` of the map does (`fit` of globe.ts). `renderElement` gives
-    // the flat fit as the center and the zoom, with its box beside them, and gets the camera of the globe back (#5993).
-    if (bounds && tr.globe) {
-        const pad = sides(o.padding), own = sides(f.padding ?? 0), [lng, lat] = toLngLat(fit.center), flat = {center: {lng, lat}, zoom: fit.zoom};
-        const g = tr.globe.fit(Object.assign(new Transform(), tr, {padding: own}), box(bounds), flat, pad.map((v, i) => v + own[i]), pad, max, o.bearing ?? 0);
+    // the fit in Mercator as the center and the zoom, with its box beside them, and gets the camera of the map back (#5993).
+    // In a flat projection (`fit` of reproject.ts) only that element does (#5997): an image with `bounds` stays the Mercator
+    // map that holds the box (E13208).
+    const name = typeOf(full.projection), flat = element && flatName(name);
+    if (bounds && (tr.globe || flat)) {
+        const pad = sides(o.padding), own = sides(f.padding ?? 0), [lng, lat] = toLngLat(fit.center), merc = {center: {lng, lat}, zoom: fit.zoom};
+        const t = Object.assign(new Transform(), tr, {padding: own});
+        if (flat) Object.assign(t, {flat, globeStops: globeStops(name), globe: flatCamera(flat) as unknown as Transform['globe']});
+        const g = t.globe!.fit(t, box(bounds), merc, pad.map((v, i) => v + own[i]), pad, max, o.bearing ?? 0);
+        // (A flat projection keeps the center on its world, as the map does when it takes the camera of the fit.)
+        if (flat) { t.set(g.center, g.zoom, o.bearing ?? 0); g.center = {lng: t.lng, lat: t.lat}; g.zoom = t.zoom; }
         tr.set(g.center, g.zoom, o.bearing ?? 0, pitch, o.roll ?? 0);
-        if (element && g !== flat) element.camera ??= g;
+        if (element && g !== merc) element.camera ??= g;
     }
     // The map keeps its first camera inside `maxBounds` as if it had no padding, and then again with the padding, which
     // comes later (MapLibre GL JS does the same with a padding that `jumpTo` sets after the start).
@@ -799,6 +810,16 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
     let req = 0, sprite: Sprite | null = null;
     const pictures: SVGScene['pictures'] = new Map(), views: SVGScene['views'] = new Map();
     const tooMany = (source: string) => new Error(`[map-jr-gl] E3243 server render: the view needs more than the "maxTiles" of ${tr.maxTiles} tiles from the source "${source}". Pass a smaller "width", "height" or "pitch", a higher "zoom", or a larger "maxTiles" (0 sets no limit).`);
+    const symbols = (source: string) => layers.filter(l => l.type === 'symbol' && l.source === source && l.visible && tr.zoom >= l.minzoom && tr.zoom < l.maxzoom);
+    // The tiles out of view whose symbols `symbol-height-offset` raises into view, as in the map (#6025, #6032), after the tiles `view`
+    // of a source. `high` is the highest offset of the data that the built tiles had (#6033). Their number has no limit here: the
+    // caller leaves out those past "maxTiles", because a height in a tile of another party must not fail the render.
+    const raised = (source: string, view: TileID[], high: number, minzoom: number, maxzoom: number, tileSize: number) => {
+        if (tr.flat && tr.globeness) return [];
+        const most = tr.maxTiles;
+        tr.maxTiles = Infinity;
+        try { return withRaised(tr, view, Math.max(high, ...symbols(source).map(l => !l.p.lift.dd && +l.p.lift.eval(tr.zoom) || 0)), minzoom, maxzoom, tileSize).slice(view.length); } finally { tr.maxTiles = most; }
+    };
     const cover = (source: string, minzoom: number, maxzoom: number, tileSize: number, round?: boolean) => { try { return tr.tileCover(minzoom, maxzoom, tileSize, round); } catch (e) { if (e instanceof RangeError && e.message === 'tiles') throw tooMany(source); throw e; } };
     // A tile outside the `bounds` of its source is empty and is not requested, as in the map (`request` of the engine; #3679).
     const outside = ({bounds: b}: {bounds?: number[]}, z: number, x: number, y: number, n = 2 ** z, P = tr.proj) => !!b && (x + 1 <= P.x(b[0], b[3]) * n || x >= P.x(b[2], b[1]) * n || y + 1 <= P.y(b[0], b[3]) * n || y >= P.y(b[2], b[1]) * n);
@@ -949,10 +970,15 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
         // (The source of 3D terrain has the tiles of the ground, one level less detailed than the map, as in the map.)
         const v = src.type === 'vector', maxzoom = v ? Math.max(src.minzoom, Math.min(src.maxzoom, Math.floor(tr.zoom) - dz)) : src.maxzoom, ground = dem && terrain.source === source;
         const pixels = src.type === 'raster' || src.type === 'raster-dem';
-        const ideal = cover(source, src.minzoom, maxzoom, v && dz < 0 ? src.tileSize * 2 ** dz : ground ? src.tileSize * 2 : src.tileSize, pixels && !ground), loaded = new Map<string, TileIR | TileImage>();
+        const tileSize = v && dz < 0 ? src.tileSize * 2 ** dz : ground ? src.tileSize * 2 : src.tileSize;
+        const view = cover(source, src.minzoom, maxzoom, tileSize, pixels && !ground), loaded = new Map<string, TileIR | TileImage>(), asked = new Set<string>();
+        // (`ideal`: the tiles that are drawn, those of the view and then those that only `symbol-height-offset` needs.)
+        let ideal = view;
         // (`tiles` of the result are those that the live map requests, at the zoom of the render, whatever `tileZoomOffset` is.)
         // (Not the tiles of a PMTiles archive: a page cannot request a `pmtiles://` URL.)
-        if (v || pixels) for (const id of v && dz ? cover(source, src.minzoom, src.maxzoom, src.tileSize) : ideal) if (!outside(src, id.z, id.x, id.y)) { const url = tileURL(src, id.z, id.x, id.y, o.highDensity ? 2 : 1); if (!url.startsWith(PM_PREFIX)) urls.push(url); }
+        const listUrls = (ids: TileID[], once?: boolean) => { for (const id of ids) if (!outside(src, id.z, id.x, id.y)) { const url = tileURL(src, id.z, id.x, id.y, o.highDensity ? 2 : 1); if (!url.startsWith(PM_PREFIX) && !(once && urls.includes(url))) urls.push(url); } };
+        const live = v && dz ? cover(source, src.minzoom, src.maxzoom, src.tileSize) : undefined;
+        if (v || pixels) listUrls(live ?? view);
         const urlOf = new Map<string, string>();
         const rasters = new Map<string, Promise<TileImage | ElevationTile | string | 0 | false | null | undefined>>();
         const ancestors = new Map<string, Promise<TileIR | null>>();
@@ -970,7 +996,17 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
             tileBytes.set(t, bytes);
             return t;
         };
-        await Promise.all(ideal.filter((id, i) => ideal.findIndex(o => o.key === id.key) === i && !outside(src, id.z, id.x, id.y)).map(async id => {
+        // (`added`: a tile that only `symbol-height-offset` needs. Such a tile can be left out: the render then lacks its symbols.)
+        const most = tr.maxTiles ?? Infinity;
+        let lost = false, more = 0;
+        const leaveOut = (reason: string) => {
+            // E6033: A tile that only `symbol-height-offset` needs does not fit into "maxTiles", or its request fails. The render goes on without it. The message is shown once for each source of a render.
+            if (!lost) warn(`[map-jr-gl] E6033 server render: a tile of the source "${source}" that only "symbol-height-offset" needs is left out, so the render can lack a raised symbol: ${reason}. Pass a larger "maxTiles" (0 sets no limit), or check the "tiles" or "url" of the source and "allowHosts".`);
+            lost = true;
+        };
+        const past = () => `the view needs more than the "maxTiles" of ${most} tiles`;
+        const load = async (id: TileID, added?: boolean) => {
+            asked.add(id.key);
             const url = tileURL(src, id.z, id.x, id.y, o.highDensity ? 2 : 1);
             // A raster tile of a PMTiles archive is read from the archive and always embedded, because a browser cannot load a
             // `pmtiles://` URL. A tile that the archive or the server does not have, or that is empty, gets no image.
@@ -994,7 +1030,13 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
                 return;
             }
             const ask = (url: string, cut?: [number, number, number], again?: boolean) => builder.loadIR({id: req++, source, url, at: [id.z, id.x, id.y], cut, again, z: id.z, overscaled: (id.z >= maxzoom || dz < 0) && Math.floor(tr.zoom), maxZoom: v ? tr.maxZoom : undefined});
-            let ir = await ask(url), redo = () => ask(url, undefined, true);
+            const built = await ask(url).catch(e => {
+                if (!added) throw e;
+                const message = (e as Error)?.message ?? e;
+                leaveOut(`the tile ${show(url)} was not loaded (${message})`);
+            });
+            if (!built) return;
+            let ir = built, redo = () => ask(url, undefined, true);
             // A vector tile of a `sparse` source that the server does not have (404, or none in a PMTiles archive) is built from
             // its nearest ancestor that the server has, cut to the tile and laid out at the zoom of the tile, as the map does
             // (`standIn` in engine.ts). Each ancestor is requested once for all of its children, within `maxTiles`. An ancestor
@@ -1003,7 +1045,13 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
                 const cut: [number, number, number] = [id.z - up, id.x >> up, id.y >> up], key = cut.join('/');
                 let has = ancestors.get(key), first = false;
                 if (!has) {
-                    if (++extra + ideal.length > tr.maxTiles) throw tooMany(source);
+                    // (The tiles of the view are loaded before those of a raised symbol, so that these take nothing from their limit.)
+                    if (extra + view.length + (added ? more : 0) >= most) {
+                        if (!added) throw tooMany(source);
+                        leaveOut(past());
+                        break;
+                    }
+                    extra++;
                     first = true;
                     ancestors.set(key, has = ask(tileURL(src, ...cut, o.highDensity ? 2 : 1), cut).catch(() => null));
                 }
@@ -1019,7 +1067,35 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
             loaded.set(id.key, ir);
             useTile(ir);
             rebuilds.push(async () => { Object.assign(ir, await redo()); });
-        }));
+        };
+        const loadAll = (ids: TileID[], added?: boolean) => Promise.all(ids.filter((id, i) => !asked.has(id.key) && ids.findIndex(o => o.key === id.key) === i && !outside(src, id.z, id.x, id.y)).map(id => load(id, added)));
+        // (A `sparse` source has all of the view first: its ancestors count for "maxTiles" too.)
+        const first = loadAll(view);
+        if (src.sparse) await first;
+        const raise = (high: number) => {
+            const fit = raised(source, view, high, src.minzoom, maxzoom, tileSize).filter(id => !outside(src, id.z, id.x, id.y)).filter(id => {
+                if (asked.has(id.key)) return true;
+                if (extra + view.length + more >= most) return leaveOut(past()), false;
+                more++;
+                return true;
+            });
+            ideal = view.concat(fit);
+            if (v && !dz) listUrls(fit, true);
+            return loadAll(fit, true);
+        };
+        // The fixed offsets first, with the tiles of the view. A height from the data is known once a tile is built (`coverRaised`
+        // of the engine): the render reads the highest one and loads the tiles that it needs, at most twice, the second time for a
+        // higher one in a tile of the first. It stops before that when no built tile has a higher one (#6033).
+        await Promise.all([first, raise(0)]);
+        const data = pixels ? [] : symbols(source).filter(l => l.p.lift.dd || l.p.lift.zoom);
+        let high = 0;
+        for (let pass = 0; pass < 2 && data.length; pass++) {
+            const before = high;
+            for (const t of loaded.values()) for (const L of data) for (const l of (t as TileIR).labels[L.id] ?? []) if (l.lift! > high) high = l.lift!;
+            if (high === before) break;
+            await raise(high);
+        }
+        if (live) listUrls(raised(source, live, high, src.minzoom, src.maxzoom, src.tileSize).slice(0, Math.max(0, most - live.length)), true);
         const list = renderItems(tr, ideal, k => loaded.get(k));
         // A raster tile reaches a pixel under its neighbors, and in a turned or tilted view, on 3D terrain and on the globe its
         // cells are triangles whose clips overlap: a tile with alpha drew those parts twice, as dark lines (#3633, #3578). Its
@@ -1628,7 +1704,7 @@ export async function renderElement(description: MapDescription, options: Elemen
     // The element has no attribute for `bounds`: it gets the center and the zoom of the fit, and the first view shows them (#1669).
     // (The map fits up to `fitMaxZoom`, else up to `maxZoom`. Bounds that cannot be read go to the render, which reports them.)
     let fit: unknown = !d.view && d.initialView?.bounds;
-    // (On the globe the fit goes on in the render, which has the style and its projection.)
+    // (On the globe and in a flat projection the fit goes on in the render, which has the style and its projection.)
     let element: ElementFitOptions[typeof ELEMENT_FIT];
     if (fit) try { const {center, zoom} = fitBounds(fit as LngLatBoundsInput, d.initialView?.fitPadding, width, height, d.initialView?.fitMaxZoom ?? d.maxZoom ?? 22, viewFields({viewPadding: d.padding} as RenderOptions).padding, Number(view.bearing) || 0); Object.assign(view, {center: [center.lng, center.lat], zoom}); element = {bounds: fit as LngLatBoundsInput}; fit = undefined; } catch { /* see above */ }
     let first = '';
