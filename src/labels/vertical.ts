@@ -4,12 +4,12 @@
 import {EM, RTL, RUNS, UPRIGHT, graphemes, type Glyph, type Shaped} from './text.ts';
 import {columnSteps} from './placement.ts';
 
-const NEUTRAL = /[\xA7\xA9\xAE\xB1\xBC-\xBE\xD7\xF7\u2016\u2020\u2021\u2030\u2031\u203B\u203C\u2042\u2047-\u2049\u2051\u2100-\u218F\u221E\u2234\u2235\u2300-\u2307\u230C-\u231F\u2324-\u2328\u232B\u237D-\u239A\u23BE-\u23CD\u23CF\u23D1-\u23DB\u23E2-\u2422\u2424-\u24FF\u25A0-\u2619\u2620-\u2767\u2776-\u2793\u2B12-\u2B2F\u2B50-\u2B59\u2BB8-\u2BEB\u3000-\u303F\u30A0-\u30FF\uE000-\uF8FF\uFE30-\uFE6F\uFF00-\uFFEF\uFFFC\uFFFD]/;
+const NEUTRAL = /[\xA7\xA9\xAE\xB1\xBC-\xBE\xD7\xF7\u2016\u2020\u2021\u2030\u2031\u203b\u203c\u2042\u2047-\u2049\u2051\u2100-\u218f\u221e\u2234\u2235\u2300-\u2307\u230c-\u231f\u2324-\u2328\u232b\u237d-\u239a\u23be-\u23cd\u23cf\u23d1-\u23db\u23e2-\u2422\u2424-\u24ff\u25a0-\u2619\u2620-\u2767\u2776-\u2793\u2b12-\u2b2f\u2b50-\u2b59\u2bb8-\u2beb\u3000-\u303f\u30a0-\u30ff\ue000-\uf8ff\ufe30-\ufe6f\uff00-\uffef\ufffc\ufffd]/;
 // The punctuation that has a vertical form, and that form at the same place of the second string (`verticalizedCharacterMap`).
 const PUNCT = '!#$%&()*+,-./:;<=>?@[\\]^_`{|}~¢£¥¦¬¯–—‘’“”…⋯‧₩、。〈〉《》「」『』【】〔〕〖〗！（），－．：；＜＞？［］＿｛｜｝｟｠｡｢｣';
 const PUNCT_V = '︕＃＄％＆︵︶＊＋︐︲・／︓︔︿＝﹀︖＠﹇＼﹈＾︳｀︷―︸～￠￡￥￤￢￣︲︱﹃﹄﹁﹂︙︙・￦︑︒︿﹀︽︾﹁﹂﹃﹄︻︼︹︺︗︘︕︵︶︐︲・︓︔︿﹀︖﹇﹈︳︷―︸︵︶︒﹁﹂';
 /** Arabic: in a column, as in MapLibre GL JS, it lies on its side like whitespace. */
-const ARABIC = /[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]/, SIDEWAYS = new RegExp(`\\s|${ARABIC.source}`);
+const ARABIC = /[\u0600-\u06ff\u0750-\u077f\u08a0-\u08ff\ufb50-\ufdff\ufe70-\ufeff]/, SIDEWAYS = new RegExp(`\\s|${ARABIC.source}`);
 
 /**
  * The parts of a line of vertical text that has a script the browser shapes: each run of Arabic is one part, which lies on
@@ -32,9 +32,9 @@ function verticalize(text: string): string {
 /** The characters `cs` with the vertical form of their punctuation (see `verticalize`). */
 function verticalized(cs: string[]): string[] {
     const sideways = (c?: string) => c !== undefined && !PUNCT.includes(c) && !UPRIGHT.test(c) && !NEUTRAL.test(c);
-    // (The "|" of a style mark, `\uE002scale|font|color|align\uE003`, stays: it is not text.)
+    // (The "|" of a style mark, `\ue002scale|font|color|align\ue003`, stays: it is not text.)
     let mark = false;
-    return cs.map((c, i) => { if (c === '\uE002') mark = true; else if (c === '\uE003') mark = false; const k = PUNCT.indexOf(c); return k >= 0 && !mark && !sideways(cs[i - 1]) && !sideways(cs[i + 1]) ? PUNCT_V[k] : c; });
+    return cs.map((c, i) => { if (c === '\ue002') mark = true; else if (c === '\ue003') mark = false; const k = PUNCT.indexOf(c); return k >= 0 && !mark && !sideways(cs[i - 1]) && !sideways(cs[i + 1]) ? PUNCT_V[k] : c; });
 }
 /**
  * Gives the vertical form to each punctuation character of `cs` that does not stand upright (`vu`) and whose neighbors do,

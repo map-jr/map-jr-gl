@@ -54,6 +54,7 @@ const placeholderNames = [
     ['compat-map.ts', 'name', /has no effect/, 'member'],
     ['compat-map.ts', 'name', /the result was used without/, 'method'],
     ['compat-map.ts', 'name', /the feature has no "id"/, 'method'],
+    ['compat-map.ts', 'name', /(removeImage|updateImage)\("/, 'image name'],
     ['compat-style-images.ts', 'name', /the image "/, 'image name'],
     ['host.ts', 'name', /the image "/, 'image name'],
     ['map.ts', 'name', /The image "/, 'image name'],

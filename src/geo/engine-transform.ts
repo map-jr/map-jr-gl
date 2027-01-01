@@ -75,6 +75,8 @@ export class EngineTransform extends Transform {
      */
     projectPoints(id: TileID, xy: Float64Array, count: number, out: Float64Array, meters?: number) {
         if (this.heightAt || this.globeness) {
+            // (A flat projection, which has a `stretch`, goes point by point.)
+            if (this.globeness === 1 && !this.globe!.stretch) return this.globe!.points(this, id, xy, count, out, meters);
             for (let i = 0; i < count; i++) { const p = this.projectTile(id, xy[i * 2], xy[i * 2 + 1], meters, POINT); out[i * 3] = p[0]; out[i * 3 + 1] = p[1]; out[i * 3 + 2] = p[2]; }
             return;
         }

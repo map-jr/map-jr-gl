@@ -15,7 +15,7 @@ import {absolute, baseOf, before, fromPage, LAYER_TYPES} from '../style/resolve.
 import type {SpriteInput} from '../page/host.ts';
 import {coverTiles, levelsVary, lodZoom} from '../geo/tile-cover.ts';
 import {Transform, demLevel, clamp, MIN_TILE_SIZE, sides, toLngLat, globenessAt, TILE_SIZE, FOV, EARTH_CIRCUMFERENCE, type LngLatLike} from '../geo/geo.ts';
-import {LngLat, LngLatBounds, lngLat, boundsOf, type LngLatBoundsInput} from '../geo/lnglat.ts';
+import {LngLat, LngLatBounds, lngLat, type LngLatBoundsInput} from '../geo/lnglat.ts';
 import {followClock, isTimeFrozen, now} from './clock.ts';
 import type {ScrollZoomHandler, TouchZoomRotateHandler, SetClusterOptions, AddLayerObject, CustomLayerInterface, StyleImageInterface, GeoJSONFeature, MapGeoJSONFeature, MapEventType, MapLayerEventType, Source, MapOptions, EaseToOptions, PreloadOption, AnimationOptions, StyleSwapOptions, FitBoundsOptions, QuerySourceFeatureOptions, FeatureIdentifier, StyleSpecification, Subscription} from './compat-types.ts';
 import {templateSlots} from '../style/markers.ts';
@@ -821,8 +821,6 @@ export class Map extends CoreMap {
     }
     protected override stepZoom(d: number) { return this.tr.zoom + d * Math.max(1, this.zoomSnap); }
     cameraForBounds(...args: Parameters<CoreMap['cameraForBounds']>) { const r = this.snapped(super.cameraForBounds(...args), -1); return {...r, center: lngLat(r.center.lng, r.center.lat)}; }
-    /** The box that the center stays in, as a `LngLatBounds`, or `null`. */
-    override getMaxBounds() { const b = this.tr.maxBounds; return b ? boundsOf(b) : null; }
     /** @internal (A turn of a mouse wheel ends at a multiple of zoomSnap, as in MapLibre GL JS.) */
     /** @internal As in MapLibre GL JS, the inertia of a rotate drag that ends closer to north than bearingSnap ends at bearing 0 (#1834). */
     protected override spinBearing(bearing: number) { const b = (bearing % 360 + 540) % 360 - 180; return b !== 0 && Math.abs(b) < this.bearingSnap ? 0 : bearing; }
@@ -1103,7 +1101,8 @@ export class Map extends CoreMap {
     /** Replaces the pixels of an image added earlier and keeps its options. An image of another size, or a name that has no image, fires an `error` event and changes nothing, as in MapLibre GL JS. Returns a promise of the map; MapLibre GL JS returns the map. */
     updateImage(name: string, image: Parameters<CoreMap['addImage']>[1] | StyleImageInterface) {
         // (An unknown name fires an `error` with the text of MapLibre GL JS and changes nothing; the main API throws; #2417.)
-        if (!this.imageInputs.has(name)) { this.fire('error', {error: new Error('The map has no image with that id. If you are adding a new image use `map.addImage(...)` instead.')}); return Promise.resolve(this); }
+        // (An icon of the sprite is an image that the map has, but its pixels cannot be changed here, #5995.)
+        if (!this.imageInputs.has(name)) { this.fire('error', {error: this.spriteNames.includes(name) ? new Error(`[map-jr-gl] E5995 updateImage("${name}"): an icon of the sprite cannot be updated. To replace it, call addImage("${name}", image) with the options that you need, such as pixelRatio.`) : new Error('The map has no image with that id. If you are adding a new image use `map.addImage(...)` instead.')}); return Promise.resolve(this); }
         // (An image that draws with WebGL, before or after, takes a new place: addImage gives it, with the options of the old image.)
         if (webgl(image) || webgl(this.animated.get(name))) return this.addImage(name, image, this.imageInputs.get(name)?.[1]);
         const size = (i?: unknown) => { const {width, height, naturalWidth, naturalHeight} = (i ?? {}) as Record<string, number>; return [naturalWidth ?? width, naturalHeight ?? height]; };
@@ -1128,7 +1127,10 @@ export class Map extends CoreMap {
     removeImage(name: string) {
         if (this.imageNames.has(name) || this.imagesComing.has(name)) this.removedImages.add(name);
         this.dropAnimated(name);
-        return super.removeImage(name);
+        super.removeImage(name);
+        // (MapLibre GL JS removes an icon of the sprite too. Here it stays, also below an image of `addImage` that this call removed, #5994.)
+        if (this.spriteNames.includes(name)) this.mistake('removeImage', __DEV__ ? `[map-jr-gl] E5994 removeImage("${name}"): the icon of the sprite stays on the map. To hide it, call addImage("${name}", {width: 1, height: 1, data: new Uint8Array(4)}).` : '');
+        return this;
     }
     private animated = new globalThis.Map<string, StyleImageInterface>();
     private dropAnimated(name: string, notify = true) {
