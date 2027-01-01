@@ -7,8 +7,8 @@ import * as globe from '../../src/geo/globe.ts';
 import {compileLayer} from '../../src/style/style.ts';
 import {buildTile} from '../../src/tiles/tile.ts';
 import {prepareGeoJSON, sliceGeoJSON} from '../../src/tiles/geojson.ts';
-import {CollisionGrid, placeLabels, renderItems} from '../../src/labels/placement.ts';
-import {EstimateShaper} from '../../src/labels/text.ts';
+import {CollisionGrid, LineLists, moveLabel, placeLabels, renderItems, tooFar} from '../../src/labels/placement.ts';
+import {EstimateShaper, loadColumns} from '../../src/labels/text.ts';
 
 const z = 14, tx = 8000, ty = 5000, n = 2 ** z;
 const lngOf = (x: number) => x / n * 360 - 180, latOf = (y: number) => Math.atan(Math.sinh(Math.PI * (1 - 2 * y / n))) * 180 / Math.PI;
@@ -40,6 +40,49 @@ test('symbol-height-anchor absolute measures the offset from 0, not from the gro
     const at150 = anchorY({'symbol-height-offset': 150}, 0), at100 = anchorY({'symbol-height-offset': 100}, 0);
     assert.ok(abs - ground > 5, `absolute is ${abs - ground} px lower`);
     assert.ok(Math.abs(ground - at150) < 1e-6 && Math.abs(abs - at100) < 1e-6, 'the anchor is at 150 m and at 100 m');
+});
+
+/** The symbol of a point at the center of a map at `pitch`, raised by `up` times the height of the camera, and the map. */
+function raised(up: number | undefined, pitch: number, layout: Record<string, unknown> = {}, byData = false) {
+    const tr = new Transform();
+    tr.width = 800; tr.height = 600;
+    tr.set([lngOf(tx + 0.5), latOf(ty + 0.5)], z, 0, pitch);
+    const h = (up ?? 0) * tr.cameraDistance / tr.pixelsPerMetre;
+    const layer = compileLayer({id: 'p', type: 'symbol', source: 'g', layout: {'text-field': 'sky', 'text-size': 24, ...layout, ...up === undefined ? {} : {'symbol-height-offset': byData ? ['get', 'h'] : h}}})!;
+    const labels = buildTile(sliceGeoJSON(prepareGeoJSON({type: 'Feature', properties: {h}, geometry: {type: 'Point', coordinates: [lngOf(tx + 0.5), latOf(ty + 0.5)]}} as any), z, tx, ty), z, [layer], false).labels;
+    return {tr, placed: placeLabels(tr, renderItems(tr, [id], () => ({labels})), [layer], new EstimateShaper(), new CollisionGrid(), () => ({x: 0, y: 0, width: 20, height: 20, pixelRatio: 1}) as any)};
+}
+
+test('at pitch 0 a raised symbol has the size and the collision box that the perspective gives it, as at pitch 1 and in MapLibre GL JS (#6070)', () => {
+    const wide = (b: number[]) => b[2] - b[0];
+    // (At half of the height of the camera it is twice as near as the center: 0.5 + 0.5 * 2 = 1.5 times as large. As far below, it is 0.5 + 0.5 / 1.5 times as large.)
+    for (const layout of [{}, {'text-pitch-alignment': 'map', 'text-offset': [1, 1]}, {'icon-image': 'a', 'text-anchor': 'top'}, {'icon-image': 'a', 'icon-pitch-alignment': 'map', 'icon-rotation-alignment': 'map'}, {'text-variable-anchor': ['left'], 'text-radial-offset': 1, 'text-pitch-alignment': 'map'}]) for (const byData of [false, true]) for (const [up, k] of [[0.5, 1.5], [-0.5, 0.5 + 0.5 / 1.5]]) {
+        const what = `${JSON.stringify(layout)}, ${up}, ${byData}`, [flat] = raised(undefined, 0, layout).placed, at0 = raised(up, 0, layout, byData), at1 = raised(up, 1, layout, byData), [p] = at0.placed, [q] = at1.placed;
+        // (Text on the ground has its size on the ground, and its frame takes that to the screen.)
+        const size = (l: typeof p) => l.size * (l.frame ? Math.hypot(l.frame[0], l.frame[1]) : 1), icon = (l: typeof p) => l.icon ? l.icon.w * (l.icon.frame ? Math.hypot(l.icon.frame[0], l.icon.frame[1]) : 1) : 0;
+        assert.ok(Math.abs(size(p) - size(flat) * k) < 1e-3 && Math.abs(icon(p) - icon(flat) * k) < 1e-3, `${what}: ${size(p)} and ${icon(p)} px`);
+        assert.ok(Math.abs(wide(p.boxes![0]) - wide(q.boxes![0])) < 1 && (!p.icon || Math.abs(wide(p.iconBox!) - wide(q.iconBox!)) < 1), what);
+        // (Between two placements the drawn copy has the size and the place of a placement at the camera of the frame.)
+        for (const [from, to, tr] of [[p, q, at1.tr], [q, p, at0.tr]] as const) {
+            const d = {...from, icon: from.icon && {...from.icon}}, a = tr.projectTile(id, from.src.x, from.src.y, from.src.lift);
+            moveLabel(tr, from, d, a[0], a[1], a[2], 0, false, [], new LineLists());
+            for (const [x, y] of [[size(d), size(to)], [icon(d), icon(to)], [d.x, to.x], [d.y, to.y], [d.icon?.x ?? 0, to.icon?.x ?? 0], [d.icon?.y ?? 0, to.icon?.y ?? 0]]) assert.ok(Math.abs(x - y) < 0.05, `${what}: ${x} and ${y}`);
+        }
+    }
+});
+
+test('at pitch 0 a symbol that is raised above the camera, or is far below the ground, is not drawn, as in MapLibre GL JS (#6070)', () => {
+    for (const pitch of [0, 1]) for (const [up, count] of [[1.5, 0], [0.9, 1], [-3, 1], [-5, 0]]) assert.equal(raised(up, pitch).placed.length, count, `${up} at pitch ${pitch}`);
+    const {tr, placed: [p]} = raised(0.5, 0);
+    assert.ok(tooFar(tr, -1, 1e9, undefined, p.src) && !tooFar(tr, p.depth, 1e9, undefined, p.src));
+});
+
+test('raised text with text-writing-mode keeps its columns at pitch 0 (#6070)', async () => {
+    await loadColumns();
+    const layout = {'text-field': '東京', 'text-writing-mode': ['vertical'], 'text-pitch-alignment': 'map'}, [p] = raised(0.5, 0, layout).placed, [q] = raised(undefined, 0, layout).placed;
+    const [x0, y0, x1, y1] = p.boxes![0];
+    assert.ok(p.frame === undefined && y1 - y0 > (x1 - x0) * 1.5, `${p.boxes![0]}`);
+    assert.ok(Math.abs(p.size - q.size * 1.5) < 1e-3);
 });
 
 test('symbol-height-offset has no effect along a line (#1007)', () => {
