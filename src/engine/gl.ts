@@ -903,6 +903,8 @@ export interface TerrainTile {
     view: Transform; items: Map<string, RenderItem<GLTile>[]>;
     /** Changes whenever the picture on this tile would. */
     signature: string;
+    /** Changes when a layer in the picture does (see `groundStyle` in terrain.ts). */
+    style: number;
     /** The part of `signature` from the sources that also have labels (see `updateDrapes`): empty while none of their tiles is there. */
     labels: string;
     /** The direction of the light in the picture (a step of the map's bearing), for relief that is lit from the viewer's side. */
@@ -2541,7 +2543,7 @@ export class GLRenderer {
         this.setAll(u.u_unpack, dem.unpack);
     }
 
-    private drapes = new Map<string, {tex: WebGLTexture; size: number; signature: string; labels?: string; used: number; /** When the picture was last made. */ at?: number; light?: number; shift?: string; /** Made at half the size while the camera moved. */ rough?: boolean; /** When the grid of `loadingGrid` in it changes next (see `gridNext`). */ grid?: number}>();
+    private drapes = new Map<string, {tex: WebGLTexture; size: number; signature: string; /** The `style` of the tile that it was made with. */ style?: number; labels?: string; used: number; /** When the picture was last made. */ at?: number; light?: number; shift?: string; /** Made at half the size while the camera moved. */ rough?: boolean; /** When the grid of `loadingGrid` in it changes next (see `gridNext`). */ grid?: number}>();
     private frame = 0;
     private grid?: {vao: WebGLVertexArrayObject; count: number; /** For each skirt vertex, the grid vertex it hangs from. */ skirt: number[]};
     private meshHeights = new Map<string, {buffer: WebGLBuffer; version: number; used: number}>();
