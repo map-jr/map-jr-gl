@@ -1481,6 +1481,38 @@ export default async function labelQueries({page, mode, workerCan}) {
         });
         check('[compat] a query finds an icon that is fitted to text on a line where it is drawn, and not beside it, in each direction of the line and while the map turns, with both renderers (#6051)',
             Object.keys(lineIcons).length === 18 && Object.values(lineIcons).every(r => r.on > 15 && r.beside > 400 && !r.missed && !r.wrong), JSON.stringify(lineIcons));
+        // `text-anchor` top or bottom puts text along a line below or above the line. A query finds it at its whole height and not on the other side of the
+        // line (#6052). The picture tells where the letters are: points in the upper and in the lower part of each tall letter are asked.
+        const besideLine = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), out = {};
+            const g = Object.assign(document.createElement('canvas'), {width: 400, height: 400}).getContext('2d', {willReadFrequently: true});
+            const cases = [['right', 0, {}], ['down', 50, {}], ['turned over', 160, {}], ['left', 180, {'text-keep-upright': false}], ['tilted', 20, {}, {pitch: 50}], ['upright', 30, {'text-rotation-alignment': 'viewport-glyph'}], ['globe', 30, {}, {projection: 'globe'}]];
+            for (const renderer of ['main', 'worker']) for (const anchor of ['top', 'bottom']) for (const [name, angle, layout, {projection = 'mercator', ...view} = {}] of cases) {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:400px;height:400px'}));
+                const c = Math.cos(angle * Math.PI / 180) * 15, s = Math.sin(angle * Math.PI / 180) * 15;
+                const m = new mod.Map({container: el, renderer, center: [0, 0], zoom: 4, ...view, attributionControl: false, fadeDuration: 0, pixelRatio: 1, canvasContextAttributes: {preserveDrawingBuffer: true}, style: {version: 8, projection: {type: projection}, sources: {l: {type: 'geojson', data: {type: 'LineString', coordinates: [[-c, s], [c, -s]]}}},
+                    layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, {id: 's', type: 'symbol', source: 'l', layout: {'symbol-placement': 'line-center', 'text-field': 'HHHHHH', 'text-size': 40, 'text-anchor': anchor, ...layout}, paint: {'text-color': '#00f'}}]}});
+                const event = name => new Promise((ok, no) => { m.once(name, ok); setTimeout(() => no(Error('no ' + name)), 30000); });
+                try {
+                    await event('idle');
+                    const drawn = event('render').then(() => { g.fillStyle = '#fff'; g.fillRect(0, 0, 400, 400); g.drawImage(m.getCanvas(), 0, 0, 400, 400); });
+                    m.triggerRepaint(); await drawn;
+                    const px = g.getImageData(0, 0, 400, 400).data, r = {on: 0, missed: 0, beside: 0, wrong: 0}, asks = [];
+                    const near = (x, y, d) => { for (let b = y - d; b <= y + d; b++) for (let a = x - d; a <= x + d; a++) if (px[(b * 400 + a) * 4] < 128) return true; return false; };
+                    // (The circles reach some pixels beyond the letters, so a point within 20 pixels is not beside the text. They leave small gaps on a tilted map, as for text on the line.)
+                    for (let y = 24; y < 376; y += 4) for (let x = 24; x < 376; x += 4) {
+                        const on = px[(y * 400 + x) * 4] < 128;
+                        if (on || !(x % 8 || y % 8 || near(x, y, 20))) asks.push(m.queryRenderedFeatures([x, y], {layers: ['s']}).then(f => { if (on) { r.on++; if (!f.length) r.missed++; } else { r.beside++; if (f.length) r.wrong++; } }));
+                    }
+                    await Promise.all(asks);
+                    out[`${renderer} ${anchor} ${name}`] = r;
+                } catch (e) { out[`${renderer} ${anchor} ${name}`] = e.message; }
+                m.remove(); el.remove();
+            }
+            return out;
+        });
+        check('[compat] a query finds text on a line with text-anchor top or bottom at its whole height, and not beside it, with both renderers (#6052)',
+            Object.keys(besideLine).length === 28 && Object.values(besideLine).every(r => r.on > 40 && r.beside > 700 && r.missed * 6 <= r.on && !r.wrong), JSON.stringify(besideLine));
         // After a transition of `text-translate` or `icon-translate` on a map at rest, a query finds the symbol where it is drawn, and not where the
         // placement before the end of the transition had it (#5980): a label of text, a label of an icon, and an icon that may overlap, which the query
         // asked during the transition. The map is idle once after each change.

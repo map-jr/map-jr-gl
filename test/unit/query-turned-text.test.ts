@@ -75,3 +75,24 @@ test('a query keeps the boxes of the placement for text that does not turn over 
         assert.ok(t.every(s => !s.quad || s.icon));
     }
 });
+
+for (const projection of ['mercator', 'globe', 'equal-earth']) test(`a query tests the circles of text above or below its line where it is drawn: ${projection} (#6052)`, () => {
+    for (const pitch of [0, 60]) for (const bearing of [0, 40, 180]) for (const anchor of ['top', 'bottom', 'bottom-left']) for (const extra of [{'text-pitch-alignment': 'map'}, {'text-pitch-alignment': 'viewport'}, {'text-rotation-alignment': 'viewport-glyph'}, {'text-rotation-alignment': 'viewport-glyph', 'text-pitch-alignment': 'map'}, {'text-field': 'Main Street\nNorth'}, {'text-field': '東京都中央区'}]) {
+        // (The glyphs of the same text with its middle on the line say how far `text-anchor` moves the drawn text at each glyph.)
+        const layout = {'text-offset': [1, 0], 'text-size': 24, ...extra}, a = place({...layout, 'text-anchor': anchor}, projection, [pitch, bearing]), b = place({...layout, 'text-anchor': anchor === 'bottom-left' ? 'left' : 'center'}, projection, [pitch, bearing]);
+        const what = `pitch ${pitch}, bearing ${bearing}, ${anchor}, ${JSON.stringify(extra)}`, before = structuredClone(a.p.boxes), far = (x: number, y: number, boxes: number[][]) => Math.min(...boxes.map(c => Math.hypot(x - (c[0] + c[2]) / 2, y - (c[1] + c[3]) / 2)));
+        assert.ok(a.p.over, what);
+        for (const still of [true, true, false]) {
+            const seen = asked(a, a.tr, still).map(t => t.box), on = asked(b, b.tr, still).map(t => t.box), r = seen[0][4];
+            const d = [0, 1].map(k => a.p.curve!.reduce((n, v, i) => n + (i % 3 === k ? v - b.p.curve![i] : 0), 0) / (a.p.curve!.length / 3));
+            assert.ok(Math.hypot(...d) > (pitch ? 2 : 10), `${what}: the text moves by ${d}`);
+            // (The middle of the circles of a text lies at the same shift from that of the text on the line.)
+            const mid = (boxes: number[][], k: number) => (Math.min(...boxes.map(c => c[k])) + Math.max(...boxes.map(c => c[k + 2]))) / 2;
+            // (The circles on the line do not reach along the whole first row of two rows, so there only the shift across the line counts.)
+            const ex = mid(seen, 0) - mid(on, 0) - d[0], ey = mid(seen, 1) - mid(on, 1) - d[1], off = extra['text-field']?.includes('\n') ? Math.abs(ex * d[0] + ey * d[1]) / Math.hypot(...d) : Math.hypot(ex, ey);
+            assert.ok(off < 3, `${what}: the circles are ${off} px off the text`);
+            assert.ok(far(mid(seen, 0), mid(seen, 1), seen) < r * 2.6);
+        }
+        assert.deepEqual(a.p.boxes, before, 'the boxes of the placement stay');
+    }
+});
