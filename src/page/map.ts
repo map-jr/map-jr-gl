@@ -3710,6 +3710,8 @@ export class Map {
             // A mouse button released where we could not see it (outside the window, over a native dialog) leaves a
             // pointer we still think is down. No buttons pressed means the drag is over.
             if (e.pointerType === 'mouse' && e.buttons === 0 && pointers.has(e.pointerId)) up(e);
+            // (The left button lifts while another one is down: the browser sends this move and no `pointerup`. As in MapLibre GL JS, the drag ends here. The pointer stays and moves nothing, #6075.)
+            else if (e.pointerType === 'mouse' && this.dragging && !rotating && !(e.buttons & 1)) { up(e); pointers.set(e.pointerId, pos(e)); inert = true; pressed = 0; }
             const p = pos(e), prev = pointers.get(e.pointerId);
             if (!prev) {
                 mouseEvent('mousemove', e);
@@ -3848,7 +3850,7 @@ export class Map {
                     pinchFrame ||= requestAnimationFrame(() => { pinchFrame = 0; list.push({t: performance.now(), x: pinchZ, y: pinchB}); });
                 }
             } else if (rotating) { if (turnOff || !strayed && e.pointerType !== 'touch') return; if (!this.turned) { stopAtPress(); aim = {b: this.tr.bearing, p: this.tr.pitch}; } endStopped(); if (!this.removed) { const from = this.dragRotate.active ? prev : pressAt, dy = p.y - from.y; this.dragRotate.active = noMenu = true; const b = ctrlRight ? 0 : turn(from, p), t = performance.now(); aim = {b: aim.b + b, p: Math.max(this.tr.minPitch, Math.min(this.tr.maxPitch, aim.p - dy * 0.5))}; addTurnSample(samples, {t, x: aim.b, y: aim.p}); postTurn({type: 'rotate', delta: b, pitch: -dy * 0.5, ...rolls && {roll: (p.x - from.x) * (p.y < this.tr.cy ? -.3 : .3)}}); } } // right- or ctrl-drag: turn and tilt (of a mouse from 3 px, where the first step has the whole way from the press, as in MapLibre GL JS, #6042)
-            else if (moved > 3 && pointers.size === 1 && (e.pointerType !== 'mouse' || e.buttons & 1) && !panOff && this.dragPan.isEnabled() && !(e.pointerType === 'touch' && this.gated && (solo(e), true))) {
+            else if (moved > 3 && pointers.size === 1 && (e.pointerType !== 'mouse' || e.buttons & 1 && (dx || dy)) && !panOff && this.dragPan.isEnabled() && !(e.pointerType === 'touch' && this.gated && (solo(e), true))) {
                 const pan = () => {
                     if (!this.dragging) startDrag(e);
                     this.dragging = this.dragged = this.dragPan.active = noMenu = true;
