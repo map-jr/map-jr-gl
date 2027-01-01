@@ -50,7 +50,7 @@ export function statusBlock(f) {
     const near = of('MapLibre render tests, the same or near'), plugins = of('MapLibre plugins');
     return ['<!-- status:start -->',
         ...table(['', 'Map Jr. GL', `MapLibre GL JS ${f.speed?.maplibre ?? f.maplibre}`], rows, [1, 2]), '',
-        `Downloads are compressed with gzip. The components for Vue, React and Svelte add less than 6 KB.${f.speed ? ` The speed is the average of ${[...new Set(f.speed.rows.map(row => row.browser))].join(' and ')} on a Mac with an Apple M1, each the median of ${f.speed.runs} runs.` : ''}`, '',
+        `Downloads are compressed with gzip. The components for Vue, React and Svelte add less than 6 KB.${f.speed ? ` The speed is the average of ${[...new Set(f.speed.rows.map(row => row.browser))].join(' and ')} on a Mac with an Apple M1, from the median of ${f.speed.runs} runs in each browser.` : ''}`, '',
         ...near ? [`Map Jr. GL draws ${near} render tests of MapLibre GL JS the same or nearly the same.${plugins ? ` Of the browser tests with plugins for MapLibre GL JS, ${plugins} pass. See [Plugins that were run](docs/ecosystem.md#plugins-that-were-run) for the list.` : ''}`] : [],
         '<!-- status:end -->'].join('\n');
 }
@@ -173,7 +173,7 @@ export function speedBlock(speed, installed) {
     const maplibre = speed.maplibre ?? installed;
     const number = (n, digits = 0) => typeof n === 'number' && isFinite(n) ? n.toFixed(digits) : '';
     return ['<!-- speed:start -->',
-        `The workflow [Browsers](https://github.com/map-jr/map-jr-gl/tree/bench-results) runs the same page with Map Jr. GL and MapLibre GL JS ${maplibre}. The machines are virtual Macs with the GPU of an Apple M1. Each figure is the median of ${speed.runs} runs from ${speed.from.slice(0, 10)} to ${speed.date.slice(0, 10)}, the newest for commit ${speed.commit.slice(0, 7)}. Map Jr. GL uses the worker renderer where the browser has it. The ratio is Map Jr. GL divided by MapLibre GL JS.`,
+        `The workflow [Browsers](https://github.com/map-jr/map-jr-gl/tree/bench-results) runs the same page with Map Jr. GL and MapLibre GL JS ${maplibre}. The machines are virtual Macs with the GPU of an Apple M1. Each figure is the median of ${speed.runs} runs from ${speed.from.slice(0, 10)} to ${speed.date.slice(0, 10)}, and the newest run is for commit ${speed.commit.slice(0, 7)}. Map Jr. GL uses the worker renderer where the browser has it. The ratio is Map Jr. GL divided by MapLibre GL JS.`,
         ...speedMeasures.flatMap(m => ['', m.title, '',
             ...table(['System, browser', 'MapLibre GL JS', 'Map Jr. GL', 'Ratio'], speed.rows.filter(r => r[m.key]).map(r => [`${r.system}, ${r.browser}`, number(r[m.key].maplibre), number(r[m.key].mapJr), number(r[m.key].mapJr / r[m.key].maplibre, 2)]), [1, 2, 3])]),
         '<!-- speed:end -->'].join('\n');

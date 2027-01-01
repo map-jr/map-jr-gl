@@ -67,7 +67,7 @@ test('the speed block has one table for each measure, with one number in each ce
         ['macOS, Chromium', '22', '26', '1.20'],
         ['macOS, Chromium', '5', '23', '4.60'],
     ]);
-    assert.match(block, /the median of 10 runs from 2026-11-10 to 2026-11-19, the newest for commit dea6a7f\./);
+    assert.match(block, /the median of 10 runs from 2026-11-10 to 2026-11-19, and the newest run is for commit dea6a7f\./);
 });
 
 // A run of one browser whose figures are all `n` for Map Jr. GL and `2 * n` for MapLibre GL JS.
@@ -99,7 +99,7 @@ test('the speed figures are the median of the last ten complete runs of each bro
     assert.deepEqual(rowNames(speed), ['macOS, Chromium', 'macOS, WebKit']);
     assert.deepEqual(speed.rows[0].moving, {maplibre: 30, mapJr: 15});
     assert.deepEqual([speed.runs, speed.from, speed.date, speed.commit, speed.maplibre], [10, '2026-12-19T10:00:00Z', '2026-12-28T10:00:00Z', 'commit28', '6.20.0']);
-    assert.match(speedBlock(speed, '6.20.0'), /the median of 10 runs from 2026-12-19 to 2026-12-28, the newest for commit commit2\./);
+    assert.match(speedBlock(speed, '6.20.0'), /the median of 10 runs from 2026-12-19 to 2026-12-28, and the newest run is for commit commit2\./);
 }));
 
 test('the speed figures leave out a run that lacks a figure, which does not count as zero (#6029)', () => quietly(() => {

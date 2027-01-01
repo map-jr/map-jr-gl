@@ -25,7 +25,7 @@ A popup, or a marker that is an HTML element, adds about 130 KB, because the map
 ## Speed in browsers
 
 <!-- speed:start -->
-The workflow [Browsers](https://github.com/map-jr/map-jr-gl/tree/bench-results) runs the same page with Map Jr. GL and MapLibre GL JS 6.23.1. The machines are virtual Macs with the GPU of an Apple M1. Each figure is the median of 10 runs from 2026-12-30 to 2027-01-01, the newest for commit 2811152. Map Jr. GL uses the worker renderer where the browser has it. The ratio is Map Jr. GL divided by MapLibre GL JS.
+The workflow [Browsers](https://github.com/map-jr/map-jr-gl/tree/bench-results) runs the same page with Map Jr. GL and MapLibre GL JS 6.23.1. The machines are virtual Macs with the GPU of an Apple M1. Each figure is the median of 10 runs from 2026-12-30 to 2027-01-01, and the newest run is for commit 2811152. Map Jr. GL uses the worker renderer where the browser has it. The ratio is Map Jr. GL divided by MapLibre GL JS.
 
 Load to idle, in milliseconds. A ratio below 1 means that Map Jr. GL is faster.
 
@@ -51,8 +51,8 @@ Frames per second while a map with 10,000 markers moves. A ratio above 1 means t
 
 ## What the numbers mean
 
-Load to idle is the time until the map has drawn its first view completely. Each figure comes from one run on a virtual
-machine, so it does not predict the speed on a real device.
+Load to idle is the time until the map has drawn its first view completely. The figures come from virtual
+machines, so they do not predict the speed on a real device.
 
 ## Measure on your device
 
