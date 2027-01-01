@@ -1087,4 +1087,48 @@ export default async function events({page, mode, workerCan}) {
     // (A frame of the worker can reach a busy page late, so the worker has no number here.)
     check(`[${mode}] a paint value without a transition and a feature state that change in each animation frame are drawn in each frame, and the map rests afterwards (#4173)`,
         (mode !== 'main' || drawn.paint >= 54 && drawn.state >= 54) && drawn.sizes.every(n => n <= 32) && drawn.idles.every(Boolean) && drawn.rest === 0, JSON.stringify(drawn));
+
+    // #6095: as in MapLibre GL JS, `loaded()` is true in the last `render` after a change, before `idle`: a page that waits for it in a `render` listener goes on. The listener removes itself in that event.
+    const seen = await page.evaluate(async renderer => {
+        const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), frame = () => new Promise(r => requestAnimationFrame(r));
+        const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px'}));
+        const canvas = Object.assign(document.createElement('canvas'), {width: 256, height: 256}), scheme = 'late' + renderer;
+        canvas.getContext('2d').fillRect(0, 0, 256, 256);
+        const png = await (await new Promise(r => canvas.toBlob(r))).arrayBuffer();
+        let delay = 0, missing = 0;
+        mod.addProtocol(scheme, async () => { missing++; await new Promise(r => setTimeout(r, delay)); missing--; return {data: png.slice(0)}; });
+        const raster = {type: 'raster', tiles: [scheme + '://{z}/{x}/{y}'], tileSize: 256};
+        const map = new mod.Map({container: el, renderer, center: [10, 45], zoom: 4, fadeDuration: 0, style: {version: 8, sources: {line: {type: 'geojson', data: {type: 'LineString', coordinates: [[9, 44], [11, 46]]}}, tiles: raster}, layers: [{id: 'tiles', type: 'raster', source: 'tiles'}, {id: 'line', type: 'line', source: 'line'}]}});
+        await new Promise(r => map.once('idle', r));
+        // (What came first: a `render` with loaded() = true, or `idle`. Then whether `idle` still comes.)
+        const first = async act => {
+            let idle = false, off;
+            const rest = new Promise(r => map.once('idle', () => { idle = true; r(true); }));
+            const got = new Promise(r => { map.on('render', off = () => { if (map.loaded()) { map.off('render', off); r({idle, missing}); } }); });
+            const late = ms => new Promise(r => setTimeout(r, ms, null));
+            act();
+            const r = await Promise.race([got, rest.then(() => late(300))]), rested = await Promise.race([rest, late(5000)]);
+            map.off('render', off);
+            return !r ? 'no render' : r.idle ? 'after idle' : r.missing ? r.missing + ' tiles missing' : rested ? 'ok' : 'no idle';
+        };
+        const out = {};
+        for (let i = 1; i < 4; i++) for (const [name, act] of Object.entries({
+            repaint: () => map.triggerRepaint(),
+            resize: () => { el.style.width = 300 + i + 'px'; map.resize(); },
+            paint: () => map.setPaintProperty('line', 'line-width', i + 1),
+            data: () => map.getSource('line').setData({type: 'LineString', coordinates: [[9, 44], [11, 46 + i / 10]]}),
+            paintAndData: () => { map.setPaintProperty('line', 'line-width', i + 2); map.getSource('line').setData({type: 'LineString', coordinates: [[9, 44], [11, 45 + i / 10]]}); },
+            ease: () => map.easeTo({center: [10 + i / 10, 45], duration: 50}),
+            jump: () => map.jumpTo({center: [10 + i * 30, 45]}),
+            dataUrl: () => map.getSource('line').setData('data:application/json,' + encodeURIComponent(JSON.stringify({type: 'LineString', coordinates: [[9, 44], [12, 45 + i / 10]]}))),
+            lateTiles: () => { delay = 300; map.addSource('late' + i, raster); map.addLayer({id: 'late' + i, type: 'raster', source: 'late' + i}); }
+        })) { const r = await first(act); delay = 0; if (r !== 'ok') (out[name] ??= []).push(r); }
+        let renders = 0, loaded = 0;
+        map.on('render', () => { renders++; if (map.loaded()) loaded++; });
+        for (let i = 0; i < 60; i++) { map.triggerRepaint(); await frame(); }
+        map.remove(); el.remove(); mod.removeProtocol(scheme);
+        return {wrong: out, renders, loaded};
+    }, mode);
+    check(`[${mode}] maplibre-compat: loaded() is true in a render event before idle after a repaint, a resize, a paint value, new data, an ease and a jump, and not while a tile is missing (#6095)`, !Object.keys(seen.wrong).length, JSON.stringify(seen));
+    check(`[${mode}] maplibre-compat: loaded() stays true while the page calls triggerRepaint() in each frame (#6095)`, seen.renders > 5 && seen.loaded >= 0.9 * seen.renders, JSON.stringify(seen));
 }
