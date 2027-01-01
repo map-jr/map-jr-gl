@@ -3335,6 +3335,8 @@ export class Map {
     }
     /** Fires the end events of the axes that moved: zoom, rotate, pitch and roll. */
     protected endsOf(axes: boolean[]) { ['zoom', 'rotate', 'pitch', 'roll'].forEach((axis, i) => { if (axes[i]) this.fire(axis + 'end'); }); }
+    /** Puts the engine, which can have applied moves that the page has no report of, at the camera of the page. False while the map follows a live point, which a jump would end. */
+    protected goBack() { if (this.followed) return false; const {lng, lat, zoom, bearing, pitch, roll, padding} = this.tr; this.post({type: 'jump', center: [lng, lat], zoom, bearing, pitch, roll, padding}); this.jumped = this.seq; return true; }
     /** Stops the ease that runs, when a gesture ends it: the reports of the engine up to here fire no events. */
     private dropEase() { this.post({type: 'stop'}); this.jumped = this.silenced = this.seq; this.eased = this.seen = undefined; this.awaitingRest = this.engineMoving; }
     /** Ends the zoom, rotate and pitch of a gesture whose drag goes on, with their end events (#2651). */
@@ -3549,7 +3551,7 @@ export class Map {
          * which can be a frame ahead, goes back to the camera of the page, where the markers and the listeners of `moveend` are (#6077). */
         const endStopped = (here?: boolean) => {
             if (!this.moving || this.reported >= pressed || this.followed) return;
-            if (here && this.renderer === 'worker') { const {lng, lat, zoom, bearing, pitch, roll, padding} = this.tr; this.post({type: 'jump', center: [lng, lat], zoom, bearing, pitch, roll, padding}); this.jumped = this.seq; }
+            if (here && this.renderer === 'worker') this.goBack();
             this.axesEnded = this.silenced = this.seq; this.halt();
         };
         const startPan = () => { const pan = firstPan; firstPan = undefined; if (!panOff && !this.removed) pan?.(); };
