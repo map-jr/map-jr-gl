@@ -236,7 +236,7 @@ const engineFiles = {
     renderChunk(code, chunk, options, {chunks}) {
         const at = /(["'`])ENGINE_FILES\1/.exec(code);
         if (!at) return null;
-        const engine = Object.values(chunks).find(c => c.name === 'engine-entry'), files = new Set(), add = c => { for (const f of c?.imports ?? []) if (f !== chunk.fileName && !chunk.imports.includes(f) && !files.has(f)) { files.add(f); add(chunks[f]); } };
+        const engine = Object.values(chunks).find(c => c.name === 'engine-entry'), files = new Set(), add = c => { for (const f of c?.imports ?? []) if (f !== chunk.fileName && !chunk.imports.includes(f) && !files.has(f) && chunks[f]?.name !== 'rolldown-runtime') { files.add(f); add(chunks[f]); } };
         add(engine);
         if (!files.size) throw new Error('build.mjs: the engine for main-thread rendering imports no file, so src/page/map.ts needs no `engineFiles`.');
         const edited = new MagicString(code);
@@ -288,6 +288,27 @@ const noPreload = {
 };
 
 /**
+ * A chunk that a file loads with `import()`, and that another chunk imports too, gives its exports as an object, which the
+ * bundler makes with a helper in a file of its own. That file is one more request before the engine for main-thread
+ * rendering starts, so each such chunk (the engine and exact-pixels) gets a helper of its own, and the file goes (#2861).
+ */
+const ownHelper = {
+    name: 'own-export-helper',
+    renderChunk: code => {
+        const own = code.replace(/\bimport\s*\{\s*\w+ as (\w+)\s*\}\s*from\s*"\.\/map-jr-gl-rolldown-runtime-[^"]+";?/, (all, name) =>
+            `const ${name} = all => { const o = {}; for (const k in all) Object.defineProperty(o, k, {get: all[k], enumerable: true}); return o; };`);
+        return own === code ? null : {code: own, map: null};
+    },
+    generateBundle(_, bundle) {
+        for (const chunk of Object.values(bundle)) if (chunk.name === 'rolldown-runtime') {
+            const user = Object.values(bundle).find(c => c !== chunk && c.code?.includes(chunk.fileName));
+            if (user) throw new Error(`build.mjs: dist/${user.fileName} imports the helper of the bundler, dist/${chunk.fileName}. Check the plugin own-export-helper.`);
+            delete bundle[chunk.fileName];
+        }
+    },
+};
+
+/**
  * A chunk imports every chunk that it needs at start, also those that it reaches only through another chunk. Otherwise
  * the browser finds them one level at a time: the entry, then the host and the map, then the runtime of the bundler, a
  * serial round of requests for each level (#325). Rollup does this itself (`hoistTransitiveImports`); Rolldown does not.
@@ -319,7 +340,7 @@ const hoistImports = {
  * tools are open.
  */
 const run = (options, define = {__WORKER_SRC__: '""'}, plugins = [], names = privates) => build({
-    configFile: false, logLevel: 'warn', define: {__DEV__: 'false', __VERSION__: JSON.stringify(pkg.version), __MAPLIBRE_VERSION__: JSON.stringify(maplibreVersion), ...define}, plugins: [errorCodes, specNamesPlugin, shaders, glConstants, names, noPreload, keepEnv, hoistImports, ...plugins],
+    configFile: false, logLevel: 'warn', define: {__DEV__: 'false', __VERSION__: JSON.stringify(pkg.version), __MAPLIBRE_VERSION__: JSON.stringify(maplibreVersion), ...define}, plugins: [errorCodes, specNamesPlugin, shaders, glConstants, names, noPreload, keepEnv, ownHelper, hoistImports, ...plugins],
     build: {target: 'es2022', minify: true, sourcemap: true, emptyOutDir: false, outDir: 'dist', copyPublicDir: false, reportCompressedSize: false, modulePreload: false, ...options},
 });
 

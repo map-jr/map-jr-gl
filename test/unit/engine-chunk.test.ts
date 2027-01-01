@@ -13,7 +13,7 @@ test('each file of src/ is in one of the chunks that the main-thread engine load
     assert.equal(own.length, 2);
     for (const engine of own) {
         const files = [engine, ...[...readFileSync('dist/' + engine, 'utf8').matchAll(/(?:from|import)\s*["']\.\/([^"']+)["']/g)].map(m => m[1])];
-        const all = [...new Set(files)].filter(f => !f.includes('rolldown-runtime')).flatMap(sources);
+        const all = [...new Set(files)].flatMap(sources);
         assert.equal(new Set(all).size, all.length, all.filter((s, i) => all.indexOf(s) !== i).join());
         for (const s of ['src/engine/gl.ts', 'src/labels/placement.ts', 'src/labels/text.ts', 'src/tiles/tile.ts', 'src/geo/engine-transform.ts']) assert.ok(sources(engine).includes(s), s);
         for (const s of ['src/geo/geo.ts', 'src/page/map.ts', 'src/style/expr.ts']) assert.ok(!sources(engine).includes(s), s);
@@ -27,7 +27,7 @@ const reached = (file: string, seen = new Set<string>()): Set<string> => {
     for (const m of readFileSync('dist/' + file, 'utf8').matchAll(/(?:from|import)\s*\(?\s*["'`]\.\/([^"'`]+\.js)["'`]/g)) reached(m[1], seen);
     return seen;
 };
-const inTwoFiles = (files: Iterable<string>) => { const all = [...files].filter(f => !f.includes('rolldown-runtime')).flatMap(sources).filter(s => s.startsWith('src/')); return [...new Set(all.filter((s, i) => all.indexOf(s) !== i))]; };
+const inTwoFiles = (files: Iterable<string>) => { const all = [...files].flatMap(sources).filter(s => s.startsWith('src/')); return [...new Set(all.filter((s, i) => all.indexOf(s) !== i))]; };
 
 test('each file of src/ is in one file of all that a page can load, the parts on demand included, so that no state of a module is there twice', () => {
     for (const build of ['', '.dev']) for (const entry of ['map-jr-gl', 'map-jr-gl-maplibre-compat']) {
@@ -60,6 +60,10 @@ test('what the page loads without the engine does not bring the engine with it: 
         const read = [...code(map).matchAll(/import\(["'`]\.\/map-jr-gl-engine-entry-[\w-]{8}\.js["'`]\)(?:\.then\((\w+|\$)=>\1\.([\w$]+)\))?/g)].map(m => m[2]);
         assert.ok(read.length >= 1 && new Set(read).size === 1, `${map} reads ${[...new Set(read)].join(', ')} of the engine`);
     }
+});
+
+test('no file loads the helper of the bundler for the exports of a chunk', () => {
+    assert.deepEqual(readdirSync('dist').filter(f => f.includes('rolldown-runtime')), []);
 });
 
 test('the source maps name files that exist, also for a file that the build copies', () => {
