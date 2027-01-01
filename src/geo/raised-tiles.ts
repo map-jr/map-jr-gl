@@ -1,4 +1,4 @@
-// The tiles that the globe needs only for symbols in the air (`symbol-height-offset`, #6025). They are in the part `raised`
+// The tiles that a view needs only for symbols in the air (`symbol-height-offset`, #6025, #6032). They are in the part `raised`
 // (src/engine/query-raised.ts), which loads with the first style that has such a layer, and in the server renderer.
 import {TILE_SIZE, clamp, mercX, mercY, type TileID, type Transform} from './geo.ts';
 import {lodZoom} from './tile-cover.ts';
@@ -8,12 +8,20 @@ const PI = Math.PI, RAD = PI / 180, EARTH = 6371008.8;
 const MOST = 48;
 
 /**
- * `tiles`, the tiles of a source in the view of a globe, and after them the tiles out of view above which a point up to `high` meters
+ * `tiles`, the tiles of a source in the view, and after them the tiles out of view above which a point up to `high` meters
  * above the ground is in view. MapLibre GL JS moves the horizon and the far plane of its tile cover for them
  * (`expandCullingToContentElevation`). Here the tiles in view stay as they are, and no tile that is added overlaps one of them.
+ * On a flat map they are the tiles that the cover gets with the area under those points (`cornersOnGround`). `lod` is that of `tileCover`.
  */
-export function withRaised(tr: Transform, tiles: TileID[], high: number, minzoom: number, maxzoom: number, tileSize: number): TileID[] {
+export function withRaised(tr: Transform, tiles: TileID[], high: number, minzoom: number, maxzoom: number, tileSize: number, lod?: number[]): TileID[] {
     if (!(high > 0)) return tiles;
+    if (!tr.globeness) {
+        // (Without a tilt, a symbol in the air is farther from the center of the screen than its ground.)
+        if (tr.pitch <= 0.5) return tiles;
+        const id = (t: TileID) => t.key + '/' + t.w, shown = new Set(tiles.map(id));
+        tr.aloft = high;
+        try { return tiles.concat(tr.tileCover!(minzoom, maxzoom, tileSize, false, lod).filter(t => !shown.has(id(t)))); } finally { tr.aloft = 0; }
+    }
     tileSize = Math.max(64, tileSize) || TILE_SIZE; // (As in `coverTiles`.)
     // (Kept with the globe of this camera, as the tiles of `covering` are.)
     const f = tr.globe!.frame(tr), covers = f.covers ??= new Map(), key = ['raised', high, minzoom, maxzoom, tileSize, tr.globeness, tr.groundRange].join();

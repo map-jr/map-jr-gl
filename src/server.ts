@@ -800,9 +800,9 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
     let req = 0, sprite: Sprite | null = null;
     const pictures: SVGScene['pictures'] = new Map(), views: SVGScene['views'] = new Map();
     const tooMany = (source: string) => new Error(`[map-jr-gl] E3243 server render: the view needs more than the "maxTiles" of ${tr.maxTiles} tiles from the source "${source}". Pass a smaller "width", "height" or "pitch", a higher "zoom", or a larger "maxTiles" (0 sets no limit).`);
-    // (On the globe also the tiles out of view whose symbols `symbol-height-offset` raises into view, as in the map (#6025). A height from the
+    // (Also the tiles out of view whose symbols `symbol-height-offset` raises into view, as in the map (#6025, #6032). A height from the
     // data is not known before the tiles are built, so it brings no tile here.)
-    const aloft = (source: string, tiles: TileID[], minzoom: number, maxzoom: number, tileSize: number) => tr.globeness && !tr.flat ? withRaised(tr, tiles, Math.max(0, ...layers.map(l => l.type === 'symbol' && l.source === source && l.visible && tr.zoom >= l.minzoom && tr.zoom < l.maxzoom && !l.p.lift.dd && +l.p.lift.eval(tr.zoom) || 0)), minzoom, maxzoom, tileSize) : tiles;
+    const aloft = (source: string, tiles: TileID[], minzoom: number, maxzoom: number, tileSize: number) => !(tr.flat && tr.globeness) ? withRaised(tr, tiles, Math.max(0, ...layers.map(l => l.type === 'symbol' && l.source === source && l.visible && tr.zoom >= l.minzoom && tr.zoom < l.maxzoom && !l.p.lift.dd && +l.p.lift.eval(tr.zoom) || 0)), minzoom, maxzoom, tileSize) : tiles;
     const cover = (source: string, minzoom: number, maxzoom: number, tileSize: number, round?: boolean) => { try { return aloft(source, tr.tileCover(minzoom, maxzoom, tileSize, round), minzoom, maxzoom, tileSize); } catch (e) { if (e instanceof RangeError && e.message === 'tiles') throw tooMany(source); throw e; } };
     // A tile outside the `bounds` of its source is empty and is not requested, as in the map (`request` of the engine; #3679).
     const outside = ({bounds: b}: {bounds?: number[]}, z: number, x: number, y: number, n = 2 ** z, P = tr.proj) => !!b && (x + 1 <= P.x(b[0], b[3]) * n || x >= P.x(b[2], b[1]) * n || y + 1 <= P.y(b[0], b[3]) * n || y >= P.y(b[2], b[1]) * n);

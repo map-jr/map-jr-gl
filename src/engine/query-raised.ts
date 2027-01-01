@@ -1,8 +1,8 @@
 // The part `raised` of the library (src/engine/parts.ts, #5345), which loads on demand: the queries of the features that are tested on
 // the screen, where they are drawn (`sightTouches` of query-screen.ts). These are the circles and lines of a source with `heightMode`, in
 // the air, and on the globe the circles, lines and fills of each source (#5501). The engine loads it with the first query of such a map.
-// The part also has the tiles that a globe needs only for symbols in the air (`coverRaised`, #6025). The engine loads it for them with the
-// first style of a globe that has a layer with `symbol-height-offset`.
+// The part also has the tiles that a view needs only for symbols in the air (`coverRaised`, #6025, #6032). The engine loads it for them with the
+// first style that has a layer with `symbol-height-offset`.
 // Its functions run as methods of the engine, as those of engine-query.ts do, and they get that module as
 // their first argument (`import` would put a second copy of its code into this part).
 import {latFromMerc, lngFromMerc, type TileID, type Transform} from '../geo/geo.ts';
@@ -56,11 +56,11 @@ export function liveTouches(this: any, m: Queries, L: CompiledLayer, s: QuerySet
 /** The highest `symbol-height-offset` that the tiles of a layer had so far, and the `tilesVersion` when it was read. A changed layer is a new object. */
 const highest = new WeakMap<CompiledLayer, {high: number; version: number}>();
 /**
- * `tiles`, the tiles of a source in the view `tr` of a globe, and the tiles that only its raised symbols need (see `withRaised`). A height
+ * `tiles`, the tiles of a source in the view `tr`, and the tiles that only its raised symbols need (see `withRaised`). A height
  * from the data is known once a tile has it, as in MapLibre GL JS. It stays when that tile goes, so that a view that comes back asks for the tile.
  */
 export function coverRaised(this: any, tr: Transform, source: string, tiles: TileID[], tileSize: number): TileID[] {
-    if (!tr.globeness || tr.flat) return tiles;
+    if (tr.flat && tr.globeness) return tiles; // (A projection of reproject.ts has a cover of its own.)
     let high = 0;
     for (const L of this.layers as CompiledLayer[]) {
         const h = L.type === 'symbol' && L.source === source && L.visible && tr.zoom >= L.minzoom && tr.zoom < L.maxzoom && L.p.lift;
@@ -76,5 +76,5 @@ export function coverRaised(this: any, tr: Transform, source: string, tiles: Til
         high = Math.max(high, seen.high);
     }
     const {minzoom, maxzoom} = this.style.sources[source];
-    return withRaised(tr, tiles, high, minzoom, maxzoom, tileSize);
+    return withRaised(tr, tiles, high, minzoom, maxzoom, tileSize, this.lod[source]);
 }
