@@ -19,6 +19,19 @@ const mapJoin = (parts: string[], each: (part: string, i: number) => string, sep
     return out;
 };
 
+/**
+ * The text without the whitespace around it, and with the empty lines at its start and at its end, which MapLibre GL JS
+ * keeps (it trims each line and not the text; #6053). Text with only whitespace is empty. A line break at the very end
+ * adds no line, and whitespace after it does: `wrap` in text.ts drops the empty line after a last line break, so the
+ * result keeps one more line break than it has empty lines.
+ */
+function keepEmptyLines(text: string): string {
+    const t = text.trim();
+    if (!t) return t;
+    const breaks = (s: string) => s.replace(/[^\n]/g, ''), end = breaks(text.slice(text.trimEnd().length).replace(/[^\n]+$/, '\n'));
+    return breaks(text.slice(0, text.length - text.trimStart().length)) + t + (end === '\n' ? '' : end);
+}
+
 /** `text-writing-mode` as the modes to try in turn (1 vertical, 0 horizontal), or undefined when it has no `vertical`. */
 const vertical = (modes: unknown) => Array.isArray(modes) && modes.includes('vertical') ? [...new Set(modes.map(m => +(m === 'vertical')))] : undefined;
 
@@ -33,12 +46,12 @@ export type SymbolSrc = Omit<LabelSrc, 'x' | 'y' | 'at' | 'angle' | 'len'>;
 export function symbolSrc(p: CompiledLayer['p'], f: Feature, zl: number, zs: number, z1: number, along: boolean, where: string, templates?: Record<string, string[]>): SymbolSrc | null {
     // A `{name}` token stands for a property of the feature only in a constant and in a zoom function, as in
     // MapLibre GL JS. The result of a property function or of an expression keeps its braces.
-    const tokens = (q: Prop, x: unknown) => { const v = textOf(x, where); return (q.tokens ? v.replace(/\{([^}]+)\}/g, (_, k) => textOf(own(f.properties, k), where, true)) : v).trim(); };
-    let text = tokens(p.field, p.field.eval(zl, f));
+    const tokens = (q: Prop, x: unknown) => { const v = textOf(x, where); return (q.tokens ? v.replace(/\{([^}]+)\}/g, (_, k) => textOf(own(f.properties, k), where, true)) : v); };
+    let text = keepEmptyLines(tokens(p.field, p.field.eval(zl, f)));
     // An image that is an SVG template: the name gets the value of each slot of the template, from `params` of
     // the `image` expression, or else from the property of the feature that has the name of the slot.
     // (`coalesce` gives several names: each one is made in this way.)
-    const icon = textOf(p.icon.eval(zl, f), where, true), iconName = mapJoin(icon.split(IMAGE_OR), n => variantName(n.includes(VARIANT) ? n : tokens(p.icon, n), templates, f.properties), IMAGE_OR);
+    const icon = textOf(p.icon.eval(zl, f), where, true), iconName = mapJoin(icon.split(IMAGE_OR), n => variantName(n.includes(VARIANT) ? n : tokens(p.icon, n).trim(), templates, f.properties), IMAGE_OR);
     // (The same for the images inside `format` text.)
     if (templates && text.includes(IMAGE_OPEN)) text = text.replace(IMAGE_IN_TEXT, (_, n) => IMAGE_OPEN + variantName(n, templates, f.properties) + IMAGE_CLOSE);
     if (!text && !iconName) return null;
@@ -61,7 +74,9 @@ export function symbolSrc(p: CompiledLayer['p'], f: Feature, zl: number, zs: num
     // the rows are centered whatever `text-justify` is (#5556).
     const upright = turns(p.textAlign.eval(zl, f)), follows = along && !upright, varAnchor = p.varAnchor.eval(zl, f), varOffset = p.varOffset.eval(zl, f), list = varAnchor || varOffset, radial = p.radial.eval(zl, f), anchor = p.anchor.eval(zl, f);
     return {
-        text, size0: p.size.eval(zs, f), size1: p.size.eval(z1, f), op,
+        // (Text that follows its line loses its empty lines at the start and at the end: `followLine` in placement.ts
+        // takes the glyphs and the width of its first and last row, which an empty row does not have.)
+        text: follows ? text.trim() : text, size0: p.size.eval(zs, f), size1: p.size.eval(z1, f), op,
         color: [color[0], color[1], color[2], color[3] * op] as RGBA,
         halo: [haloColor[0], haloColor[1], haloColor[2], haloColor[3] * op] as RGBA, haloWidth: p.haloWidth.eval(zl, f), haloBlur: p.haloBlur.eval(zl, f), rotate: p.rotate.eval(zl, f) * Math.PI / 180, justify: follows ? 0 : justification(p.justify.eval(zl, f), anchor), font: fontKey(p.font.eval(zl, f)),
         maxWidth: p.maxWidth.eval(zl, f), spacing: CURSIVE.test(text) ? 0 : p.spacing.eval(zl, f), offset: follows && list ? [0, 0] : radial && !list ? radialOffset(anchor, radial) : p.offset.eval(zl, f), anchor,
