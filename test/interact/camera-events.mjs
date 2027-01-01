@@ -161,6 +161,40 @@ export default async function cameraEvents({page, mode}) {
             check(`[${mode}] a ${turn ? 'turn' : 'drag'} right after the press that stops ${kind === 'fling' ? 'a fling' : kind} has a movestart and a moveend of its own, as in MapLibre GL JS (${turn ? '#6024' : '#6001'})`,
                 r.length === 4 && r.every(l => l === end + events), JSON.stringify(r));
         }
+        // A turn or a tilt with the mouse starts where the pointer is 3 px from the press, and its first step has the whole way from there, as in
+        // MapLibre GL JS (#6042). Each case is the button, Ctrl, and the places of the pointer from the press.
+        {
+            const turns = lib => page.evaluate(async ([lib, renderer]) => {
+                const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
+                if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:400px;z-index:99'}));
+                const m = new mod.Map({container: el, renderer, center: [10, 45], zoom: 3, attributionControl: false, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}});
+                await new Promise(r => m.once('idle', r));
+                const log = [], out = {}, c = m.getCanvas(), wait = ms => new Promise(r => setTimeout(r, ms));
+                for (const t of ['movestart', 'moveend', 'rotatestart', 'rotateend', 'pitchstart', 'pitchend', 'click']) m.on(t, () => log.push(t));
+                const send = (type, [x, y], button, ctrlKey) => {
+                    const o = {bubbles: true, cancelable: true, clientX: 200 + x, clientY: 250 + y, button: type === 'move' ? -1 : button, buttons: type === 'up' ? 0 : button || 1, ctrlKey, pointerId: 1, pointerType: 'mouse', isPrimary: true, view: window};
+                    c.dispatchEvent(lib === 'ml' ? new MouseEvent('mouse' + type, {...o, button: Math.max(0, o.button)}) : new PointerEvent('pointer' + type, o));
+                    if (type === 'up' && !button && lib === 'ml') c.dispatchEvent(new MouseEvent('click', o));
+                };
+                for (const [name, button, ctrl, ...at] of [['2 px', 2, false, [2, 0]], ['2 px up', 2, false, [0, -2]], ['there and back', 2, false, [2, 0], [0, 2], [0, 0]], ['3 px', 2, false, [3, 0]],
+                    ['3 px up', 2, false, [0, -3]], ['in steps', 2, false, [1, 0], [2, 0], [3, 0], [10, 4]], ['Ctrl, 2 px', 0, true, [2, 0]], ['Ctrl, 3 px', 0, true, [3, 0]]]) {
+                    m.jumpTo({bearing: 40, pitch: 20}); await wait(100); log.length = 0;
+                    send('down', [0, 0], button, ctrl);
+                    for (const p of at) { send('move', p, button, ctrl); await wait(30); }
+                    // (A pause before the release, so that the turn has no inertia. The `moveend` of a turn can come late on a loaded machine.)
+                    await wait(250); send('up', at.at(-1), button, ctrl);
+                    for (let i = 0; i < 400 && !log.includes('moveend') && at.some(p => Math.hypot(...p) >= 3); i++) await wait(20);
+                    await wait(150);
+                    out[name] = [m.getBearing().toFixed(1), m.getPitch().toFixed(1), ...log].join(' ');
+                }
+                m.remove(); el.remove();
+                return out;
+            }, [lib, mode]).catch(e => String(e));
+            const ours = await turns('ours'), ml = await turns('ml');
+            check(`[${mode}] a turn and a tilt with the mouse start 3 px from the press, with the whole way from there, as in MapLibre GL JS (#6042)`,
+                JSON.stringify(ours) === JSON.stringify(ml) && ml['2 px'] === '40.0 20.0' && ml['3 px'] === '42.4 20.0 movestart rotatestart rotateend moveend', JSON.stringify({ours, ml}));
+        }
         // During a gesture, stop() ends the gesture, and jumpTo() or a second easeTo() ends the ease that runs, as in MapLibre
         // GL JS (#2529). A pinch fires drag events only when its center moves, and the end of an ease during it does not end
         // its zoom (#2530). Each case ends with the map at rest and `idle`. (The gesture is held by real input: a mouse, and
