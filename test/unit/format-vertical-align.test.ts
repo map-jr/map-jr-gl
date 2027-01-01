@@ -47,16 +47,30 @@ test('format: a section of another font-scale moves down as in MapLibre GL JS', 
 
 test('format: vertical-align places an image in the line', () => {
     const g = shape(['format', 'A', {'font-scale': 2}, ['image', 'pin'], {'vertical-align': 'top'}, ['image', 'pin'], {'vertical-align': 'bottom'}]);
-    const h = g[1].imageHeight;
-    assert.equal(g[1].dy, -(2 * EM - h) / 2, 'top');
-    assert.equal(g[2].dy, (2 * EM - h) / 2, 'bottom');
+    // (In a line of scale 2 with a line height of 1.2, an image moves up by half of 0.2 em, #5945.)
+    const h = g[1].imageHeight, up = 0.1 * EM;
+    near(g[1].dy, -(2 * EM - h) / 2 - up, 'top');
+    near(g[2].dy, (2 * EM - h) / 2 - up, 'bottom');
 });
 
 test('format: an image without vertical-align sits at the bottom of the line, as in MapLibre GL JS', () => {
     const g = shape(['format', 'A', {'font-scale': 2}, ['image', 'pin'], {}]);
-    assert.equal(g[1].dy, (2 * EM - g[1].imageHeight) / 2, 'beside a larger text');
+    near(g[1].dy, (2 * EM - g[1].imageHeight) / 2 - 0.1 * EM, 'beside a larger text');
     const plain = shape(['format', 'A', {}, ['image', 'pin'], {}]);
     assert.equal(plain[1].dy, (EM - plain[1].imageHeight) / 2, 'in text with no other option');
+});
+
+// MapLibre GL JS puts the bottom of an image 24 units times the largest scale of its line below the top of that line, less 17 units
+// and plus 17 for the block, whatever the line height is (`shapeLines` and `align`). `iconQuads` draws it 5 units above its `dy`.
+test('format: the bottom of an image is at the content of its line at each font-scale and line height, as in MapLibre GL JS (#5945)', async () => {
+    const {lineMiddle} = await import('../../src/labels/text.ts');
+    for (const scale of [0.5, 1, 2, 3]) for (const lineHeight of [1, 1.2, 1.8]) for (const image of ['pin', 'tall']) {
+        const atlas = shaper();
+        atlas.images = (name: string) => ({pin: {width: 12, height: 12, pixelRatio: 1}, tall: {width: 40, height: 90, pixelRatio: 1}} as any)[name];
+        const s = atlas.shape(String(compileExpr(['format', 'A', {'font-scale': scale}, ['image', image], {}], 0 as any)({} as any)), '400\u0000Noto Sans', 100, 0, lineHeight, 24);
+        const g = s.lines[0].glyphs[1], l = Math.max(scale, 1), content = Math.max(l * EM, g.imageHeight), single = s.height === lineHeight * EM;
+        near(lineMiddle(s, 0) + g.dy - 5 + g.imageHeight / 2, -s.height / 2 + content + (single ? lineHeight * EM / 2 - 17 : 0), `font-scale ${scale}, line height ${lineHeight}, ${image}`);
+    }
 });
 
 // The lines of a formatted text with images, as MapLibre GL JS shapes them (#1777): a line with an image taller than

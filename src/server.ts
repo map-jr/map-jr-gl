@@ -7,11 +7,12 @@ import {encodePNG, reliefTile, shadeTile, tileImage} from './server/hillshade.ts
 import {type Shaded, warpParts, warpView} from './server/warp.ts';
 import {filterForm} from './server/filter-form.ts';
 import {camera as flatCamera} from './geo/reproject.ts';
-import {covering, fit as globeFit, frame, globePath, glyphSecond, hidden, side, sphere, toLngLat as globeLngLat, toMerc, toScreen} from './geo/globe.ts';
+import {covering, fit as globeFit, frame, globePath, glyphSecond, hidden, points, side, sphere, toLngLat as globeLngLat, toMerc, toScreen} from './geo/globe.ts';
 import type {TileImage, TileIR} from './tiles/tile.ts';
 import {CollisionGrid, LineLists, moveLabel, placeLabels, renderItems, seenOf, type RenderItem} from './labels/placement.ts';
 import {CANVAS_SCALE, codeRanges, DEFAULT_FONT, EM, EstimateShaper, loadColumns, readGlyphs, UPRIGHT} from './labels/text.ts';
-import {badSelector, dataTypeError, escapeXML, extended, isStylePair, styleFor, fillTemplate, svgSize, templateSlots, withData, VARIANT} from './style/markers.ts';
+import {dataTypeError, extended, withData} from './style/described.ts';
+import {badSelector, escapeXML, isStylePair, styleFor, fillTemplate, svgSize, templateSlots, VARIANT} from './style/markers.ts';
 import {styleClasses} from './server/clean-svg.ts';
 import {type SVGParts, type SVGScene, HILLSHADE, svgParts, joinSVG, cleanCredits, scopeIds} from './server/svg.ts';
 import type {DemEncoding} from './tiles/elevation.ts';
@@ -683,7 +684,7 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
     tr.proj = projectionOf(full.projection?.type === 'identity' ? 'identity' : undefined);
     const type = full.projection?.type, text = JSON.stringify(type) ?? '';
     // (Only the parts of globe.ts that the view, the tiles and the placement call: the rest draws with WebGL.)
-    if (!flatName(type) && (tr.globeStops = globeStops(type))) tr.globe = {covering, fit: globeFit, frame, globePath, glyphSecond, hidden, side, sphere, toLngLat: globeLngLat, toMerc, toScreen} as unknown as Transform['globe'];
+    if (!flatName(type) && (tr.globeStops = globeStops(type))) tr.globe = {covering, fit: globeFit, frame, globePath, glyphSecond, hidden, points, side, sphere, toLngLat: globeLngLat, toMerc, toScreen} as unknown as Transform['globe'];
     // A pitch that is not a number would leave the view with a pitch of NaN and draw nothing.
     let pitch = o.pitch;
     if (pitch != null && Number.isNaN(+pitch)) { pitch = 0; if (!warnedPitch) { warnedPitch = true; warn(`[map-jr-gl] E395 server render: "pitch" is ${String(o.pitch)}, which is not a number. The view is drawn with a pitch of 0. Pass a number in degrees, for example pitch: 45.`); } }

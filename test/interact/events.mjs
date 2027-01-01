@@ -198,7 +198,7 @@ export default async function events({page, mode, workerCan}) {
         for (let i = 0; i < 10000; i++) m.setFeatureState({source: 'omt', sourceLayer: 'building', id: 100000 + i}, {hover: true});
         await wait(0); // (the calls of one task go together, #5381)
         const sent = [];
-        MessagePort.prototype.postMessage = function (message, ...rest) { if (message?.type === 'featureState') sent.push(JSON.stringify(message.states).length); return post.call(this, message, ...rest); };
+        MessagePort.prototype.postMessage = function (message, ...rest) { if (message?.name === 'setFeatureState') sent.push(JSON.stringify(message.args[1]).length); return post.call(this, message, ...rest); };
         m.setFeatureState(f, {hover: false});
         await wait(200);
         m.removeFeatureState({source: 'omt'});
@@ -230,7 +230,7 @@ export default async function events({page, mode, workerCan}) {
         m.addLayer({id: s, type: 'circle', source: s, paint: {'circle-radius': ['case', ['boolean', ['feature-state', 'on'], false], 20, 0]}});
         await new Promise(r => m.once('idle', r));
         const was = [Worker.prototype, MessagePort.prototype].map(p => [p, p.postMessage]);
-        for (const [p, post] of was) p.postMessage = function (c, ...rest) { for (const x of c?.type === 'many' ? c.list : [c]) if (x?.type === 'featureState') posts.push([this, x.source, Object.keys(x.states).length]); return post.call(this, c, ...rest); };
+        for (const [p, post] of was) p.postMessage = function (c, ...rest) { for (const x of c?.type === 'many' ? c.list : [c]) { const [source, states] = x?.type === 'featureState' ? [x.source, x.states] : x?.name === 'setFeatureState' ? x.args : []; if (states) posts.push([this, source, Object.keys(states).length]); } return post.call(this, c, ...rest); };
         const ask = () => m.queryFeatures({x: at.x + 10, y: at.y}, {layers: [s]});
         for (let id = 1; id <= 500; id++) for (const source of [s, s + '2']) m.setFeatureState({source, id}, {on: true, id});
         const found = await ask();
@@ -483,6 +483,29 @@ export default async function events({page, mode, workerCan}) {
         cBlocked[0] === c0[0] && cOff[0] === c0[0] && cMoved[0] !== c0[0] && zBlocked === cMoved[2] && zMoved > zBlocked
         && ['mousedown', 'mouseup', 'mousemove', 'dblclick', 'contextmenu', 'wheel', 'mouseout'].every(t => ev.types.includes(t)) && ev.renders > 5 && ev.sourcedata > 0 && ev.lngLat && ev.bounds && ev.handler && zBox > zBox0 + 1,
         JSON.stringify({c0, cBlocked, cOff, cMoved, zBlocked, zMoved, zBox0, zBox, ...ev}));
+
+    // #5977: a box zoom keeps the bearing, and ends at the camera of MapLibre GL JS, also with a pitch.
+    {
+        const run = async (lib, view) => {
+            await page.evaluate(async ([lib, mode, view]) => {
+                const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
+                if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:800px;height:600px;z-index:1000'}));
+                const m = new mod.Map({container: el, renderer: mode, center: [-74, 40.7], zoom: 9, ...view, attributionControl: false, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}});
+                window.boxed = {m, el};
+                await new Promise(r => m.once('load', r));
+            }, [lib, mode, view]);
+            await page.mouse.move(250, 200); await page.keyboard.down('Shift'); await page.mouse.down(); await page.mouse.move(600, 450, {steps: 3});
+            await page.evaluate(() => { const b = window.boxed; b.m.once('moveend', () => b.moved = true); });
+            await page.mouse.up(); await page.keyboard.up('Shift');
+            await page.waitForFunction(() => window.boxed.moved && !window.boxed.m.isMoving(), null, {polling: 50, timeout: 30000}).catch(() => {});
+            return page.evaluate(() => { const {m, el, moved} = window.boxed, c = m.getCenter(), out = [c.lng, c.lat, m.getZoom(), m.getBearing(), m.getPitch(), moved ? 1 : 0]; m.remove(); el.remove(); return out; });
+        };
+        const got = [];
+        for (const view of [{}, {bearing: -76.8}, {bearing: 40, pitch: 45}]) got.push({view, ml: await run('ml', view), jr: await run('jr', view)});
+        check(`[${mode}] compat: a box zoom keeps the bearing, and ends at the center and zoom of MapLibre GL JS, also with a pitch (#5977)`,
+            got.every(({ml, jr}) => ml[5] === 1 && ml.every((v, i) => Math.abs(v - jr[i]) < 0.01)), JSON.stringify(got));
+    }
 
     // #5408: `sourcedataloading` fires once for each source of a new style and for `addSource`, before the first `sourcedata`
     // of the source, and `addSource` fires no `styledataloading`, as in MapLibre GL JS (which also fires one for each tile).
@@ -782,6 +805,17 @@ export default async function events({page, mode, workerCan}) {
         await new Promise(f => setTimeout(f, 1000)); window.popup?.remove(); return r;
     });
     check(`[${mode}] a tap whose features come after 700 ms: the click waits for them (#5059)`, lateTap.ms > 600 && lateTap.found > 0, JSON.stringify(lateTap));
+    // #5962: a press loads no tile, so the map stays loaded from that task on, also while the engine has not answered. (Until the next
+    // `idle`, so that a late report cannot say otherwise.)
+    await page.waitForFunction(() => window.map.areTilesLoaded() && !window.map.isMoving(), null, {timeout: 30000});
+    const pressed = await page.evaluate(async () => {
+        const m = window.map, is = () => m.areTilesLoaded() && m.loaded(), r = {before: is()};
+        const idle = new Promise(f => { m.once('idle', () => f(true)); setTimeout(f, 20000, false); }), timer = setInterval(() => { r.later &&= is(); }, 5);
+        r.later = true; window.touch('pointerdown', 11, 300, 300); r.press = is();
+        r.idle = await idle; clearInterval(timer);
+        window.touch('pointercancel', 11, 300, 300); return r;
+    });
+    check(`[${mode}] a press on a map at rest keeps areTilesLoaded() and loaded() true (#5962)`, pressed.before && pressed.press && pressed.later && pressed.idle, JSON.stringify(pressed));
     // (No question gets an answer until `release`. The first click asks about a new place, and the answer for the place of the second
     // one is there. A timer of 1 s that starts with the double click says whether its wait is the short one, also on a slow machine.)
     const lateOrder = await page.evaluate(async () => {
