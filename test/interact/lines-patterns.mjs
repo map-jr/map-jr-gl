@@ -1159,6 +1159,75 @@ export default async function linesPatterns({page, mode, canWorker}) {
         await own.close();
         check(name6118, r.before === 'r' && r.after === 'b' && String(r.renderers) === 'worker,main' && r.kept && !r.errors.length, JSON.stringify(r));
     }
+    // #6125: a handle of an image, video or canvas source that the page holds still works after the engine starts again
+    // (a custom layer moves the map out of the worker; a lost context on the main thread).
+    const name6125 = `[${mode}] compat: a held handle of an image, video or canvas source works after the engine starts again (#6125)`;
+    if (mode === 'worker' && !canWorker) skip(name6125, noWorkerRender);
+    else {
+        const own = await browser.newPage();
+        await own.goto(`${origin}/?renderer=${mode}`);
+        const r = await own.evaluate(async mode => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const canvasOf = colour => { const c = Object.assign(document.createElement('canvas'), {width: 32, height: 32}), g = c.getContext('2d'); g.fillStyle = colour; g.fillRect(0, 0, 32, 32); return c; };
+            const red = canvasOf('#f00');
+            // (WebKit on Linux and Windows has no MediaRecorder, so the test video cannot be made there, #1471.)
+            let video;
+            if (typeof MediaRecorder === 'function' && MediaRecorder.isTypeSupported?.('video/webm')) {
+                const paint = canvasOf('#f00'), drawn = setInterval(() => paint.getContext('2d').fillRect(0, 0, 32, 32), 30);
+                const recorder = new MediaRecorder(paint.captureStream(30), {mimeType: 'video/webm'}), parts = [];
+                recorder.ondataavailable = e => parts.push(e.data);
+                recorder.start();
+                await new Promise(res => setTimeout(res, 600));
+                recorder.stop();
+                await new Promise(res => recorder.onstop = res);
+                clearInterval(drawn);
+                video = URL.createObjectURL(new Blob(parts, {type: 'video/webm'}));
+            }
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:0;top:0;width:200px;height:150px'}));
+            const m = new mod.Map({container: el, renderer: mode, attributionControl: false, center: [0, 0], zoom: 1, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}});
+            await new Promise(res => m.once('load', res));
+            const errors = [];
+            m.on('error', e => errors.push(String(e.error?.message)));
+            // (Each source has its own column, in the upper half of the map, and moves to the lower half.)
+            const columns = {image: -20, ...video && {video: 0}, canvas: 20}, at = (x, y) => [[x - 8, y + 7], [x + 8, y + 7], [x + 8, y - 7], [x - 8, y - 7]];
+            const specs = {image: {type: 'image', url: red.toDataURL()}, video: {type: 'video', urls: [video]}, canvas: {type: 'canvas', canvas: red, animate: false}};
+            for (const id in columns) { m.addSource(id, {...specs[id], coordinates: at(columns[id], 12)}); m.addLayer({id, type: 'raster', source: id, paint: {'raster-fade-duration': 0}}); }
+            // (A toBlob() that takes more than 5 s is no reading: read again, #4717.)
+            const until = async (y, want) => {
+                let got;
+                for (const t0 = performance.now(); performance.now() - t0 < 15000 && got !== want;) {
+                    const blob = await Promise.race([m.toBlob(), new Promise(res => setTimeout(() => res(null), 5000))]);
+                    if (!blob) continue;
+                    const bmp = await createImageBitmap(blob), g = Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height}).getContext('2d');
+                    g.drawImage(bmp, 0, 0);
+                    got = Object.values(columns).map(x => {
+                        const p = m.project([x, y]), [red, green, blue] = g.getImageData(Math.round(p.x * bmp.width / 200), Math.round(p.y * bmp.height / 150), 1, 1).data;
+                        return red > 200 && green > 200 && blue > 200 ? 'w' : red > 180 && blue < 90 ? 'r' : blue > 180 && red < 90 ? 'b' : '?';
+                    }).join('');
+                    if (got !== want) await new Promise(res => setTimeout(res, 50));
+                }
+                return got;
+            };
+            const all = colour => colour.repeat(Object.keys(columns).length);
+            const before = await until(12, all('r'));
+            const held = Object.fromEntries(Object.keys(columns).map(id => [id, m.getSource(id)])), old = m.getCanvas();
+            if (mode === 'main') old.getContext('webgl2').getExtension('WEBGL_lose_context').loseContext(); else m.addLayer({id: 'custom', type: 'custom', render() {}});
+            for (const t0 = performance.now(); m.getCanvas() === old && performance.now() - t0 < 15000;) await new Promise(res => setTimeout(res, 50));
+            const restarted = await until(12, all('r'));
+            for (const id in columns) held[id].setCoordinates(at(columns[id], -12));
+            const moved = [await until(12, all('w')), await until(-12, all('r'))];
+            const places = Object.entries(columns).filter(([id, x]) => String(m.getStyle().sources[id].coordinates) !== String(at(x, -12))).map(([id]) => id);
+            held.image.updateImage({url: canvasOf('#00f').toDataURL()});
+            const updated = await until(-12, 'b' + all('r').slice(1));
+            const result = {before, restarted, new: m.getCanvas() !== old, moved, places, updated, errors};
+            m.remove(); el.remove();
+            return result;
+        }, mode);
+        await own.close();
+        const n = r.before?.length, all = colour => colour.repeat(n);
+        check(name6125, n >= 2 && r.before === all('r') && r.new && r.restarted === all('r') && String(r.moved) === `${all('w')},${all('r')}`
+            && !r.places.length && r.updated === 'b' + all('r').slice(1) && !r.errors.length, JSON.stringify(r));
+    }
     // #979: 500 × updateImage of a 64 × 64 image in one task send the pixels once (16 KB), not 500 times, and the
     // icon shows the pixels of the last call. (Each call sent its pixels, 8 MB in all, and at a pixel ratio of 3 the
     // pixels went at 192 × 192: the bench scenario `images` ended the Safari page on an iPhone.)
