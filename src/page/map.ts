@@ -3676,15 +3676,15 @@ export class Map {
             }
             flushPan();
             // (As in MapLibre GL JS, a press does not end a wheel zoom, #4274, and a press that can turn the map stops an ease only once it turns, #6061.)
-            // (Nor does a press with another button, such as the middle one, which moves nothing, #6075. A fling that has not started goes on too: it needs its samples.)
-            const idle = !rotating && e.button > 0;
+            // (Nor does a press that moves nothing: with another button, such as the middle one (#6075), or while `dragPan` is off (#6076). A fling that has not started goes on too: it needs its samples.)
+            const idle = !rotating && (e.button > 0 || e.pointerType === 'mouse' && !this.dragPan.isEnabled());
             if (!idle) samples = [];
             if (pointers.size > 1 || !rotating && !idle) stopAtPress();
             // (It stops a fling that has not started, and ends the movement here, as no report of the engine would.)
             else if (rotating && this.awaitingInertia) { stopAtPress(); endStopped(); }
             if (pointers.size === 1) {
                 // (As in MapLibre, a mouse button that is down makes `dragPan` active before the pointer moves.)
-                this.dragPan.active = e.pointerType === 'mouse' && !rotating && !idle && this.dragPan.isEnabled();
+                this.dragPan.active = e.pointerType === 'mouse' && !rotating && !idle;
                 noMenu = this.dragPan.active && !e.ctrlKey;
                 // A second tap landing soon after and near the first starts a double-tap (or tap-and-drag zoom).
                 tapDrag = e.pointerType === 'touch' && secondTap(p, now) ? {x: p.x, y: p.y, zoomed: false} : null;

@@ -320,9 +320,9 @@ export default async function cameraEvents({page, mode}) {
                 check(`[${mode}] a press with the right button during an ease ${turns ? 'that turns the map ends the ease first' : 'lets it go on'}, as in MapLibre GL JS (#6061)`,
                     ours === ml && api === ml && ml === 'movestart zoomstart press zoomend moveend' + (turns ? ' movestart rotatestart rotateend moveend, stopped' : ', arrived'), JSON.stringify({ours, ml, api}));
             }
-            // A drag that moves nothing in MapLibre GL JS leaves the map where it is, and an ease goes on during it: the middle button (#6075). (An ease that
+            // A drag that moves nothing in MapLibre GL JS leaves the map where it is, and an ease goes on during it: the middle button (#6075), and the left one while `dragPan` is off (#6076). (An ease that
             // ended before the press, on a loaded machine, runs again.)
-            for (const kind of ['middle']) {
+            for (const kind of ['middle', 'left']) {
                 const still = async (lib, eases) => {
                     for (let i = 0; ; i++) {
                         await open(lib, false); await page.mouse.move(200, 150);
