@@ -3541,6 +3541,8 @@ export class Map {
         const startPan = () => { const pan = firstPan; firstPan = undefined; if (!panOff && !this.removed) pan?.(); };
         /** Fires `dragstart`. As in MapLibre GL JS, `movestart` comes before it, and the camera moves (`move`) before `drag`: see `dragMove`. */
         const startDrag = (e: PointerEvent) => {
+            // (The press of another button, before that of the left one, has stopped nothing.)
+            if (!pressed) stopAtPress();
             endStopped();
             this.startsDrag = true;
             try {
@@ -3656,11 +3658,11 @@ export class Map {
             menu = undefined; noMenu = false;
             if (pointers.size === 1) { touches = {two: false, t: now}; pressAt = p; strayed = false; panOff = null; }
             else touches.two = true;
-            rotating = e.button === 2 || (e.ctrlKey && this.dragRotate.isEnabled()); // as in MapLibre GL JS, Ctrl + drag pans when rotation is off
+            rotating = e.button === 2 || (!e.button && e.ctrlKey && this.dragRotate.isEnabled()); // as in MapLibre GL JS, Ctrl + drag pans when rotation is off
             turnOff = !this.dragRotate.isEnabled();
             ctrlRight = e.button === 2 && e.ctrlKey; // MapLibre GL JS: the rotate handler skips this drag, so it only tilts (#3882), or rolls and tilts with `rollEnabled`
             rolls = this.rollEnabled && ctrlRight; // MapLibre GL JS `rollEnabled`: Ctrl and the right button roll (and tilt) the map
-            moved = 0; samples = []; pinch = null; this.held = null; this.turned = 0;
+            moved = pressed = 0; pinch = null; this.held = null; this.turned = 0;
             taken &&= pointers.size > 1;
             if (pointerEvent('start', e)) inert = taken = true;
             if (inert) return;
@@ -3674,12 +3676,15 @@ export class Map {
             }
             flushPan();
             // (As in MapLibre GL JS, a press does not end a wheel zoom, #4274, and a press that can turn the map stops an ease only once it turns, #6061.)
-            if (!rotating || pointers.size > 1) stopAtPress();
+            // (Nor does a press with another button, such as the middle one, which moves nothing, #6075. A fling that has not started goes on too: it needs its samples.)
+            const idle = !rotating && e.button > 0;
+            if (!idle) samples = [];
+            if (pointers.size > 1 || !rotating && !idle) stopAtPress();
             // (It stops a fling that has not started, and ends the movement here, as no report of the engine would.)
-            else if (this.awaitingInertia) { stopAtPress(); endStopped(); }
+            else if (rotating && this.awaitingInertia) { stopAtPress(); endStopped(); }
             if (pointers.size === 1) {
                 // (As in MapLibre, a mouse button that is down makes `dragPan` active before the pointer moves.)
-                this.dragPan.active = e.pointerType === 'mouse' && !rotating && this.dragPan.isEnabled();
+                this.dragPan.active = e.pointerType === 'mouse' && !rotating && !idle && this.dragPan.isEnabled();
                 noMenu = this.dragPan.active && !e.ctrlKey;
                 // A second tap landing soon after and near the first starts a double-tap (or tap-and-drag zoom).
                 tapDrag = e.pointerType === 'touch' && secondTap(p, now) ? {x: p.x, y: p.y, zoomed: false} : null;
@@ -3837,7 +3842,7 @@ export class Map {
                     pinchFrame ||= requestAnimationFrame(() => { pinchFrame = 0; list.push({t: performance.now(), x: pinchZ, y: pinchB}); });
                 }
             } else if (rotating) { if (turnOff || !strayed && e.pointerType !== 'touch') return; if (!this.turned) { stopAtPress(); aim = {b: this.tr.bearing, p: this.tr.pitch}; } endStopped(); if (!this.removed) { const from = this.dragRotate.active ? prev : pressAt, dy = p.y - from.y; this.dragRotate.active = noMenu = true; const b = ctrlRight ? 0 : turn(from, p), t = performance.now(); aim = {b: aim.b + b, p: Math.max(this.tr.minPitch, Math.min(this.tr.maxPitch, aim.p - dy * 0.5))}; addTurnSample(samples, {t, x: aim.b, y: aim.p}); postTurn({type: 'rotate', delta: b, pitch: -dy * 0.5, ...rolls && {roll: (p.x - from.x) * (p.y < this.tr.cy ? -.3 : .3)}}); } } // right- or ctrl-drag: turn and tilt (of a mouse from 3 px, where the first step has the whole way from the press, as in MapLibre GL JS, #6042)
-            else if (moved > 3 && pointers.size === 1 && !panOff && this.dragPan.isEnabled() && !(e.pointerType === 'touch' && this.gated && (solo(e), true))) {
+            else if (moved > 3 && pointers.size === 1 && (e.pointerType !== 'mouse' || e.buttons & 1) && !panOff && this.dragPan.isEnabled() && !(e.pointerType === 'touch' && this.gated && (solo(e), true))) {
                 const pan = () => {
                     if (!this.dragging) startDrag(e);
                     this.dragging = this.dragged = this.dragPan.active = noMenu = true;
