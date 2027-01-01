@@ -473,11 +473,11 @@ export class Map {
      * report of the jump itself: the report of a worker takes more than a frame, and a page that jumps in each frame would see a map that is not loaded in about 4 of 10 frames (#5298).
      */
     private jumpFrame = false;
+    /** The number of that jump. The `render` of its own frame ends the flag first, so that a page that waits for `loaded()` on `render` goes on (#4431, #6094). */
+    private jumpSeq = 0;
     private jumpEnd(force?: boolean) {
         if (!this.jumpDirty || !force && !this.jumpFrame) return;
         this.jumpDirty = false;
-        // (The end fires `render` when the map is loaded now, as the render of MapLibre GL JS does: a page that waits for `loaded()` on `render` goes on.)
-        if (!this.removed && this.loaded()) this.fire('render');
     }
     /** The `seq` of the last new data in that case: the report of an older camera does not tell that its tiles have loaded. */
     private dataSeq = 0;
@@ -1111,7 +1111,7 @@ export class Map {
     /** Set while the pixels of `render()` are sent: they do not repaint (#2279). */
     private fromRender = false;
     /** The turns of the wheel whose zoom has not ended, for a new engine: those that no report has, after one with the `target` of those before (#5656). */
-    private wheels: (Extract<Command, {type: 'wheel'}> & {seq?: number})[] = [];
+    protected wheels: (Extract<Command, {type: 'wheel'}> & {seq?: number})[] = [];
     /** The jumps to the camera of a style: the `seq` and what the jump adds to the zoom. */
     private wheelSteps: [number, number][] = [];
     /** The engine has run the commands up to `seq`, and the zoom of the wheel among them goes on to `target`, or has ended. */
@@ -1133,7 +1133,7 @@ export class Map {
         if (this.asleep) this.pause();
         // (A command that changes or reads the images goes after the updates of this task. A repaint does not wait.)
         if (c.type === 'style' || c.type === 'templates' || c.type === 'removeImage' || c.type === 'snapshot' || c.type === 'image' && !c.update) this.sendUpdates();
-        if (!QUIET.test(c.type)) { this.flushRelease(); this.drawnAll = false; if (c.type !== 'stop') this.awaitingRest = false; if (c.type === 'jump' && !this.jumpDirty) { this.jumpDirty = true; this.jumpFrame = false; requestAnimationFrame(() => { this.jumpFrame = true; this.jumpEnd(); }); setTimeout(() => this.jumpEnd(true), 250); }
+        if (!QUIET.test(c.type)) { this.flushRelease(); this.drawnAll = false; if (c.type !== 'stop') this.awaitingRest = false; if (c.type === 'jump' && !this.jumpDirty) { this.jumpDirty = true; this.jumpFrame = false; this.jumpSeq = this.seq + 1; requestAnimationFrame(() => { this.jumpFrame = true; this.jumpEnd(); }); setTimeout(() => this.jumpEnd(true), 250); }
         if ((c.type === 'jump' || c.type === 'geojson') && (this.tilesLoaded || this.onlyJumps)) { this.onlyJumps = true; if (c.type === 'geojson') { this.tilesLoaded = false; this.dataSeq = this.seq + 1; } } else if (c.type !== 'stop') this.tilesLoaded = this.onlyJumps = false; (c as {seq?: number}).seq = ++this.seq; if (live) this.geoSeq = this.seq; else if (!passing) this.nonJumpSeq = this.seq; if (/^(wheel|pan|fling|zoom|rotate)$/.test(c.type)) this.inputSeq = this.seq; }
         if (c.type === 'wheel') this.wheels.push(c); else if (/^(ease|zoom|stop)$/.test(c.type) || c.type === 'jump' && !c.on && !c.fov && c.wheel === undefined) this.wheels = [];
         else if (c.type === 'jump' && c.wheel !== undefined) {
@@ -1219,7 +1219,7 @@ export class Map {
         this.fire('error', {error: new Error(`[map-jr-gl] E242 The map could not copy data to its workers (${(e as Error).message}). Pass plain objects (toRaw() in Vue).`, {cause})});
     }
 
-    protected seen?: {zoom: number; bearing: number; pitch: number; roll: number};
+    protected seen?: {lat: number; zoom: number; bearing: number; pitch: number; roll: number};
     /**
      * The last pointer move of a drag pan whose `drag` event has not fired. As in MapLibre GL JS, `drag` fires after the
      * `move` of the frame that applies the move, once for the moves of one frame (or at the release).
@@ -1284,6 +1284,8 @@ export class Map {
     }
     /** The compat entry holds `idle` while a custom layer has not started: its first frame is not drawn yet (#2134), and until a wheel zoom ends (#5064). */
     protected holdIdle(_e: EngineEvent) { return false; }
+    /** Whether the zoom of the report `e` is a change that fires the events of the zoom. (The compat entry leaves out the one of a drag on the globe, #6060.) */
+    protected zoomed(e: {lat: number; zoom: number}, was: {lat: number; zoom: number}) { return e.zoom !== was.zoom; }
     /** @internal */
     protected onEngineEvent(e: EngineEvent) {
         if (__DEV__ && e.type !== 'camera' && e.type !== 'heights' && e.type !== 'result') this.note('engine: ' + e.type, e.type === 'pong' ? e.n : e.type === 'idle' ? {seq: e.seq, expected: this.seq} : e.type === 'frame' ? {first: !this.drew} : e.type === 'error' ? e.message : undefined);
@@ -1294,8 +1296,8 @@ export class Map {
             this.drawnAll = !!e.tiles && e.seq === this.seq;
             // Compared with the last camera that the engine reported, not with `this.tr`: jumpTo writes `this.tr` in advance.
             const was = this.seen ?? this.tr, late = (e.seq ?? Infinity) <= this.axesEnded;
-            const axes = ([['zoom', 'zooming', 'zoom'], ['bearing', 'rotating', 'rotate'], ['pitch', 'pitching', 'pitch'], ['roll', 'rolling', 'roll']] as const).map(([of, on, type]) => [!late && e[of] !== was[of], on, type] as const);
-            this.seen = {zoom: e.zoom, bearing: e.bearing, pitch: e.pitch, roll: e.roll};
+            const axes = ([['zoom', 'zooming', 'zoom'], ['bearing', 'rotating', 'rotate'], ['pitch', 'pitching', 'pitch'], ['roll', 'rolling', 'roll']] as const).map(([of, on, type]) => [!late && (of === 'zoom' ? this.zoomed(e, was) : e[of] !== was[of]), on, type] as const);
+            this.seen = {lat: e.lat, zoom: e.zoom, bearing: e.bearing, pitch: e.pitch, roll: e.roll};
             if (e.seq !== undefined) this.wheelsTo(this.reported = e.seq, e.wheel);
             this.cameraAt = e.at;
             // (The engine can have moved before its first report, to a point that the camera follows.)
@@ -1371,6 +1373,7 @@ export class Map {
         } else if (e.type === 'frame') {
             if (!this.drew) { this.firstRead(); setTimeout(() => engineChange().catch(() => {})); } // (after the picture is on the screen)
             this.drew = true; // (an engine reports its first frame also when the page did not ask for frames)
+            this.jumpEnd(e.seq >= this.jumpSeq);
             this.fire('render');
             // (The engine worker sends the next `frame` after this answer, #4063: see `emit` in worker.ts. The answer is the time
             // of the page, so that the worker knows how fast the page answers, #4621.)
@@ -3327,7 +3330,7 @@ export class Map {
     /** Stops the ease that runs, when a gesture ends it: the reports of the engine up to here fire no events. */
     private dropEase() { this.post({type: 'stop'}); this.jumped = this.silenced = this.seq; this.eased = this.seen = undefined; this.awaitingRest = this.engineMoving; }
     /** Ends the zoom, rotate and pitch of a gesture whose drag goes on, with their end events (#2651). */
-    private endAxes() {
+    protected endAxes() {
         const own = this.easedDuringDrag, axes = own ? this.gestureAxes : [this.zooming, this.rotating, this.pitching];
         if (own) this.gestureAxes = [false, false, false, false];
         else { this.zooming = this.rotating = this.pitching = false; this.axesEnded = this.seq; }
@@ -3470,6 +3473,9 @@ export class Map {
         let taken = false;
         /** Where the first pointer went down, and whether it has been 3 pixels or more away from there. */
         let pressAt = {x: 0, y: 0}, strayed = false;
+        /** The `contextmenu` that came while a mouse button is down: it fires after `mouseup`, as in MapLibre GL JS (#6043). Chromium sends it at the
+         * press on Linux and macOS, and after the release on Windows. `noMenu`: the press has become a gesture, which opens no menu. */
+        let menu: MouseEvent | undefined, noMenu = false;
         /** True after the first finger of a pinch has lifted, until the last one has. */
         let pinched = false, lastMid = {x: 0, y: 0}, lastFollow = false;
         /** True after a pinch has ended at the lift of its first finger, while the other finger stays down (#2651). */
@@ -3527,9 +3533,16 @@ export class Map {
         /** The pan of the move that starts a drag. It waits until the other listeners of that `pointermove` on the canvas have run: one of them can
          * call `dragPan.disable()` (terra-draw), and MapLibre GL JS pans at the `touchmove` or `mousemove` that comes later (#5507). */
         let firstPan: (() => void) | undefined;
+        /** The `stop` of the press of the first pointer, or of the start of a turn, or 0 when a wheel zoom goes on. */
+        let pressed = 0;
+        const stopAtPress = () => { pressed = 0; if (!this.scrollZoom.active) { this.post({type: 'stop'}); pressed = this.seq; } };
+        /** At the start of a drag or a turn: the movement that the press stopped ends here, before that of the gesture, when the engine
+         * has not answered the `stop` of the press yet (#6001, #6024). Its reports up to here fire no events. */
+        const endStopped = () => { if (this.moving && this.reported < pressed && !this.followed) { this.axesEnded = this.silenced = this.seq; this.halt(); } };
         const startPan = () => { const pan = firstPan; firstPan = undefined; if (!panOff && !this.removed) pan?.(); };
         /** Fires `dragstart`. As in MapLibre GL JS, `movestart` comes before it, and the camera moves (`move`) before `drag`: see `dragMove`. */
         const startDrag = (e: PointerEvent) => {
+            endStopped();
             this.startsDrag = true;
             try {
                 if (!this.moving) { this.moving = true; this.fire('movestart', {originalEvent: e}); }
@@ -3562,8 +3575,8 @@ export class Map {
         // `dragRotate` was off at the press, or `disable()` ran during the drag: no drag turns the map until the next press, as in MapLibre GL JS (#5321).
         let turnOff = false;
         this.dragRotate.off = () => { turnOff = true; if (rotating) requestAnimationFrame(endTurn); };
-        /** Ends a rotate drag with no inertia. One that the engine still turns ends at its next report. (An animation that began after `disable()` goes on.) */
-        const endTurn = () => { if (!this.removed && rotating && !(turnOff && this.eased) && this.moving && !this.engineMoving && !this.dragging && !this.turnPending()) this.settle(); };
+        /** Ends a rotate drag with no inertia. One that the engine still turns ends at its next report. A press that has turned nothing ends nothing (#6061). (An animation that began after `disable()` goes on.) */
+        const endTurn = () => { if (!this.removed && rotating && this.turned && !(turnOff && this.eased) && this.moving && !this.engineMoving && !this.dragging && !this.turnPending()) this.settle(); };
         this.inputCleanup.push(() => { this.dragPan.off = this.dragRotate.off = undefined; });
         let panFrame = 0, pinchFrame = 0, pinchMoved = new Set<number>(), pendingPan: {x: number; y: number} | null = null, rotating = false, rolls = false, ctrlRight = false, moved = 0, samples: {t: number; x: number; y: number; w?: number}[] = [], aim = {b: 0, p: 0}, pinch: {dist: number; angle: number} | null = null, pinchZ = 0, pinchB = 0, pinchSamples: {t: number; x: number; y: number}[] = [];
         // Wheel events do not say what produced them. As MapLibre does, tell mouse wheels from trackpads by their
@@ -3641,13 +3654,14 @@ export class Map {
             if (e.pointerType === 'touch') fingers.add(e.pointerId);
             afterPinch = false;
             suppressClick = pointers.size > 1;
+            menu = undefined; noMenu = false;
             if (pointers.size === 1) { touches = {two: false, t: now}; pressAt = p; strayed = false; panOff = null; }
             else touches.two = true;
             rotating = e.button === 2 || (e.ctrlKey && this.dragRotate.isEnabled()); // as in MapLibre GL JS, Ctrl + drag pans when rotation is off
             turnOff = !this.dragRotate.isEnabled();
             ctrlRight = e.button === 2 && e.ctrlKey; // MapLibre GL JS: the rotate handler skips this drag, so it only tilts (#3882), or rolls and tilts with `rollEnabled`
             rolls = this.rollEnabled && ctrlRight; // MapLibre GL JS `rollEnabled`: Ctrl and the right button roll (and tilt) the map
-            moved = 0; samples = []; aim = {b: this.tr.bearing, p: this.tr.pitch}; pinch = null; this.held = null; this.turned = 0;
+            moved = 0; samples = []; pinch = null; this.held = null; this.turned = 0;
             taken &&= pointers.size > 1;
             if (pointerEvent('start', e)) inert = taken = true;
             if (inert) return;
@@ -3660,10 +3674,14 @@ export class Map {
                 return;
             }
             flushPan();
-            if (!this.scrollZoom.active) this.post({type: 'stop'}); // (MapLibre GL JS: a press does not end a wheel zoom, #4274)
+            // (As in MapLibre GL JS, a press does not end a wheel zoom, #4274, and a press that can turn the map stops an ease only once it turns, #6061.)
+            if (!rotating || pointers.size > 1) stopAtPress();
+            // (It stops a fling that has not started, and ends the movement here, as no report of the engine would.)
+            else if (this.awaitingInertia) { stopAtPress(); endStopped(); }
             if (pointers.size === 1) {
                 // (As in MapLibre, a mouse button that is down makes `dragPan` active before the pointer moves.)
                 this.dragPan.active = e.pointerType === 'mouse' && !rotating && this.dragPan.isEnabled();
+                noMenu = this.dragPan.active && !e.ctrlKey;
                 // A second tap landing soon after and near the first starts a double-tap (or tap-and-drag zoom).
                 tapDrag = e.pointerType === 'touch' && secondTap(p, now) ? {x: p.x, y: p.y, zoomed: false} : null;
             } else if (pointers.size === 2 || pointers.size === 3 && this.gated) {
@@ -3819,11 +3837,11 @@ export class Map {
                     const list = pinchSamples;
                     pinchFrame ||= requestAnimationFrame(() => { pinchFrame = 0; list.push({t: performance.now(), x: pinchZ, y: pinchB}); });
                 }
-            } else if (rotating) { if (!turnOff) { this.dragRotate.active = true; const b = ctrlRight ? 0 : turn(prev, p), t = performance.now(); aim = {b: aim.b + b, p: Math.max(this.tr.minPitch, Math.min(this.tr.maxPitch, aim.p - dy * 0.5))}; addTurnSample(samples, {t, x: aim.b, y: aim.p}); postTurn({type: 'rotate', delta: b, pitch: -dy * 0.5, ...rolls && {roll: (p.x - prev.x) * (p.y < this.tr.cy ? -.3 : .3)}}); } } // right- or ctrl-drag: turn and tilt
+            } else if (rotating) { if (turnOff || !strayed && e.pointerType !== 'touch') return; if (!this.turned) { stopAtPress(); aim = {b: this.tr.bearing, p: this.tr.pitch}; } endStopped(); if (!this.removed) { const from = this.dragRotate.active ? prev : pressAt, dy = p.y - from.y; this.dragRotate.active = noMenu = true; const b = ctrlRight ? 0 : turn(from, p), t = performance.now(); aim = {b: aim.b + b, p: Math.max(this.tr.minPitch, Math.min(this.tr.maxPitch, aim.p - dy * 0.5))}; addTurnSample(samples, {t, x: aim.b, y: aim.p}); postTurn({type: 'rotate', delta: b, pitch: -dy * 0.5, ...rolls && {roll: (p.x - from.x) * (p.y < this.tr.cy ? -.3 : .3)}}); } } // right- or ctrl-drag: turn and tilt (of a mouse from 3 px, where the first step has the whole way from the press, as in MapLibre GL JS, #6042)
             else if (moved > 3 && pointers.size === 1 && !panOff && this.dragPan.isEnabled() && !(e.pointerType === 'touch' && this.gated && (solo(e), true))) {
                 const pan = () => {
                     if (!this.dragging) startDrag(e);
-                    this.dragging = this.dragged = this.dragPan.active = true;
+                    this.dragging = this.dragged = this.dragPan.active = noMenu = true;
                     // (With 3D terrain the page does not know the ground well enough, and the engine moves the camera alone.)
                     // On the globe, as in MapLibre GL JS (handler_manager), the moves of one frame are applied together, once,
                     // in the frame: one turn from the first pointer to the last differs from several small turns (#479). On a
@@ -3921,7 +3939,10 @@ export class Map {
             // older reports of the engine do not move it back: the inertia then starts from there (#2151).
             catchUp(pointers.get(e.pointerId));
             rest();
+            noMenu ||= inert || !!box;
             if (e.type !== 'blur') pointerEvent(e.type === 'pointerup' ? 'end' : 'cancel', e);
+            if (menu && !noMenu && e.type === 'pointerup' && !this.removed) mouseEvent('contextmenu', menu);
+            menu = undefined;
             pointers.delete(e.pointerId); fingers.delete(e.pointerId);
             if (goesOn) return;
             if (inert) {
@@ -4026,7 +4047,7 @@ export class Map {
                     else { this.awaitingInertia = false; if (this.moving) this.released(wasPinch, inertia); }
                 });
             } else if (wasDragging && this.moving) this.released(wasPinch);
-            if (moved <= 3 && e.type === 'pointerup' && e.button === 0 && !suppressClick) {
+            if (moved <= 3 && !(rotating && strayed) && e.type === 'pointerup' && e.button === 0 && !suppressClick) {
                 const at = pos(e);
                 if (e.pointerType === 'touch') lastTap = {t: came(e), x: at.x, y: at.y};
                 mouseEvent('click', e);
@@ -4115,7 +4136,16 @@ export class Map {
             if (wheelKind && value) send(value);
         }, {passive: false});
         listen('dblclick', e => inTurn(e, () => { if (lastPointerType === 'touch') return; /* touch double-taps are handled above, uniformly across browsers */ const p = pos(e); mouseEvent('dblclick', e, {}, () => { if (this.doubleClickZoom.isEnabled()) zoomStep(e.shiftKey ? -1 : 1, p.x, p.y); }); }));
-        listen('contextmenu', e => { e.preventDefault(); inTurn(e, () => mouseEvent('contextmenu', e)); });
+        listen('contextmenu', e => {
+            e.preventDefault();
+            inTurn(e, () => {
+                if (pointers.size && lastPointerType === 'mouse') menu = e;
+                // (The key for the menu has no button: its event fires also after a turn.)
+                else if (!noMenu || e.button !== 2) mouseEvent('contextmenu', e);
+            });
+        });
+        // (A draggable marker stops its `pointerdown`, and its menu does not belong to the press before it.)
+        near('pointerdown', () => { noMenu = false; }, window);
         // A marker: it lies in the container above the canvas, so a gesture that starts on it reaches these handlers here,
         // as in MapLibre GL JS, where the handlers listen on the canvas container (#4310). A draggable marker stops its own
         // `pointerdown`, so its drag stays its own. The pointer is not captured at the start, because a capture would send the
@@ -4233,7 +4263,7 @@ function paddingOf(p: PaddingInput): [number, number, number, number] {
 }
 
 /** Whether the user asked the system for less motion and the options `o` do not say that the animation is essential. */
-const reduced = (o: object) => !(o as {essential?: boolean}).essential && matchMedia('(prefers-reduced-motion: reduce)').matches;
+export const reduced = (o: object) => !(o as {essential?: boolean}).essential && matchMedia('(prefers-reduced-motion: reduce)').matches;
 /** The largest number of variants of one SVG template that a map draws. The values come from data, and the texture of the images has a fixed size. */
 const MAX_VARIANTS = 1000;
 /** Whether an image is given as the text of an SVG document (and not as a URL). */

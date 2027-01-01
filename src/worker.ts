@@ -183,17 +183,17 @@ scope.onmessage = e => {
         // is on its way: on the Galaxy S21 the `frame` was 0 to 3 ms old in such an animation frame and the answer came about
         // 1 ms later, so that holding the frame lost a vsync (#4578). The messages that wait (`wait`) start with a `frame`,
         // and a timer whose list `ahead` has already posted posts nothing.
-        let engine: Engine, frames = 0, drawn = 0, wait: object[] = [], sent = 0, lag: number;
+        let engine: Engine, frames = 0, drawn = 0, wait: object[] = [], sent = 0, lag: number, newest: {type: string};
         const flush = (q = wait) => q == wait && (wait = [], sent = Date.now(), q.map(ev => scope.postMessage(ev)));
         const emit = (ev: {type: string}) => {
             if (ev.type == 'idle') seen();
-            if (ev.type == 'frame' && frames++) frames = 2;
+            if (ev.type == 'frame' && frames++) { frames = 2; newest = ev; }
             else if (wait.length || ev.type == 'frame' && drawn++) { if (wait.push(ev) < 2) setTimeout(flush, 0, wait); }
             else { if (ev.type == 'frame') sent = Date.now(); scope.postMessage(ev); }
             // (The engine draws no frame until the page has answered this one, #4457.)
             if (ev.type == 'frame' && engine) engine.held = true;
         };
-        const seen = () => { if (frames > 1) { frames = 0; emit({type: 'frame'}); } };
+        const seen = () => { if (frames > 1) { frames = 0; emit(newest); } };
         const ahead = (took: number) => lag < 4 && lag < took && Date.now() - sent < 100 && (wait[0] ? flush() : frames < 2);
         // (The code of a part that the page fetched still comes after the engine has started: #1849.)
         scope.onmessage = ev => {

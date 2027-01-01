@@ -228,9 +228,8 @@ export default async function gestures({page, mode}) {
         'with touchZoomRotate off, two fingers pan': {at: 'all', off: 'touchZoomRotate', cam: [2.5, 2.542, 35.028, 0, 0], events: 'movestart dragstart dragend moveend', drags: true},
         // (`held`: each touch move is `defaultPrevented`. The canvas has `touch-action: pinch-zoom` then, and the browser would take the two fingers.)
         'with touchZoomRotate and touchPitch off, two fingers pan': {at: 'all', off: 'touchZoomRotate touchPitch', cam: [2.5, 2.542, 35.028, 0, 0], events: 'movestart dragstart dragend moveend', drags: true, held: true},
-        // (A pan on the globe changes the zoom with the latitude. It fired a pair of `zoomstart` and `zoomend` for each touch move. MapLibre GL JS
-        // has the same camera and fires no zoom event.)
-        'on the globe with touchZoomRotate off, the zoom ends once': {at: 'pan', off: 'touchZoomRotate', from: 5, globe: true, cam: [2.393, -4.073, 36.456, 0, 0], events: 'movestart dragstart zoomstart dragend zoomend moveend', drags: true},
+        // (A pan on the globe changes the zoom with the latitude. As in MapLibre GL JS, it fires no zoom event, #6060.)
+        'on the globe with touchZoomRotate off, two fingers pan and fire no zoom event': {at: 'pan', off: 'touchZoomRotate', from: 5, globe: true, cam: [2.393, -4.073, 36.456, 0, 0], events: 'movestart dragstart dragend moveend', drags: true},
         'with dragPan off, two fingers that keep their distance fire nothing': {at: 'pan', off: 'dragPan', cam: [2.5, 10, 30, 0, 0], events: '', drags: false},
         'touchZoomRotate.disable() during a pinch ends the zoom, and the pan goes on (#5921)': {at: 'all', off: 'touchZoomRotate', from: 7, cam: [3.178, 3.008, 33.952, 0, 0], events: 'movestart dragstart zoomstart zoomend dragend moveend', drags: true},
         'the zoom also ends once when the last step of the zoom and the next move come in one frame (#5921)': {at: 'all', off: 'touchZoomRotate', from: 7, quick: true, cam: [3.178, 3.008, 33.952, 0, 0], events: 'movestart dragstart zoomstart zoomend dragend moveend', drags: true},
@@ -249,7 +248,7 @@ export default async function gestures({page, mode}) {
         };
         let log = [];
         for (const type of ['movestart', 'move', 'moveend', 'dragstart', 'drag', 'dragend', 'zoomstart', 'zoomend', 'rotatestart', 'rotateend', 'pitchstart', 'pitchend']) m.on(type, () => log.push(type));
-        for (const [name, {at, off, from = 0, quick, globe}] of Object.entries(handlers)) {
+        for (const [name, {at, off, from = 0, quick, globe, cam: want}] of Object.entries(handlers)) {
             const disable = () => { for (const h of off.split(' ')) m[h].disable(); };
             m.setProjection({type: globe ? 'globe' : 'mercator'});
             let held = true;
@@ -267,11 +266,16 @@ export default async function gestures({page, mode}) {
                 await new Promise(requestAnimationFrame); await wait(10);
             }
             await wait(300);
-            const cam = [m.getZoom(), m.getCenter().lng, m.getCenter().lat, m.getBearing(), m.getPitch()].map(v => +v.toFixed(3));
+            // (The worker reports a step in its next animation frame, which comes late while the GPU process is busy. The page sends each step after a
+            // frame of its own, so that only the last step can be missing here: it is awaited, and a step that is lost never comes; #6108.)
+            const read = () => [m.getZoom(), m.getCenter().lng, m.getCenter().lat, m.getBearing(), m.getPitch()].map(v => +v.toFixed(3)), rested = performance.now();
+            let cam = read();
+            while (cam.some((v, i) => Math.abs(v - want[i]) >= 0.01) && performance.now() - rested < 10000) { await wait(20); cam = read(); }
+            const waited = Math.round(performance.now() - rested);
             ways[at](12).forEach((p, k) => send('pointerup', 51 + k, p));
             for (let i = 0; i < 100 && log.at(-1) !== 'moveend'; i++) await wait(20);
             const first = log.indexOf('drag');
-            out[name] = {cam, held, events: log.filter(t => t !== 'move' && t !== 'drag').join(' '), drags: first >= 0, late: first < 0 || log.lastIndexOf('move', first) >= 0};
+            out[name] = {cam, waited, held, events: log.filter(t => t !== 'move' && t !== 'drag').join(' '), drags: first >= 0, late: first < 0 || log.lastIndexOf('move', first) >= 0};
         }
         m.remove(); el.remove();
         return out;
