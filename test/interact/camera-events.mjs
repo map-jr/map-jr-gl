@@ -431,6 +431,21 @@ export default async function cameraEvents({page, mode}) {
             const clickOurs = await clicked('ours'), clickMl = await clicked('ml'), clickApi = await clicked('main API');
             check(`[${mode}] a quick click during an ease ends it before mouseup and click, as in MapLibre GL JS (#6077)`,
                 clickOurs === clickMl && clickApi === clickMl && clickMl === 'movestart zoomstart mousedown zoomend moveend mouseup click', JSON.stringify({clickOurs, clickMl, clickApi}));
+            // remove() in a listener of the press that stops an ease: the movement still ends, with its events, as in MapLibre GL JS (#6102). (An ease that ended
+            // before the press, on a loaded machine, runs again.)
+            const removedAt = async lib => {
+                for (let i = 0; ; i++) {
+                    await open(lib, false); await page.mouse.move(200, 150);
+                    await page.evaluate(() => { const d = window.dragLog; d.on('mousedown', () => { d.log.push('press'); if (d.m.remove) d.m.remove(); else d.m.destroy(); }); d.ease(); });
+                    await logged('zoom');
+                    await page.mouse.down(); await page.waitForTimeout(50); await page.mouse.up(); await page.waitForTimeout(100);
+                    const r = await page.evaluate(() => { const {log, m} = window.dragLog; for (const el of document.querySelectorAll('div[style*="z-index: 99"], div[style*="z-index:99"]')) el.remove(); return log.join(' ').replace(/ zoom\b/g, '') + ((m._map ?? m).isMoving() ? ', moving' : ''); });
+                    if (i === 4 || !(r.indexOf('moveend') > 0 && r.indexOf('moveend') < r.indexOf('press'))) return r;
+                }
+            };
+            const goneOurs = await removedAt('ours'), goneMl = await removedAt('ml'), goneApi = await removedAt('main API');
+            check(`[${mode}] remove() in a mousedown listener during an ease fires zoomend and moveend, as in MapLibre GL JS (#6102)`,
+                goneOurs === goneMl && goneApi === goneMl && goneMl === 'movestart zoomstart press zoomend moveend', JSON.stringify({goneOurs, goneMl, goneApi}));
             // Over 3D terrain the center comes to the ground after that `moveend`, and a marker stays on its place. (The ease does not follow the hills.)
             const landed = await page.evaluate(async renderer => {
                 const {Map, Marker, addProtocol, removeProtocol} = await import('/dist/map-jr-gl-maplibre-compat.js');
