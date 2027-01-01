@@ -1451,7 +1451,8 @@ export class Map extends CoreMap {
     override stop() {
         super.stop();
         this.hushed = this.jumped; this.seen = this.unsent = undefined; this.hushedAt = pose(this.tr);
-        if (this.byGesture()) this.endGesture(); else this.halt();
+        // (A zoom of the wheel is a gesture too: in a listener of it, `moveend` comes after the listeners, #5887.)
+        if (this.byGesture() || this.report && !this.run && this.scrollZoom.isActive()) this.endGesture(); else this.halt();
         return this;
     }
     /**
@@ -1466,7 +1467,7 @@ export class Map extends CoreMap {
         this.endEase();
         const axes = [this.zooming, this.rotating, this.pitching, this.rolling];
         this.dragging = this.moving = this.zooming = this.rotating = this.pitching = this.rolling = false;
-        this.awaitingInertia = false;
+        this.awaitingInertia = this.scrollZoom.active = false;
         this.dropGesture?.();
         // (A listener of a report of the turn: the rest of its events do not start the turn again.)
         if (this.report) { this.report.left = []; this.report.ended = own; }
