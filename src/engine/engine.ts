@@ -2067,7 +2067,8 @@ export class Engine {
     /**
      * On the page, the engine also asks for the animation frame after each frame that it draws, and draws nothing there when nothing
      * has changed. A callback of the page that runs before the one of the engine and changes a value in each frame would otherwise
-     * ask for the frame after it each second time, and the map drew 30 frames a second (#4173).
+     * ask for the frame after it each second time, and the map drew 30 frames a second (#4173). It asks in a task after the frame, so that
+     * its callback stays behind those of the page: in front of them, it drew a frame, and a `resize()` of the page drew a second one.
      */
     private armed = false;
     private nextFrame() {
@@ -2079,7 +2080,7 @@ export class Engine {
             // (A resize draws its frame at once. When nothing has asked for a frame since that frame started, the frame
             // that was asked for before it would draw the same picture a second time.)
             this.scheduled = false; this.idleSend?.(); if (this.paused && this.rest) this.catchUp(); else if (this.wants !== this.served) { if (this.gpuBehind()) { const skip = this.skipPreFrame; this.wants--; this.repaint(); this.skipPreFrame = skip; } else if (this.held && !this.ahead?.(this.took)) this.owed = t; else this.frame(); }
-            if (!this.scheduled && typeof document !== 'undefined') { this.armed = true; this.nextFrame(); }
+            if (typeof document !== 'undefined') setTimeout(() => { if (!this.scheduled && !this.armed) { this.armed = true; this.nextFrame(); } });
         });
     }
     /** What a paused engine at rest does in place of a frame (see `rest`). */

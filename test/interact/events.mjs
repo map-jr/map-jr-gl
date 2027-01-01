@@ -1039,7 +1039,9 @@ export default async function events({page, mode, workerCan}) {
         await page.evaluate(() => { m4705.remove(); document.getElementById('map4705').remove(); });
     }
     // A page that changes a value without a transition in each animation frame gets each of these frames drawn. The main renderer
-    // drew every second one, because the callback of the page ran before the one of the engine (#4173).
+    // drew every second one, because the callback of the page ran before the one of the engine (#4173). A page that changes the size of
+    // the container in each animation frame, which draws at once, gets one drawn frame in each, and not a second one of the engine
+    // (`sizes`: the drawn frames of loops of 24 steps, begun in different places of an animation frame).
     const drawn = await page.evaluate(async renderer => {
         const {Map} = await import('/dist/map-jr-gl-maplibre-compat.js');
         const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px;z-index:99999'}));
@@ -1056,6 +1058,20 @@ export default async function events({page, mode, workerCan}) {
             out[name] = frames;
             await new Promise(r => setTimeout(r, 300));
         }
+        out.sizes = [];
+        const frame = () => new Promise(r => requestAnimationFrame(r));
+        for (const begin of [async () => {}, async () => map.triggerRepaint(), async () => { await frame(); map.triggerRepaint(); }, async () => { map.triggerRepaint(); await new Promise(r => map.once('render', r)); }]) {
+            let frames = 0;
+            const count = () => frames++;
+            map.on('render', count);
+            await new Promise(r => setTimeout(r, 200));
+            await begin();
+            frames = 0;
+            await new Promise(done => { let i = 0; const tick = () => { if (i === 24) return done(); el.style.width = `${300 + i++}px`; map.resize(); requestAnimationFrame(tick); }; requestAnimationFrame(tick); });
+            map.off('render', count);
+            out.sizes.push(frames);
+        }
+        await new Promise(r => setTimeout(r, 300));
         // (At rest the map draws nothing. A new listener of `render` draws one frame.)
         let rest = 0;
         map.on('render', () => rest++);
@@ -1067,5 +1083,5 @@ export default async function events({page, mode, workerCan}) {
     }, mode);
     // (A frame of the worker can reach a busy page late, so the worker has no number here.)
     check(`[${mode}] a paint value without a transition and a feature state that change in each animation frame are drawn in each frame, and the map rests afterwards (#4173)`,
-        (mode !== 'main' || drawn.paint >= 54 && drawn.state >= 54) && drawn.rest === 0, JSON.stringify(drawn));
+        (mode !== 'main' || drawn.paint >= 54 && drawn.state >= 54 && drawn.sizes.every(n => n <= 32)) && drawn.rest === 0, JSON.stringify(drawn));
 }
