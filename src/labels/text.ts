@@ -514,7 +514,8 @@ abstract class BaseShaper implements Shaper {
                         // from a local font has the difference in its `top` (LOCAL_DROP), which scales with it (#3960, #4027).
                         if (!g.image) g.dy = (g.dy ?? 0) + ((g.file || g.local ? 17 + BASELINE * EM : 27.5) - EM) * ((g.scale ?? 1) - 1) + ((1 - BASELINE) * EM - LINE_HEIGHT / 2) * (l.scale - 1);
                     }
-                    tallest = Math.max(tallest, h - EM * l.scale + LINE_HEIGHT * l.scale);
+                    // (MapLibre GL JS does not count an empty line here, #6046.)
+                    if (l.chars.length) tallest = Math.max(tallest, h - EM * l.scale + LINE_HEIGHT * l.scale);
                 }
                 // When the tallest line is not as tall as the line height, MapLibre centers the block from its baseline
                 // offset (17 units) rather than from half the line height, which moves every line down by the difference.
