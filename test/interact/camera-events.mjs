@@ -348,6 +348,50 @@ export default async function cameraEvents({page, mode}) {
                         ours === ml && api === ml && ml === (eases ? '30.00,3.50 movestart zoomstart press zoomend moveend' : '30.00,2.50 press'), JSON.stringify({ours, ml, api}));
                 }
             }
+            // A quick click ends an ease before `mouseup` and `click`, as in MapLibre GL JS (#6077). The page is busy before it, so the worker is a frame
+            // ahead: the camera at `moveend` is the one that stays. (MapLibre GL JS reads the mouse events, and this library the pointer events.)
+            const clicked = async lib => {
+                for (let i = 0; ; i++) {
+                    await open(lib, false);
+                    await page.evaluate(() => { const d = window.dragLog; for (const t of ['mousedown', 'mouseup', 'click']) d.on(t, () => d.log.push(t)); d.on('moveend', () => { d.ended = d.place() + ''; }); d.ease(); });
+                    await logged('zoom');
+                    const r = await page.evaluate(async () => {
+                        const d = window.dragLog, c = [...document.querySelectorAll('canvas')].at(-1), at = performance.now();
+                        while (performance.now() - at < 100);
+                        for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']) c.dispatchEvent(new (type.startsWith('p') ? PointerEvent : MouseEvent)(type, {bubbles: true, cancelable: true, clientX: 200, clientY: 150, button: 0, buttons: type.endsWith('down') ? 1 : 0, ...type.startsWith('p') && {pointerId: 1, pointerType: 'mouse', isPrimary: true}}));
+                        await new Promise(r => setTimeout(r, 800));
+                        const stays = d.place() + '' === d.ended;
+                        return d.end().at(-1).replace(/ zoom\b/g, '') + (stays ? '' : ', moved after moveend');
+                    });
+                    if (i === 4 || !(r.indexOf('moveend') < r.indexOf('mousedown'))) return r;
+                }
+            };
+            const clickOurs = await clicked('ours'), clickMl = await clicked('ml'), clickApi = await clicked('main API');
+            check(`[${mode}] a quick click during an ease ends it before mouseup and click, as in MapLibre GL JS (#6077)`,
+                clickOurs === clickMl && clickApi === clickMl && clickMl === 'movestart zoomstart mousedown zoomend moveend mouseup click', JSON.stringify({clickOurs, clickMl, clickApi}));
+            // Over 3D terrain the center comes to the ground after that `moveend`, and a marker stays on its place. (The ease does not follow the hills.)
+            const landed = await page.evaluate(async renderer => {
+                const {Map, Marker, addProtocol, removeProtocol} = await import('/dist/map-jr-gl-maplibre-compat.js');
+                const tile = Object.assign(document.createElement('canvas'), {width: 256, height: 256}), x = tile.getContext('2d'), d = x.createImageData(256, 256);
+                for (let i = 0; i < 65536; i++) { const h = 32768 + Math.round(1000 + 1500 * Math.sin(i % 256 / 40) ** 2); d.data.set([h >> 8, h & 255, 0, 255], i * 4); }
+                x.putImageData(d, 0, 0);
+                const data = await (await new Promise(r => tile.toBlob(r))).arrayBuffer();
+                addProtocol('slope6077', async () => ({data: data.slice(0)}));
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:400px;z-index:99'})), dot = Object.assign(document.createElement('div'), {style: 'width:10px;height:10px'});
+                const m = new Map({container: el, renderer, center: [10, 46], zoom: 11, pitch: 50, attributionControl: false, style: {version: 8, sources: {dem: {type: 'raster-dem', tiles: ['slope6077://{z}/{x}/{y}'], encoding: 'terrarium', tileSize: 256, maxzoom: 12}}, terrain: {source: 'dem'}, layers: [{id: 'bg', type: 'background'}]}});
+                await new Promise(r => m.once('idle', r));
+                new Marker({element: dot}).setLngLat([10.03, 46]).addTo(m);
+                let height;
+                m.on('moveend', () => { height = m.getCenterElevation(); });
+                m.easeTo({center: [10.2, 46], duration: 1500, easing: t => t});
+                await new Promise(r => m.on('move', () => { if (m.getCenter().lng > 10.09) r(); }));
+                for (const [type, buttons] of [['pointerdown', 1], ['pointerup', 0]]) m.getCanvas().dispatchEvent(new PointerEvent(type, {bubbles: true, cancelable: true, clientX: 200, clientY: 200, button: 0, buttons, pointerId: 1, pointerType: 'mouse', isPrimary: true}));
+                await new Promise(r => setTimeout(r, 800));
+                const at = dot.getBoundingClientRect(), to = m.project([10.03, 46]), out = {off: Math.hypot(at.x + 5 - to.x, at.y + 5 - to.y), rose: m.getCenterElevation() - height, lng: m.getCenter().lng};
+                m.remove(); el.remove(); removeProtocol('slope6077');
+                return out;
+            }, mode);
+            check(`[${mode}] a quick click that ends an ease over 3D terrain keeps a marker on its place (#6077)`, landed.off < 1.5 && Math.abs(landed.rose) > 100 && landed.lng < 10.19, JSON.stringify(landed));
             // A drag that stays down after its wheel zoom keeps the `idle` that the map waited with, and `stop()` in that `zoomend` ends the movement (#6044).
             // For the `idle` check, the wait of 200 ms is made longer and a repaint during it gives the `idle` that the map holds.
             const held = async (lib, stop) => {
@@ -371,8 +415,8 @@ export default async function cameraEvents({page, mode}) {
                 [stopped, stoppedMl].every(r => r.split('moveend').length === 2 && /zoomend .*dragend .*moveend/.test(r)), JSON.stringify({stopped, stoppedMl}));
             // A press with the right button right after a drag stops the fling that has not started, and the movement ends with one `moveend`. A fling
             // that has started goes on (#6061). `at once`: before the frame that sends the fling. `sent`: in that frame, before a report of it.
-            // One with the middle button always lets the fling go on (#6075).
-            for (const [name, button] of [['right', 2], ['middle', 1]]) for (const when of ['at once', 'sent', 'started']) {
+            // One with the middle button always lets the fling go on (#6075), and one with the left button always stops it (#6077).
+            for (const [name, button] of [['right', 2], ['middle', 1], ['left', 0]]) for (const when of ['at once', 'sent', 'started']) {
                 const goesOn = button === 1 || button === 2 && when === 'started';
                 const flung = async lib => {
                     await open(lib, false);
@@ -394,7 +438,7 @@ export default async function cameraEvents({page, mode}) {
                     }, [when, button]);
                 };
                 const ours = await flung('ours'), api = await flung('main API');
-                check(`[${mode}] a press with the ${name} button ${when === 'started' ? 'during a fling' : `right after a drag (${when})`} ${goesOn ? 'lets the fling go on' : 'ends the movement'} with one moveend (${button === 1 ? '#6075' : '#6061'})`,
+                check(`[${mode}] a press with the ${name} button ${when === 'started' ? 'during a fling' : `right after a drag (${when})`} ${goesOn ? 'lets the fling go on' : 'ends the movement'} with one moveend (${['#6077', '#6075', '#6061'][button]})`,
                     [ours, api].every(r => r.ends === 1 && r.moveendLast && r.goesOn === goesOn), JSON.stringify({ours, api}));
             }
             // A wheel zoom that a drag begins in, or that begins in a drag, ends during the drag, as in MapLibre GL JS (#6044). `moving`: the drag begins while the
