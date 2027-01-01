@@ -2073,8 +2073,9 @@ function followLine(
     let before = 0, total = 0;
     for (let i = 1; i < n; i++) { const d = hypot(path[i * 2] - path[i * 2 - 2], path[i * 2 + 1] - path[i * 2 - 1]); total += d; if (i <= pathIndex) before += d; }
     // (As in MapLibre GL JS, each row of the text follows the line, moved across it by its place in the text (#5535).)
-    const rows = sh.lines, shift = (1 + l.justify) / 2, last = rows[rows.length - 1];
-    let line = rows[0], ad = rows[1] ? rows.flatMap(r => r.advances) : line.advances;
+    // (An empty row has only its height. The text runs from the first to the last row that has glyphs, `inked` (#6064).)
+    const rows = sh.lines, inked = rows[1] ? rows.filter(r => r.chars.length) : rows, top = inked[0], shift = (1 + l.justify) / 2, last = inked[inked.length - 1];
+    let line = top, ad = inked[1] ? rows.flatMap(r => r.advances) : line.advances;
     const edge = Math.min(ad[0], ad[ad.length - 1]) * s;
     // (Text that `text-offset` moves across the line follows the moved line, which is longer than the line outside a
     // bend: the exact test below decides it.)
@@ -2155,7 +2156,7 @@ function followLine(
         const at = (A: number[], d: number, i: number) => one ? A[i] : xAt(A, cum, n, d);
         const x0 = at(X, p0, anchorIndex), x1 = at(X, p1, a1);
         let dir = X;
-        if (!up && !rows[1] && Math.abs(at(Y, p1, a1) - at(Y, p0, anchorIndex)) > Math.abs(x1 - x0) && columnSteps(line = line.column ?? line, F.va, F.vu)) {
+        if (!up && !inked[1] && Math.abs(at(Y, p1, a1) - at(Y, p0, anchorIndex)) > Math.abs(x1 - x0) && columnSteps(line = line.column ?? line, F.va, F.vu)) {
             col = true; ad = F.va; dir = Y;
             let len = 0;
             for (let i = 0; i < ad.length; i++) len += ad[i] * size + (i ? spacing : 0);
@@ -2191,7 +2192,9 @@ function followLine(
     const v = side(l.anchor, .5, true), over = flip || !!v, seen = drawn && over;
     // (A line of rich text puts its baseline where the same line at a point has it (`lineMiddle`): a line with a larger
     // "font-scale" is taller, and its baseline is lower, as in MapLibre GL JS (`shapeLines`, `align`; #4143).)
-    let drop = 0, away = 0, row = 0, next = 0;
+    // (`lane`: how far the empty rows move the one row of a column across the line, as in MapLibre GL JS, and `empty` is their height (#6064).)
+    let drop = 0, away = 0, row = 0, next = 0, lane = 0;
+    const empty = col ? (rows.length - 1) * sh.lineHeight * size : 0;
     // (The first `nc`, `ng`, `nm` and `ns` numbers of these lists: `mids` has the center of each glyph, and `at` its distance along the line.)
     const curve = F.curve, ground = F.ground, second = F.second, mids = F.mids, at = F.at;
     let nc = 0, ng = 0, nm = 0, ns = 0;
@@ -2200,9 +2203,10 @@ function followLine(
     for (let i = 0; i < ad.length; i++) {
         for (; i === next && row < rows.length; row++) {
             const r = rows[row];
-            seg = 1; pen = start + (rows[0].width - r.width) * shift * size; next += r.advances.length;
+            seg = 1; pen = start + (top.width - r.width) * shift * size; next += r.advances.length;
             away = k && !col && (up || !bend) ? (lineMiddle(sh, row) + v * sh.height) * size : 0;
             drop = (lineMiddle(sh, row) + v * sh.height + BASELINE * EM * (r.scale ?? 1)) * size - away;
+            lane = empty && row * sh.lineHeight * size + (v - .5) * empty;
         }
         const a = ad[i] * size, mid = pen + a / 2;
         // (A glyph at a point of the line takes the direction of the piece that ends there, as in MapLibre GL JS
@@ -2280,8 +2284,8 @@ function followLine(
         let gx = upright ? upright[0] : dx, gy = upright ? upright[1] : dy, hx = upright ? upright[2] : bx, hy = upright ? upright[3] : by;
         if (seen) {
             // (The middle of the whole text at this glyph. A glyph that stands upright in a column moves along the line with `text-anchor`: see `dn` below.)
-            const d = (v * sh.height * size - away) * fit, along = col && F.vu[i];
-            mids[nm++] = cx + (along ? gx : up && !k ? 0 : hx) * d; mids[nm++] = cy + (along ? gy : up && !k ? 1 : hy) * d;
+            const along = col && F.vu[i], lift = along ? v * empty * fit : 0, d = (v * sh.height * size - away) * fit - lift;
+            mids[nm++] = cx + (along ? gx : up && !k ? 0 : hx) * d + hx * lift; mids[nm++] = cy + (along ? gy : up && !k ? 1 : hy) * d + hy * lift;
         } else { mids[nm++] = away ? mx : cx; mids[nm++] = away ? my : cy; }
         at[i] = mid;
         if (up && !k) { curve[nc++] = cx - a / 2 * fit - ax; curve[nc++] = cy + drop * fit - ay; curve[nc++] = 0; }
@@ -2291,7 +2295,7 @@ function followLine(
             // line, and the middle of its em is 10/24 em down its step of one em, 2/24 em before the middle of the step. That
             // is where MapLibre GL JS draws it (`getGlyphQuads`), measured in its images of the render tests of #3967: 0.07 em
             // and 0.12 em gave 35% and 70% more pixels that differ.)
-            const half = line.advances[i] * size / 2, dn = drop - EM / 12 * size;
+            const half = line.advances[i] * size / 2 + lane, dn = drop - lane - EM / 12 * size;
             curve[nc++] = cx + (gx * dn + hx * half) * fit - ax; curve[nc++] = cy + (gy * dn + hy * half) * fit - ay;
             if (bend) { tr.globe!.glyphSecond(Q, dn * fit, half * fit, gx, gy, hx, hy, true, SG); curve[nc - 2] += SG[0]; curve[nc - 1] += SG[1]; gx = SG[2]; gy = SG[3]; hx = SG[4]; hy = SG[5]; }
             curve[nc++] = Math.atan2(-hy, -hx);
@@ -2323,7 +2327,7 @@ function followLine(
     const P = F.path;
     let np = 0;
     if (!seen && most === ad.length) {
-        const from = lead0 - rows[0].advances[0] * size / 2, d0 = cum[anchorIndex] + l.offset[0] * em + (flip ? from - span0 : -from), d1 = d0 + span0;
+        const from = lead0 - top.advances[0] * size / 2, d0 = cum[anchorIndex] + l.offset[0] * em + (flip ? from - span0 : -from), d1 = d0 + span0;
         if (d0 < -1e-3 || d1 > cum[n - 1] + 1e-3) return null;
         // (On the ground an end is projected from its point in the tile, as the center of a glyph is.)
         const end = (d: number) => {
