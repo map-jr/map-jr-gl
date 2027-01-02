@@ -446,6 +446,102 @@ export default async function cameraEvents({page, mode, workerCan}) {
                 check(`[${mode}] a turn during which the left button was pressed comes to rest when the ${first} button is released first, as in MapLibre GL JS (#6083)`,
                     [ours, ml, api].every(r => r.rests), JSON.stringify({ours, ml, api}));
             }
+            // A second button of the mouse that goes down or up while the first one is down fires the events of MapLibre GL JS (#6103, #6132, #6134, #6137). The browser sends a
+            // `pointermove` for it. Each step is a button with + or - (L, M, R), a place to move to, a pause, so that the drag has no inertia, or the event to wait for.
+            // (`boxzoomstart` is left out: it comes at the press here, and in MapLibre GL JS at the first move.)
+            const buttonNames = {L: 'left', M: 'middle', R: 'right'};
+            const secondButton = async (lib, steps, zoomButton, prevent) => {
+                await open(lib, false); await page.mouse.move(200, 200);
+                await page.evaluate(async ([lib, zoomButton, prevent]) => {
+                    const d = window.dragLog, el = document.body.lastElementChild;
+                    if (zoomButton) { d.m.addControl(new (await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js')).NavigationControl()); Object.assign(el.querySelector('[class*=zoom-in]').style, {position: 'fixed', left: '300px', top: '100px', width: '30px', height: '30px'}); }
+                    d.log.length = 0;
+                    for (const t of ['mousedown', 'mouseup', 'click', 'contextmenu', 'boxzoomcancel']) d.on(t, e => { const {button} = e.originalEvent ?? e; d.log.push(t + (/^mouse/.test(t) ? button : '')); if (prevent && t === 'mousedown' && button === 1) e.preventDefault(); });
+                }, [lib, zoomButton, prevent]);
+                for (const s of steps.split(' ')) {
+                    if (s === 'pause') await page.waitForTimeout(300);
+                    else if (s === 'moveend') await logged(s);
+                    else if (s.startsWith('Shift')) await page.keyboard[s.endsWith('+') ? 'down' : 'up']('Shift');
+                    else if (buttonNames[s[0]]) await page.mouse[s[1] === '+' ? 'down' : 'up']({button: buttonNames[s[0]]});
+                    else await page.mouse.move(...s.split(',').map(Number), {steps: 4});
+                }
+                if (/dragstart/.test(await page.evaluate(() => window.dragLog.log.join()))) await logged('moveend');
+                await page.waitForTimeout(150);
+                return page.evaluate(() => window.dragLog.end().at(-1));
+            };
+            for (const [issue, what, steps, want] of [
+                ['#6103', 'a left click while the middle button is down', 'M+ L+ L- M-', 'mousedown1 mousedown0 mouseup0 click mouseup1'],
+                ['#6103', 'a left drag that returns to its start while the middle button is down', 'M+ L+ 250,200 200,200 pause L- moveend M-', 'mousedown1 mousedown0 movestart dragstart mouseup0 dragend moveend mouseup1'],
+                ['#6103', 'two left clicks 40 px apart while the middle button is down', 'M+ L+ L- 240,200 L+ L- M-', 'mousedown1 mousedown0 mouseup0 click mousedown0 mouseup0 click mouseup1'],
+                ['#6103', 'a click with Shift while the middle button is down', 'M+ Shift+ L+ L- Shift- M-', 'mousedown1 mousedown0 mouseup0 boxzoomcancel mouseup1'],
+                ['#6132', 'a middle click while the left button is down', 'L+ M+ M- L-', 'mousedown0 mousedown1 mouseup1 mouseup0'],
+                ['#6132', 'the middle button first down and first up', 'M+ L+ M- L-', 'mousedown1 mousedown0 mouseup1 mouseup0'],
+                ['#6132', 'the right button first down and first up', 'R+ L+ R- L-', 'mousedown2 mousedown0 mouseup2 mouseup0'],
+                ['#6134', 'a left click while the right button is down', 'R+ L+ L- R-', 'mousedown2 mousedown0 mouseup0 click mouseup2'],
+                ['#6134', 'a right click while the middle button is down', 'M+ R+ R- M-', 'mousedown1 mousedown2 mouseup2 contextmenu mouseup1'],
+                ['#6134', 'a middle click during a drag', 'L+ 250,200 M+ M- 290,200 pause L-', 'mousedown0 movestart dragstart mousedown1 mouseup1 mouseup0 dragend moveend'],
+                ['#6137', 'a left press of 1 px after a move with the middle button', 'M+ 240,200 L+ 241,200 L- M-', 'mousedown1 mousedown0 mouseup0 click mouseup1'],
+            ]) {
+                const r = {};
+                for (const lib of ['ours', 'ml', 'main API']) r[lib] = (await secondButton(lib, steps));
+                check(`[${mode}] ${what} fires the events of MapLibre GL JS (${issue})`, Object.values(r).every(log => log === want), JSON.stringify(r));
+            }
+            // (A listener that prevents each press of the middle button ends the drag: MapLibre GL JS ends it at the press, and this library when the left button lifts.)
+            const stops = {};
+            for (const lib of ['ours', 'ml', 'main API']) stops[lib] = await secondButton(lib, 'L+ 250,200 pause M+ M- pause L-', false, true);
+            check(`[${mode}] a drag ends when a listener prevents the press of a second button (#6134)`, Object.values(stops).every(log => log.split('dragend').length === 2 && log.split('moveend').length === 2 && log.includes('mousedown1')), JSON.stringify(stops));
+            // (A second button and the state of the first one, found in the review of #6162. `cover` is an element over the map from 300,100 to 330,130. `prevent` and `stop` name events whose listener calls
+            // `preventDefault()` or `stop()`. Each synthetic step is the type of an event, its `button` and `buttons`, its place and its `pointerType`.)
+            const withState = async (lib, steps, {cover, prevent, stop, turnOff}) => {
+                await open(lib, false); await page.mouse.move(200, 200);
+                await page.evaluate(([cover, prevent, stop, turnOff]) => {
+                    const d = window.dragLog, map = d.m._map ?? d.m;
+                    if (cover) document.body.lastElementChild.append(Object.assign(document.createElement('div'), {style: 'position:absolute;left:300px;top:100px;width:30px;height:30px;z-index:9'}));
+                    if (turnOff) map.dragRotate.disable();
+                    d.log.length = 0;
+                    for (const t of ['mousedown', 'mouseup', 'contextmenu']) d.on(t, e => {
+                        const name = t + (t === 'contextmenu' ? '' : (e.originalEvent ?? e).button);
+                        d.log.push(name);
+                        if (name === prevent) e.preventDefault();
+                        if (name === stop) map.stop();
+                    });
+                }, [cover, prevent, stop, turnOff]);
+                for (const s of steps.split(' ')) {
+                    if (s === 'pause') await page.waitForTimeout(300);
+                    else if (s === 'moveend') await logged(s);
+                    else if (buttonNames[s[0]]) await page.mouse[s[1] === '+' ? 'down' : 'up']({button: buttonNames[s[0]]});
+                    else if (s.startsWith('pointer')) await page.evaluate(([type, button, buttons, x, pointerType = 'mouse']) => {
+                        const c = [...document.querySelectorAll('canvas')].at(-1);
+                        c.dispatchEvent(new PointerEvent(type, {bubbles: true, cancelable: true, pointerId: 1, pointerType, isPrimary: true, button: +button, buttons: +buttons, clientX: +x, clientY: 200}));
+                    }, s.split(':'));
+                    else await page.mouse.move(...s.split(',').map(Number), {steps: 4});
+                }
+                if (/movestart/.test(await page.evaluate(() => window.dragLog.log.join()))) await logged('moveend');
+                await page.waitForTimeout(150);
+                return page.evaluate(() => window.dragLog.end().at(-1));
+            };
+            // (`ml`: what MapLibre GL JS fires, where it differs: it reads `mouseup` on the map only, or reads no pointer events.)
+            for (const [what, steps, options, want, ml = want] of [
+                ['a drag whose left button lifts on an element, where the right one went down, ends there', 'L+ 260,150 310,110 pause R+ L- moveend 260,200 R-', {cover: true},
+                    'mousedown0 movestart dragstart mouseup0 dragend moveend mouseup2', 'mousedown0 movestart dragstart dragend moveend mouseup2'],
+                ['a drag whose left button lifts on the map, after the right one went down on an element, ends there', 'L+ 260,150 310,110 pause R+ 260,200 pause L- moveend 300,230 R-', {cover: true},
+                    'mousedown0 movestart dragstart mouseup0 dragend moveend mouseup2'],
+                ['a right click on an element while the middle button is down opens no menu of the map', 'M+ 310,110 R+ R- M-', {cover: true}, 'mousedown1 mouseup1', 'mousedown1'],
+                ['the left button pans while the right one is down and dragRotate is off', 'L+ R+ 260,220 pause R- L-', {turnOff: true}, 'mousedown0 mousedown2 movestart dragstart mouseup2 mouseup0 dragend moveend'],
+                ['the left button pans after the right one went down while dragRotate is off', 'R+ L+ 260,220 pause L- moveend R-', {turnOff: true}, 'mousedown2 mousedown0 movestart dragstart mouseup0 dragend moveend mouseup2'],
+                ['a left button whose press a listener took moves nothing after a right click', 'L+ 250,220 R+ R- 300,240 pause L-', {prevent: 'mousedown0'}, 'mousedown0 mousedown2 mouseup2 contextmenu mouseup0'],
+                ...['mousedown2', 'mouseup2'].map(stop => [`stop() in the ${stop.slice(0, -1)} of the right button does not end the drag of the left one`, 'L+ 250,220 pause R+ R- 280,220 pause L-', {stop},
+                    'mousedown0 movestart dragstart mousedown2 mouseup2 mouseup0 dragend moveend']),
+                ['a synthetic right drag whose moves name the left button turns the map', 'pointerdown:2:0:200 pointermove:0:1:230 pointermove:0:1:260 pause pointerup:2:0:260', {}, 'mousedown2 movestart rotatestart mouseup2 rotateend moveend', null],
+                ['a pen with its second button moves nothing while dragRotate is off', 'pointerdown:2:2:200:pen pointermove:-1:2:230:pen pointermove:-1:2:260:pen pause pointerup:2:0:260:pen', {turnOff: true}, 'mousedown2 mouseup2', null],
+            ]) {
+                const r = {};
+                for (const lib of ['ours', 'main API', ...ml ? ['ml'] : []]) r[lib] = await withState(lib, steps, options);
+                check(`[${mode}] ${what} (#6162)`, Object.entries(r).every(([lib, log]) => log === (lib === 'ml' ? ml : want)), JSON.stringify(r));
+            }
+            const onZoom = [await secondButton('ours', 'M+ 315,115 L+ L- M-', true), await secondButton('ml', 'M+ 315,115 L+ L- M-', true)];
+            check(`[${mode}] a left click on a zoom button while the middle button is down fires no click of the map, as in MapLibre GL JS (#6103)`,
+                onZoom.every(log => log.startsWith('mousedown1') && !/mousedown0|click/.test(log)), JSON.stringify(onZoom));
             // A quick click ends an ease before `mouseup` and `click`, as in MapLibre GL JS (#6077). The page is busy before it, so the worker is a frame
             // ahead: the camera at `moveend` is the one that stays. (MapLibre GL JS reads the mouse events, and this library the pointer events.)
             const clicked = async lib => {
