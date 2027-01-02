@@ -475,6 +475,14 @@ export class Map {
     private jumpFrame = false;
     /** The number of that jump. The `render` of its own frame ends the flag first, so that a page that waits for `loaded()` on `render` goes on (#4431, #6094). */
     private jumpSeq = 0;
+    /**
+     * The number of the last jump whose frame has not come (0: none), and of the first jump since there was none. A frame from before that first one has the
+     * picture from before the jump, although `jumpFrame` can have ended the flag: `loaded()` is false in its `render` (#6155). With a jump in each
+     * frame of the page, the frame of a worker is often one jump late, and `loaded()` stays true there (#6094).
+     */
+    protected lastJump = 0;
+    protected firstJump = 0;
+    private oldFrame = false;
     private jumpEnd(force?: boolean) {
         if (!this.jumpDirty || !force && !this.jumpFrame) return;
         this.jumpDirty = false;
@@ -1141,7 +1149,7 @@ export class Map {
         if (this.asleep) this.pause();
         // (A command that changes or reads the images goes after the updates of this task. A repaint does not wait.)
         if (c.type === 'style' || c.type === 'templates' || c.type === 'removeImage' || c.type === 'snapshot' || c.type === 'image' && !c.update) this.sendUpdates();
-        if (!QUIET.test(c.type)) { this.flushRelease(); this.drawnAll = false; if (c.type !== 'stop') this.awaitingRest = false; if (c.type === 'jump' && !this.jumpDirty) { this.jumpDirty = true; this.jumpFrame = false; this.jumpSeq = this.seq + 1; requestAnimationFrame(() => { this.jumpFrame = true; this.jumpEnd(); }); setTimeout(() => this.jumpEnd(true), 250); }
+        if (!QUIET.test(c.type)) { this.flushRelease(); this.drawnAll = false; if (c.type !== 'stop') this.awaitingRest = false; if (c.type === 'jump') { if (!this.lastJump) this.firstJump = this.seq + 1; this.lastJump = this.seq + 1; } if (c.type === 'jump' && !this.jumpDirty) { this.jumpDirty = true; this.jumpFrame = false; this.jumpSeq = this.seq + 1; requestAnimationFrame(() => { this.jumpFrame = true; this.jumpEnd(); }); setTimeout(() => this.jumpEnd(true), 250); }
         if ((c.type === 'jump' || c.type === 'geojson') && (this.tilesLoaded || this.onlyJumps)) { this.onlyJumps = true; if (c.type === 'geojson') { this.tilesLoaded = false; this.dataSeq = this.seq + 1; } } else if (c.type !== 'stop' && c.type !== 'repaint' && !again) this.tilesLoaded = this.onlyJumps = false; (c as {seq?: number}).seq = ++this.seq; if (live) this.geoSeq = this.seq; else if (!passing && !again) this.nonJumpSeq = this.seq; if (/^(wheel|pan|fling|zoom|rotate)$/.test(c.type)) this.inputSeq = this.seq; }
         // (Data moves no camera, nor does a `stop` with no movement: the center that comes to the ground after such a command is no second movement, #6131.)
         if (this.silenced === this.seq - 1 && (live || /^(stop|repaint|resourceResult|image)$/.test(c.type))) this.silenced = this.seq;
@@ -1395,7 +1403,10 @@ export class Map {
             this.jumpEnd(e.seq >= this.jumpSeq);
             // (As in MapLibre GL JS, `loaded()` is true in the `render` of a frame that has everything, and not only at `idle`: a page waits for it there, #6095.)
             if (e.whole && !this.tilesLoaded && this.isLoaded && !this.unsettled(e) && e.seq >= Math.max(this.nonJumpSeq, this.geoSeq) && !this.geoPending.size && !this.awaitsImages() && !(this.unsized = !this.sized())) this.tilesLoaded = this.unread = true;
+            this.oldFrame = e.seq < this.firstJump;
+            if (e.seq >= this.lastJump) this.lastJump = 0;
             this.fire('render');
+            this.oldFrame = false;
             // (The engine worker sends the next `frame` after this answer, #4063: see `emit` in worker.ts. The answer is the time
             // of the page, so that the worker knows how fast the page answers, #4621.)
             this.workers[0]?.postMessage(Date.now());
@@ -1419,6 +1430,7 @@ export class Map {
             if (e.seq === this.seq && !e.part) this.drawnAll = true;
             // (The engine has run every command up to e.seq: a turn that left the camera as it was gets no camera report.)
             if (e.seq > this.reported) this.reported = e.seq;
+            if (e.seq >= this.lastJump) this.lastJump = 0;
             this.wheelsTo(e.seq);
             // (A report from before the last command: the engine sends another after that command.)
             // (While a style of `setStyle` loads, the map is not idle: its `idle` comes after that style; #1167.)
@@ -1758,7 +1770,7 @@ export class Map {
     /**
      * Returns `true` when the style and the tiles of the view are complete.
      */
-    loaded() { return this.isLoaded && this.tilesLoaded && !this.jumpDirty && !this.styleLoading && this.restyled === this.restyles && !(this.videos && this.videos.playing()); }
+    loaded() { return this.isLoaded && this.areTilesLoaded() && !this.styleLoading && this.restyled === this.restyles && !(this.videos && this.videos.playing()); }
     /** A `setStyle` whose style has not come yet. */
     private styleLoading = false;
     /** Whether the camera moves now, by the user or by a camera method. */
@@ -2076,7 +2088,7 @@ export class Map {
     /** Whether the style has loaded. (A move to this thread for a custom layer keeps the style: no `style.load` follows it; #1992.) */
     isStyleLoaded() { return this.ready || this.restarting && this.movingToMain; }
     /** Whether the tiles of the current view have loaded. */
-    areTilesLoaded() { return this.tilesLoaded && !this.jumpDirty; }
+    areTilesLoaded() { return this.tilesLoaded && !this.jumpDirty && !this.oldFrame; }
     zoomIn() { return this.easeTo({zoom: this.tr.zoom + 1, duration: 300}); }
     zoomOut() { return this.easeTo({zoom: this.tr.zoom - 1, duration: 300}); }
     /** @internal The zoom one step in (1) or out (-1) from the zoom now. The compat entry steps by its `zoomSnap`. */

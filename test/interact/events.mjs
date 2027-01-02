@@ -1098,7 +1098,8 @@ export default async function events({page, mode, workerCan}) {
         canvas.getContext('2d').fillRect(0, 0, 256, 256);
         const png = await (await new Promise(r => canvas.toBlob(r))).arrayBuffer();
         let delay = 0, missing = 0;
-        mod.addProtocol(scheme, async () => { missing++; await new Promise(r => setTimeout(r, delay)); missing--; return {data: png.slice(0)}; });
+        // (Only the tiles of the view count. The map also asks for a tile of zoom 2, one frame later, that stands in for others, and `loaded()` does not wait for it.)
+        mod.addProtocol(scheme, async ({url}) => { const view = url.includes('://5/') ? 1 : 0; missing += view; await new Promise(r => setTimeout(r, delay)); missing -= view; return {data: png.slice(0)}; });
         const raster = {type: 'raster', tiles: [scheme + '://{z}/{x}/{y}'], tileSize: 256};
         const map = new mod.Map({container: el, renderer, center: [10, 45], zoom: 4, fadeDuration: 0, style: {version: 8, sources: {line: {type: 'geojson', data: {type: 'LineString', coordinates: [[9, 44], [11, 46]]}}, tiles: raster}, layers: [{id: 'tiles', type: 'raster', source: 'tiles'}, {id: 'line', type: 'line', source: 'line'}]}});
         await new Promise(r => map.once('idle', r));
@@ -1204,4 +1205,37 @@ export default async function events({page, mode, workerCan}) {
         return out;
     }, mode);
     check(`[${mode}] maplibre-compat: the first render with loaded() true has the picture of the map at rest, after the globe, labels that fade, a filter, a new size, a TileJSON and a custom layer, and toBlob() has it too (#6095)`, Object.values(early).every(n => n < 60), JSON.stringify(early));
+    // #6155: with a worker, a frame from before a jump can reach the page after the jump. `loaded()` was true in its `render`, and the canvas had the old picture. (The listener makes
+    // the engine draw such a frame.) The labels can still fade in the first picture of the jump, so it must only be nearer to the picture at rest than to the old one.
+    if (mode === 'worker') {
+        const jumps = await page.evaluate(async renderer => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), W = 300, H = 220, wait = ms => new Promise(r => setTimeout(r, ms));
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: `position:fixed;left:0;top:0;width:${W}px;height:${H}px;z-index:60`}));
+            const g = Object.assign(document.createElement('canvas'), {width: W, height: H}).getContext('2d', {willReadFrequently: true}), out = [];
+            const points = lng => Array.from({length: 8}, (_, i) => ({type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: [lng - 6 + i % 4 * 4, 42 + (i >> 2) * 4]}}));
+            const map = new mod.Map({container: el, renderer, center: [10, 45], zoom: 4, attributionControl: false, style: {version: 8, sources: {
+                land: {type: 'geojson', data: {type: 'Polygon', coordinates: [[[-60, 0], [60, 0], [60, 70], [-60, 70], [-60, 0]]]}},
+                dots: {type: 'geojson', data: {type: 'FeatureCollection', features: [...points(10), ...points(60)]}},
+            }, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, {id: 'land', type: 'fill', source: 'land', paint: {'fill-color': '#ccf'}}, {id: 'dots', type: 'symbol', source: 'dots', layout: {'icon-image': 'dot'}}]}});
+            map.once('style.load', () => map.addImage('dot', {width: 24, height: 24, data: new Uint8Array(24 * 24 * 4).map((_, i) => i % 4 === 0 || i % 4 === 3 ? 255 : 0)}));
+            const rest = () => Promise.race([new Promise(r => map.once('idle', r)), wait(8000)]);
+            const read = () => { g.clearRect(0, 0, W, H); g.drawImage(map.getCanvas(), 0, 0, W, H); return new Uint8ClampedArray(g.getImageData(0, 0, W, H).data); };
+            const apart = (a, b) => { let n = 0; for (let i = 0; i < a.length; i += 4) if ([0, 1, 2].some(k => Math.abs(a[i + k] - b[i + k]) > 24)) n++; return n; };
+            await rest();
+            for (let i = 0; i < 10; i++) {
+                map.jumpTo({center: [10, 45], zoom: 2, pitch: 50}); await rest();
+                map.jumpTo({zoom: 4, pitch: 0}); await rest(); await wait(300);
+                const old = read();
+                const first = new Promise(r => { const listen = () => { if (map.loaded()) { map.off('render', listen); r(read()); } }; map.on('render', listen); });
+                map.fitBounds([[50, 38], [70, 52]], {duration: 0});
+                const seen = await Promise.race([first, wait(8000)]);
+                await wait(500);
+                const end = read();
+                out.push(seen ? [apart(seen, end), apart(seen, old), apart(old, end)] : 'no render');
+            }
+            map.remove(); el.remove();
+            return out;
+        }, mode);
+        check(`[${mode}] maplibre-compat: the first render with loaded() true after a jump that needs no new tile has the picture of the jump, 10 times (#6155)`, jumps.every(([end, old, all]) => all > 1000 && end < old), JSON.stringify(jumps));
+    }
 }
