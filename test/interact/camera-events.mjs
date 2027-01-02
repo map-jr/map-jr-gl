@@ -4,7 +4,7 @@
 import {browser, origin, check, skip, noCDP, settle} from './setup.mjs';
 import {browserName} from '../launch.mjs';
 
-export default async function cameraEvents({page, mode}) {
+export default async function cameraEvents({page, mode, workerCan}) {
     {
         // A listener that calls stop() during a gesture ends it: each start event has its end event, and one `moveend` comes after the listeners. The events
         // are those of MapLibre GL JS (ran next to it in Chromium; #5922). This includes the wheel (#5887).
@@ -44,8 +44,8 @@ export default async function cameraEvents({page, mode}) {
                 (gesture === 'wheel' ? r.log.startsWith(want) && !/zoomstart(?!.*zoomend)/.test(r.log) : r.log === want) && !r.moving && !r.zooming, JSON.stringify(r));
         }
         // stop() and easeTo() during an ease, outside a gesture: the zoom that follows starts no rotate or pitch, and the map does not step back. The page is
-        // busy before the call, so the worker is some frames ahead of it. Repeated until it was (#6081).
-        const ahead = await page.evaluate(async renderer => {
+        // busy before the call, so the worker is some frames ahead of it. Repeated until it was (#6081), where the browser draws in a worker.
+        const ahead = await page.evaluate(async ([renderer, inWorker]) => {
             const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), tries = [];
             for (let n = 0; n < 8 && !(tries.at(-1)?.on > 0); n++) {
                 const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:400px;z-index:99'}));
@@ -60,12 +60,12 @@ export default async function cameraEvents({page, mode}) {
                 await new Promise(r => m.once('idle', r));
                 tries.push({log: log.join(' '), on: m.getBearing() - at});
                 m.remove(); el.remove();
-                if (renderer === 'main') break;
+                if (!inWorker) break;
             }
             return tries;
-        }, mode);
+        }, [mode, mode === 'worker' && workerCan]);
         check(`[${mode}] maplibre-compat: stop() and easeTo({zoom}) during a turn by easeTo() fires the events of a zoom, and the map does not step back (#6081)`,
-            ahead.every(t => t.log === 'rotateend pitchend moveend movestart zoomstart zoomend moveend') && (mode === 'main' || ahead.at(-1).on > 0), JSON.stringify(ahead));
+            ahead.every(t => t.log === 'rotateend pitchend moveend movestart zoomstart zoomend moveend') && (mode === 'main' || !workerCan || ahead.at(-1).on > 0), JSON.stringify(ahead));
         // remove() after stop() in a listener of a wheel zoom does not lose the `moveend`, as in MapLibre GL JS (#5887).
         const removed = lib => page.evaluate(async ([lib, renderer]) => {
             const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
