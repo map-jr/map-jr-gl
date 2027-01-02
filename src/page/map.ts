@@ -3504,8 +3504,12 @@ export class Map {
         /** The `contextmenu` that came while a mouse button is down: it fires after `mouseup`, as in MapLibre GL JS (#6043). Chromium sends it at the
          * press on Linux and macOS, and after the release on Windows. `noMenu`: the press has become a gesture, which opens no menu. */
         let menu: MouseEvent | undefined, noMenu = false;
-        /** The buttons of the mouse that are down (as `buttons` of an event), and the one that began the gesture. */
+        /** The buttons of the mouse that went down on the map and are still down (as `buttons` of an event), and the one that began the gesture. */
         let buttons = 0, first = 0;
+        /** The flag in `buttons` of each `button`. */
+        const flags = [1, 4, 2, 8, 16];
+        /** A listener had taken the press of the left button when another one began a gesture: the left one moves nothing after that gesture either. */
+        let leftTaken = false;
         /** One of several buttons has lifted. Chromium then ends the capture of the pointer, sometimes twice, and the canvas captures it again. */
         let recapture = false;
         /** True after the first finger of a pinch has lifted, until the last one has. */
@@ -3611,7 +3615,7 @@ export class Map {
         };
         // (In the next frame: `disable()` can run in a listener of the move that starts the drag.)
         this.dragPan.off = () => { if (panOff || !pointers.size) return; panOff = {at: {...pointers.values().next().value!}}; requestAnimationFrame(endPan); };
-        // `dragRotate` was off at the press, or `disable()` ran during the drag: no drag turns the map until the next press, as in MapLibre GL JS (#5321).
+        // `dragRotate.disable()` ran during the drag: no drag turns the map until the next press, as in MapLibre GL JS (#5321).
         let turnOff = false;
         this.dragRotate.off = () => { turnOff = true; if (rotating) requestAnimationFrame(endTurn); };
         /** Ends a rotate drag with no inertia. One that the engine still turns ends at its next report. A press that has turned nothing ends nothing (#6061). (An animation that began after `disable()` goes on.) */
@@ -3694,12 +3698,12 @@ export class Map {
             if (e.pointerType === 'touch') fingers.add(e.pointerId);
             afterPinch = false;
             suppressClick = pointers.size > 1;
-            buttons = e.buttons || [1, 4, 2][e.button]; first = e.button; recapture = false;
+            buttons = buttons & e.buttons | flags[e.button]; first = e.button; recapture = false;
             menu = undefined; noMenu = false;
             if (pointers.size === 1) { touches = {two: false, t: now}; pressAt = p; strayed = false; panOff = null; }
             else touches.two = true;
-            rotating = e.button === 2 || (!e.button && e.ctrlKey && this.dragRotate.isEnabled()); // as in MapLibre GL JS, Ctrl + drag pans when rotation is off
-            turnOff = !this.dragRotate.isEnabled();
+            rotating = this.dragRotate.isEnabled() && (e.button === 2 || !e.button && e.ctrlKey); // as in MapLibre GL JS, Ctrl + drag pans when rotation is off
+            turnOff = false;
             ctrlRight = e.button === 2 && e.ctrlKey; // MapLibre GL JS: the rotate handler skips this drag, so it only tilts (#3882), or rolls and tilts with `rollEnabled`
             rolls = this.rollEnabled && ctrlRight; // MapLibre GL JS `rollEnabled`: Ctrl and the right button roll (and tilt) the map
             moved = pressed = 0; pinch = null; this.held = null; this.turned = 0;
@@ -3751,18 +3755,22 @@ export class Map {
          * Another button of the mouse goes down or up while one is down: the browser sends a `pointermove` for it (#6134). As in MapLibre GL JS, a gesture goes on until
          * its own button lifts (#6075), and the left button clicks when no other one went up since its press (#6103, #6132).
          */
-        const otherButton = (e: PointerEvent) => {
+        const otherButton = (e: PointerEvent, flag: number) => {
+            // (As in MapLibre GL JS, `stop()` in a listener of the other button does not end the gesture.)
+            const during = <T>(f: () => T) => { this.startsDrag = this.byGesture(); try { return f(); } finally { this.startsDrag = false; } };
             const p = pos(e);
-            if (e.buttons > buttons) {
+            if (e.buttons & flag) {
                 // (The canvas has captured the pointer: a press on a control, a popup or the page beside the map is not one of the map.)
                 const at = (el.getRootNode() as Document).elementFromPoint(e.clientX, e.clientY), quiet = noMenu && buttons & 1, was = suppressClick;
-                if (at !== el && !onMarker(at)) return;
-                if (e.button === 1 || !inert && (this.dragging || rotating || box)) {
-                    buttons = e.buttons;
+                if (at !== el && !onMarker(at)) { noMenu ||= e.button === 2; return; }
+                // (A button that moves nothing leaves the gesture of another one as it is.)
+                if (e.button && (e.button !== 2 || !this.dragRotate.isEnabled()) || !inert && (this.dragging || rotating || box)) {
+                    buttons |= flag;
                     pressAt = p;
+                    leftTaken &&= e.button > 0;
                     noMenu ||= !e.button;
-                    if (pointerEvent('start', e)) inert = true;
-                } else { inert = false; down(e, false); noMenu ||= !!quiet; }
+                    if (during(() => pointerEvent('start', e))) inert = true;
+                } else { leftTaken = inert && !!(buttons & 1); inert = false; down(e, false); noMenu ||= !!quiet; }
                 suppressClick = was && e.button > 0;
                 return;
             }
@@ -3772,9 +3780,9 @@ export class Map {
                 up(e);
                 // (The pointer stays. After a turn, the left button that is still down moves nothing.)
                 pointers.set(e.pointerId, p);
-                inert = rotating && this.turned > 0; rotating = false; moved = pressed = 0;
+                inert = leftTaken || rotating && this.turned > 0; rotating = false; moved = pressed = 0;
             } else {
-                release(e, true);
+                during(() => release(e, true));
                 if (!e.button && !suppressClick && Math.hypot(p.x - pressAt.x, p.y - pressAt.y) < 3) mouseEvent('click', e);
             }
             suppressClick = true;
@@ -3785,9 +3793,10 @@ export class Map {
             // A mouse button released where we could not see it (outside the window, over a native dialog) leaves a
             // pointer we still think is down. No buttons pressed means the drag is over.
             if (e.pointerType === 'mouse' && pointers.has(e.pointerId)) {
+                // (The flag of the button that has changed. A synthetic move can have the button 0 and any `buttons`: one that lacks a button of the map is no press.)
+                const change = (buttons ^ e.buttons) & flags[e.button], press = !!(change & e.buttons);
                 if (!e.buttons) up(e);
-                // (A synthetic move can have the button 0: a button has changed only when `buttons` has too.)
-                else if (e.button >= 0 && e.buttons !== buttons) return holding ? later(e, () => move(e), e.buttons > buttons) : otherButton(e);
+                else if (press ? !(buttons & ~e.buttons) : change) return holding ? later(e, () => move(e), press) : otherButton(e, change);
             }
             const p = pos(e), prev = pointers.get(e.pointerId);
             if (!prev) {
@@ -3927,7 +3936,7 @@ export class Map {
                     pinchFrame ||= requestAnimationFrame(() => { pinchFrame = 0; list.push({t: performance.now(), x: pinchZ, y: pinchB}); });
                 }
             } else if (rotating) { if (turnOff || !(dx || dy) || !strayed && e.pointerType !== 'touch') return; if (!this.turned) { stopAtPress(); aim = {b: this.tr.bearing, p: this.tr.pitch}; } endStopped(); if (!this.removed) { const from = this.dragRotate.active ? prev : pressAt, dy = p.y - from.y; this.dragRotate.active = noMenu = true; const b = ctrlRight ? 0 : turn(from, p), t = performance.now(); aim = {b: aim.b + b, p: Math.max(this.tr.minPitch, Math.min(this.tr.maxPitch, aim.p - dy * 0.5))}; addTurnSample(samples, {t, x: aim.b, y: aim.p}); postTurn({type: 'rotate', delta: b, pitch: -dy * 0.5, ...rolls && {roll: (p.x - from.x) * (p.y < this.tr.cy ? -.3 : .3)}}); } } // right- or ctrl-drag: turn and tilt (of a mouse from 3 px, where the first step has the whole way from the press, as in MapLibre GL JS, #6042). Another button sends a move of no length: the engine reports no camera for it, and the turn would not end (#6083)
-            else if (moved > 3 && pointers.size === 1 && (e.pointerType !== 'mouse' || buttons & 1 && (dx || dy)) && !panOff && this.dragPan.isEnabled() && !(e.pointerType === 'touch' && this.gated && (solo(e), true))) {
+            else if (moved > 3 && pointers.size === 1 && (e.pointerType !== 'mouse' || buttons & e.buttons & 1 && (dx || dy)) && !panOff && this.dragPan.isEnabled() && !(e.pointerType === 'touch' && this.gated && (solo(e), true))) {
                 const pan = () => {
                     if (!this.dragging) startDrag(e);
                     this.dragging = this.dragged = this.dragPan.active = noMenu = true;
