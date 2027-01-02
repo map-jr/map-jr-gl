@@ -491,7 +491,7 @@ export default async function cameraEvents({page, mode, workerCan}) {
             for (const lib of ['ours', 'ml', 'main API']) stops[lib] = await secondButton(lib, 'L+ 250,200 pause M+ M- pause L-', false, true);
             check(`[${mode}] a drag ends when a listener prevents the press of a second button (#6134)`, Object.values(stops).every(log => log.split('dragend').length === 2 && log.split('moveend').length === 2 && log.includes('mousedown1')), JSON.stringify(stops));
             // (A second button and the state of the first one, found in the review of #6162. `cover` is an element over the map from 300,100 to 330,130. `prevent` and `stop` name events whose listener calls
-            // `preventDefault()` or `stop()`. Each synthetic step is the type of an event and its `button` and `buttons`.)
+            // `preventDefault()` or `stop()`. Each synthetic step is the type of an event, its `button` and `buttons`, its place and its `pointerType`.)
             const withState = async (lib, steps, {cover, prevent, stop, turnOff}) => {
                 await open(lib, false); await page.mouse.move(200, 200);
                 await page.evaluate(([cover, prevent, stop, turnOff]) => {
@@ -510,9 +510,9 @@ export default async function cameraEvents({page, mode, workerCan}) {
                     if (s === 'pause') await page.waitForTimeout(300);
                     else if (s === 'moveend') await logged(s);
                     else if (buttonNames[s[0]]) await page.mouse[s[1] === '+' ? 'down' : 'up']({button: buttonNames[s[0]]});
-                    else if (s.startsWith('pointer')) await page.evaluate(([type, button, buttons, x]) => {
+                    else if (s.startsWith('pointer')) await page.evaluate(([type, button, buttons, x, pointerType = 'mouse']) => {
                         const c = [...document.querySelectorAll('canvas')].at(-1);
-                        c.dispatchEvent(new PointerEvent(type, {bubbles: true, cancelable: true, pointerId: 1, pointerType: 'mouse', isPrimary: true, button: +button, buttons: +buttons, clientX: +x, clientY: 200}));
+                        c.dispatchEvent(new PointerEvent(type, {bubbles: true, cancelable: true, pointerId: 1, pointerType, isPrimary: true, button: +button, buttons: +buttons, clientX: +x, clientY: 200}));
                     }, s.split(':'));
                     else await page.mouse.move(...s.split(',').map(Number), {steps: 4});
                 }
@@ -533,6 +533,7 @@ export default async function cameraEvents({page, mode, workerCan}) {
                 ...['mousedown2', 'mouseup2'].map(stop => [`stop() in the ${stop.slice(0, -1)} of the right button does not end the drag of the left one`, 'L+ 250,220 pause R+ R- 280,220 pause L-', {stop},
                     'mousedown0 movestart dragstart mousedown2 mouseup2 mouseup0 dragend moveend']),
                 ['a synthetic right drag whose moves name the left button turns the map', 'pointerdown:2:0:200 pointermove:0:1:230 pointermove:0:1:260 pause pointerup:2:0:260', {}, 'mousedown2 movestart rotatestart mouseup2 rotateend moveend', null],
+                ['a pen with its second button moves nothing while dragRotate is off', 'pointerdown:2:2:200:pen pointermove:-1:2:230:pen pointermove:-1:2:260:pen pause pointerup:2:0:260:pen', {turnOff: true}, 'mousedown2 mouseup2', null],
             ]) {
                 const r = {};
                 for (const lib of ['ours', 'main API', ...ml ? ['ml'] : []]) r[lib] = await withState(lib, steps, options);
