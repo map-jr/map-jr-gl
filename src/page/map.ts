@@ -1448,8 +1448,9 @@ export class Map {
                 go(); if (!done) { requestAnimationFrame(frame); setTimeout(timer, 100); }
                 return;
             }
-            // (The only frame of a new size was reported before the canvas had that size: one more frame has both, for a page that waits in `render`.)
-            if (this.unsized) { this.unsized = false; this.post({type: 'repaint'}); return; }
+            // (The only frame of a new size was reported before the canvas had that size: one more frame has both, for a page that waits in `render`.
+            // It comes once the size rests, and not between the steps of a page that changes the size in each frame, #4173.)
+            if (this.unsized) { const at = this.seq; setTimeout(() => { if (at === this.seq && !this.removed) { this.unsized = false; this.post({type: 'repaint'}); } }, 50); return; }
             this.tilesLoaded = this._shows = true; this.unread = false; this.dataSeq = 0; if (!part) this.lastIdle = e; this.jumpEnd();
             const before = this.seq;
             // The data of each source is complete now. As in MapLibre, `sourcedata` and `data` tell listeners so, and
