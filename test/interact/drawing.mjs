@@ -395,9 +395,9 @@ export default async function drawing({page, mode}) {
     // center is the centroid of its magenta (a pixel between magenta and white counts by its share of magenta), and on
     // whole pixels that centroid is on the middle of a device pixel. Three layers are checked: icons that the GPU places
     // (`icon-allow-overlap` and `icon-ignore-placement`), icons that are placed among the labels, and the same image in
-    // text (`format` with `image`), which sits a few pixels off its point, so that its offset is the mean of its offsets
-    // in the frames of the move. Without the fix nearly every frame is more than 0.25 px off (about 0.75 px at worst),
-    // and with it none was. Each frame is measured against the camera of its own `render` only. The worker posts each
+    // text (`format` with `image`), which sits a few pixels off its point, so that it is judged by how far that offset
+    // moves over the frames of the move. Without the fix nearly every frame is more than 0.25 px off (about 0.75 px at
+    // worst), and with it none was. Each frame is measured against the camera of its own `render` only. The worker posts each
     // `frame` in the task after its drawing in every browser, so a frame does not match the camera of the `render` before
     // (in WebKit a read of the canvas in a handler of `render` got the frame before, and those icons were up to 4.3 px
     // off; #4192, #4519). A few frames may still be over on a loaded machine.
@@ -446,29 +446,29 @@ export default async function drawing({page, mode}) {
             m.easeTo({zoom: 15.2, bearing: 40, duration: 1000});
             await new Promise(r => { m.once('moveend', r); setTimeout(r, 5000); });
             m.off('render', on);
-            // (The mean offset of each image in text is taken over the frames, by the index of the image. An image without a
-            // mean fails the check with a text of its own, and is not compared with 0; #5798.)
-            const means = feats.map((f, n) => {
-                if (kind !== 'text') return [0, 0];
-                const all = seen.flat().filter(i => i.n === n).map(i => i.d);
-                return all.length ? [0, 1].map(k => all.reduce((a, d) => a + d[k], 0) / all.length) : null;
-            });
-            const missing = means.flatMap((v, n) => v?.every(Number.isFinite) ? [] : [n]);
-            const offs = seen.map(frame => Math.max(0, ...frame.filter(i => !missing.includes(i.n)).map(i => Math.hypot(i.d[0] - means[i.n][0], i.d[1] - means[i.n][1])))), frames = offs.length, over = offs.filter(v => v > 0.25).length, worst = Math.max(0, ...offs);
+            // (An image in text is judged by how far its offset moved over the frames, the diagonal of the box of its offsets,
+            // and not by its distance from a mean: WebKit on Linux gave distances of 2.445 px where the means and a box of at
+            // most 0.11 px were right, which is what the subtraction gives with means of 0 (#5798). Two offsets in a box of at
+            // most 0.25 px are at most 0.25 px apart, and so is each from their mean. Only an image whose box is larger has
+            // frames that are over: those where it is more than 0.25 px from its median, the middle value of x and of y, so
+            // that a few late frames do not fail the check. An image without a finite box fails it with a text of its own.)
+            const offsets = feats.map((f, n) => seen.flat().filter(i => i.n === n).map(i => i.d));
+            const ranges = offsets.map(all => all.length ? Math.hypot(...[0, 1].map(k => Math.max(...all.map(d => d[k])) - Math.min(...all.map(d => d[k])))) : NaN);
+            const missing = kind === 'text' ? ranges.flatMap((v, n) => Number.isFinite(v) ? [] : [n]) : [];
+            const medians = offsets.map((all, n) => kind === 'text' && ranges[n] > 0.25 ? [0, 1].map(k => all.map(d => d[k]).sort((a, b) => a - b)[all.length >> 1]) : null);
+            const off = i => kind !== 'text' ? Math.hypot(...i.d) : medians[i.n] ? Math.hypot(i.d[0] - medians[i.n][0], i.d[1] - medians[i.n][1]) : 0;
+            const offs = seen.map(frame => Math.max(0, ...frame.map(off))), frames = offs.length, over = offs.filter(v => v > 0.25).length, worst = Math.max(0, ...offs);
             await new Promise(r => { m.once('idle', r); setTimeout(r, 15000); });
             await new Promise(r => { m.once('render', r); m.triggerRepaint(); setTimeout(r, 2000); });
             const still = read().filter(Boolean), half = v => Math.abs(v - Math.floor(v) - 0.5);
             out[kind] = {frames, over, worst: +worst.toFixed(3), icons: still.length, restOff: +Math.max(...still.map(i => Math.max(half(i.cx), half(i.cy)))).toFixed(3)};
-            // (What a failure needs to show whether an image moved or its mean is wrong: the means, how far the offset of
-            // each image moved over the frames, which does not depend on a mean, and the offsets of image 13, which is the
-            // farthest from its point, in each frame.)
-            const range = n => {
-                const all = seen.flat().filter(i => i.n === n).map(i => i.d);
-                return all.length ? +Math.hypot(...[0, 1].map(k => Math.max(...all.map(d => d[k])) - Math.min(...all.map(d => d[k])))).toFixed(2) : null;
-            };
+            if (kind === 'text') out[kind].moved = +Math.max(0, ...ranges.filter(Number.isFinite)).toFixed(3);
+            // (What a failure needs to show which image moved: how far the offset of each image moved over the frames, the
+            // medians of those that moved more than 0.25 px, and the offsets of image 13, which is the farthest from its point,
+            // in each frame.)
             const pair = d => d && d.map(v => +v.toFixed(2));
-            if (missing.length) out[kind].error = `no mean offset for the images ${missing.join(', ')}: they were found in no frame of the move, or their mean is not a number`;
-            if (kind === 'text' && (missing.length || over > frames / 10)) Object.assign(out[kind], {means: means.map(pair), ranges: feats.map((f, n) => range(n)), image13: seen.map(frame => pair(frame.find(i => i.n === 13)?.d ?? null))});
+            if (missing.length) out[kind].error = `no offset for the images ${missing.join(', ')}: they were found in no frame of the move, or their offset is not a number`;
+            if (kind === 'text' && (missing.length || over > frames / 10)) Object.assign(out[kind], {medians: medians.map(pair), ranges: ranges.map(v => Number.isFinite(v) ? +v.toFixed(2) : null), image13: seen.map(frame => pair(frame.find(i => i.n === 13)?.d ?? null))});
             m.remove(); el.remove();
         }
         return out;
