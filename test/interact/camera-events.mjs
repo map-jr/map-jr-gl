@@ -244,36 +244,46 @@ export default async function cameraEvents({page, mode, workerCan}) {
         // `contextmenu` comes once, after `mouseup`, and not for a press that turned the map or that a listener took, as in MapLibre GL JS (ran next to
         // it in Chromium; #6043). The browser sends the DOM event at the press on Linux and macOS, and after the release on Windows. The key for the
         // menu (no button, no pointer) and a long press on a touch screen fire it at once. The layer `f` covers the map.
+        // Each event counts for the case that sent its DOM event, also when it comes late (#6148): the compat entry can wait
+        // up to 1.1 s for the features before `contextmenu` (#5059).
         for (const entry of ['compat', 'main API']) {
-            const r = await page.evaluate(async ([entry, renderer]) => {
+            const at = x => `contextmenu@${x}` + (entry === 'compat' ? ' layer1' : ''), want = {click: 'mouseup ' + at(200), 'click on Windows': 'mouseup ' + at(200), '2 px': 'mouseup ' + at(200), '2 px on Windows': 'mouseup ' + at(202),
+                turn: 'mouseup', 'turn on Windows': 'mouseup', 'key after a turn': at(150), 'click after a turn': 'mouseup ' + at(200), taken: 'mouseup', 'taken on Windows': 'mouseup', 'long press': at(200), prevented: true};
+            const r = await page.evaluate(async ([entry, renderer, want]) => {
                 const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:400px;z-index:99'}));
-                const world = {type: 'Polygon', coordinates: [[[-90, -60], [90, -60], [90, 60], [-90, 60], [-90, -60]]]}, log = [], out = {}, wait = ms => new Promise(r => setTimeout(r, ms));
+                const world = {type: 'Polygon', coordinates: [[[-90, -60], [90, -60], [90, 60], [-90, 60], [-90, -60]]]}, logs = {}, out = {}, wait = ms => new Promise(r => setTimeout(r, ms));
+                let name;
+                const log = (e, text) => (logs[e.originalEvent?.case ?? 'an event that no case sent'] ??= []).push(text);
                 const style = {version: 8, sources: {f: {type: 'geojson', data: {type: 'Feature', properties: {}, geometry: world}}}, layers: [{id: 'f', type: 'fill', source: 'f'}]}, compat = entry === 'compat';
                 let m, block = false;
-                if (compat) { m = new (await import('/dist/map-jr-gl-maplibre-compat.js')).Map({container: el, renderer, center: [0, 0], zoom: 3, attributionControl: false, style}); m.on('contextmenu', 'f', e => log.push('layer' + e.features.length)); }
+                if (compat) { m = new (await import('/dist/map-jr-gl-maplibre-compat.js')).Map({container: el, renderer, center: [0, 0], zoom: 3, attributionControl: false, style}); m.on('contextmenu', 'f', e => log(e, 'layer' + e.features.length)); }
                 else m = (await import('/dist/map-jr-gl.js')).createMap(el, {style, renderer, attribution: false, initialView: {center: [0, 0], zoom: 3}});
                 const on = (t, f) => compat ? m.on(t, f) : m.listen(t, f);
                 await m.once('idle');
-                for (const t of ['mouseup', 'contextmenu']) on(t, e => log.push(t + (t === 'contextmenu' ? '@' + Math.round(e.point.x) : '')));
+                for (const t of ['mouseup', 'contextmenu']) on(t, e => log(e, t + (t === 'contextmenu' ? '@' + Math.round(e.point.x) : '')));
                 on('mousedown', e => { if (block) e.preventDefault(); });
                 const c = el.querySelector('canvas'), prevented = [];
-                const send = (type, x, button, more) => c.dispatchEvent(new PointerEvent(type, {bubbles: true, cancelable: true, clientX: x, clientY: 250, button, buttons: type === 'pointerup' ? 0 : 2, pointerId: 1, pointerType: 'mouse', isPrimary: true, ...more}));
+                const send = (type, x, button, more) => c.dispatchEvent(Object.assign(new PointerEvent(type, {bubbles: true, cancelable: true, clientX: x, clientY: 250, button, buttons: type === 'pointerup' ? 0 : 2, pointerId: 1, pointerType: 'mouse', isPrimary: true, ...more}), {case: name}));
                 const menu = (x, button = 2, more) => prevented.push(!send('contextmenu', x, button, more));
                 const click = (late, to = 200) => { send('pointerdown', 200, 2); if (!late) menu(200); if (to !== 200) send('pointermove', to, -1); send('pointerup', to, 2); if (late) menu(to); };
-                const done = async name => { await wait(500); out[name] = log.join(' '); log.length = 0; };
-                click(false); await done('click'); click(true); await done('click on Windows');
-                click(false, 202); await done('2 px'); click(true, 202); await done('2 px on Windows');
-                click(false, 240); await done('turn'); click(true, 240); await done('turn on Windows');
-                menu(150, -1); await done('key after a turn');
-                click(true); await done('click after a turn');
-                block = true; click(false); await done('taken'); click(true); await done('taken on Windows'); block = false;
-                const touch = {pointerType: 'touch', pointerId: 2}; send('pointerdown', 200, 0, touch); menu(200, 0, touch); await wait(100); out['long press'] = log.join(' '); send('pointerup', 200, 0, touch); await wait(500);
+                // (A case waits until it has as many entries as it expects, for 5 s at most, and then for more that should not come.)
+                const arrived = async () => { for (const end = performance.now() + 5000; (logs[name]?.length ?? 0) < want[name].split(' ').length && performance.now() < end;) await wait(20); };
+                const run = async (n, act) => { name = n; out[n] = ''; act(); await arrived(); await wait(500); };
+                await run('click', () => click(false)); await run('click on Windows', () => click(true));
+                await run('2 px', () => click(false, 202)); await run('2 px on Windows', () => click(true, 202));
+                await run('turn', () => click(false, 240)); await run('turn on Windows', () => click(true, 240));
+                await run('key after a turn', () => menu(150, -1));
+                await run('click after a turn', () => click(true));
+                block = true; await run('taken', () => click(false)); await run('taken on Windows', () => click(true)); block = false;
+                // (The long press counts only what came before the finger lifted.)
+                const touch = {pointerType: 'touch', pointerId: 2}; name = 'long press'; out[name] = ''; send('pointerdown', 200, 0, touch); menu(200, 0, touch); await arrived();
+                const held = (logs[name] ?? []).join(' '); send('pointerup', 200, 0, touch); await wait(500);
+                for (const n of new Set([...Object.keys(out), ...Object.keys(logs)])) out[n] = logs[n]?.join(' ') ?? '';
+                out['long press'] = held;
                 out.prevented = prevented.length === 11 && prevented.every(Boolean);
                 if (compat) m.remove(); else m.destroy(); el.remove();
                 return out;
-            }, [entry, mode]).catch(e => ({error: String(e)}));
-            const at = x => `contextmenu@${x}` + (entry === 'compat' ? ' layer1' : ''), want = {click: 'mouseup ' + at(200), 'click on Windows': 'mouseup ' + at(200), '2 px': 'mouseup ' + at(200), '2 px on Windows': 'mouseup ' + at(202),
-                turn: 'mouseup', 'turn on Windows': 'mouseup', 'key after a turn': at(150), 'click after a turn': 'mouseup ' + at(200), taken: 'mouseup', 'taken on Windows': 'mouseup', 'long press': at(200), prevented: true};
+            }, [entry, mode, want]).catch(e => ({error: String(e)}));
             check(`[${mode}] ${entry}: contextmenu comes once after mouseup, and not for a press that turns the map (#6043)`, JSON.stringify(r) === JSON.stringify(want), JSON.stringify(r));
         }
         // A drag on the globe changes the zoom with the latitude, so that the globe keeps its size. As in MapLibre GL JS, the compat entry fires only the
