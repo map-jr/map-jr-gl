@@ -406,7 +406,7 @@ export class Map extends CoreMap {
      * to this thread and for its file, the map is not idle. Starting the layers sends a numbered command, so the next
      * `idle` follows a frame that drew them (#2134).
      */
-    protected override holdIdle(e: EngineEvent) { if (this.wheelRest) this.idleHeld = e; return !!this.wheelRest || this.customStarting; }
+    protected override holdIdle(e: EngineEvent) { const wheel = e.type === 'idle' && !!this.wheelRest; if (wheel) this.idleHeld = e; return wheel || this.customStarting; }
     /** A glyph file that did not load is a warning, as in MapLibre GL JS, and not an `error` (the owner's decision on #2951). */
     protected override glyphsFailed(error: Error) { console.warn(error.message); }
     private customStarting = false;

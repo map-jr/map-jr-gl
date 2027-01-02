@@ -1089,4 +1089,119 @@ export default async function events({page, mode, workerCan}) {
     // (A frame of the worker can reach a busy page late, so the worker has no number here.)
     check(`[${mode}] a paint value without a transition and a feature state that change in each animation frame are drawn in each frame, and the map rests afterwards (#4173)`,
         (mode !== 'main' || drawn.paint >= 54 && drawn.state >= 54) && drawn.sizes.every(n => n <= 32) && drawn.idles.every(Boolean) && drawn.rest === 0, JSON.stringify(drawn));
+
+    // #6095: as in MapLibre GL JS, `loaded()` is true in the last `render` after a change, before `idle`: a page that waits for it in a `render` listener goes on. The listener removes itself in that event.
+    const seen = await page.evaluate(async renderer => {
+        const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), frame = () => new Promise(r => requestAnimationFrame(r));
+        const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px'}));
+        const canvas = Object.assign(document.createElement('canvas'), {width: 256, height: 256}), scheme = 'late' + renderer;
+        canvas.getContext('2d').fillRect(0, 0, 256, 256);
+        const png = await (await new Promise(r => canvas.toBlob(r))).arrayBuffer();
+        let delay = 0, missing = 0;
+        mod.addProtocol(scheme, async () => { missing++; await new Promise(r => setTimeout(r, delay)); missing--; return {data: png.slice(0)}; });
+        const raster = {type: 'raster', tiles: [scheme + '://{z}/{x}/{y}'], tileSize: 256};
+        const map = new mod.Map({container: el, renderer, center: [10, 45], zoom: 4, fadeDuration: 0, style: {version: 8, sources: {line: {type: 'geojson', data: {type: 'LineString', coordinates: [[9, 44], [11, 46]]}}, tiles: raster}, layers: [{id: 'tiles', type: 'raster', source: 'tiles'}, {id: 'line', type: 'line', source: 'line'}]}});
+        await new Promise(r => map.once('idle', r));
+        // (What came first: a `render` with loaded() = true, or `idle`. Then whether `idle` still comes.)
+        const first = async act => {
+            let idle = false, off;
+            const rest = new Promise(r => map.once('idle', () => { idle = true; r(true); }));
+            const got = new Promise(r => { map.on('render', off = () => { if (map.loaded()) { map.off('render', off); r({idle, missing}); } }); });
+            const late = ms => new Promise(r => setTimeout(r, ms, null));
+            act();
+            const r = await Promise.race([got, rest.then(() => late(300))]), rested = await Promise.race([rest, late(5000)]);
+            map.off('render', off);
+            return !r ? 'no render' : r.idle ? 'after idle' : r.missing ? r.missing + ' tiles missing' : rested ? 'ok' : 'no idle';
+        };
+        const out = {};
+        for (let i = 1; i < 4; i++) for (const [name, act] of Object.entries({
+            repaint: () => map.triggerRepaint(),
+            resize: () => { el.style.width = 300 + i + 'px'; map.resize(); },
+            paint: () => map.setPaintProperty('line', 'line-width', i + 1),
+            data: () => map.getSource('line').setData({type: 'LineString', coordinates: [[9, 44], [11, 46 + i / 10]]}),
+            paintAndData: () => { map.setPaintProperty('line', 'line-width', i + 2); map.getSource('line').setData({type: 'LineString', coordinates: [[9, 44], [11, 45 + i / 10]]}); },
+            ease: () => map.easeTo({center: [10 + i / 10, 45], duration: 50}),
+            jump: () => map.jumpTo({center: [10 + i * 30, 45]}),
+            lateTiles: () => { delay = 300; map.addSource('late' + i, raster); map.addLayer({id: 'late' + i, type: 'raster', source: 'late' + i}); }
+        })) { const r = await first(act); delay = 0; if (r !== 'ok') (out[name] ??= []).push(r); }
+        let renders = 0, loaded = 0;
+        map.on('render', () => { renders++; if (map.loaded()) loaded++; });
+        for (let i = 0; i < 60; i++) { map.triggerRepaint(); await frame(); }
+        map.remove(); el.remove(); mod.removeProtocol(scheme);
+        return {wrong: out, renders, loaded};
+    }, mode);
+    check(`[${mode}] maplibre-compat: loaded() is true in a render event before idle after a repaint, a resize, a paint value, new data, an ease and a jump, and not while a tile is missing (#6095)`, !Object.keys(seen.wrong).length, JSON.stringify(seen));
+    check(`[${mode}] maplibre-compat: loaded() stays true while the page calls triggerRepaint() in each frame (#6095)`, seen.renders > 5 && seen.loaded >= 0.9 * seen.renders, JSON.stringify(seen));
+
+    // #6095: the picture of the first `render` with `loaded()` true is the one at rest. Each case changes the map, reads the canvas in that event and again when the map
+    // rests, and counts the pixels that differ. `toBlob()` is compared in the same way. The custom layers come last:
+    // they move a map of the worker to the main renderer. (A canvas source: see lines-patterns.mjs, as its code must not load before the check of the video there.)
+    const early = await page.evaluate(async renderer => {
+        const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), W = 300, H = 220, wait = ms => new Promise(r => setTimeout(r, ms));
+        const plain = (color, size) => { const c = Object.assign(document.createElement('canvas'), {width: size, height: size}), g = c.getContext('2d'); g.fillStyle = color; g.fillRect(0, 0, size, size); return c; };
+        const g = Object.assign(document.createElement('canvas'), {width: W, height: H}).getContext('2d', {willReadFrequently: true}), out = {};
+        let map, el;
+        const read = () => { g.clearRect(0, 0, W, H); g.drawImage(map.getCanvas(), 0, 0, W, H); return new Uint8ClampedArray(g.getImageData(0, 0, W, H).data); };
+        const rest = () => Promise.race([new Promise(r => map.once('idle', r)), wait(8000)]);
+        const open = async (sources, layers) => {
+            el = document.body.appendChild(Object.assign(document.createElement('div'), {style: `position:fixed;left:0;top:0;width:${W}px;height:${H}px;z-index:60`}));
+            map = new mod.Map({container: el, renderer, center: [10, 45], zoom: 4, attributionControl: false, style: {version: 8, sources, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, ...layers]}});
+            map.once('style.load', () => map.addImage('dot', plain('#c00', 24).getContext('2d').getImageData(0, 0, 24, 24)));
+            await rest(); await wait(300);
+        };
+        const one = async (name, act) => {
+            let listen;
+            const first = new Promise(r => { map.on('render', listen = () => { if (map.loaded()) { map.off('render', listen); r(read()); } }); });
+            act();
+            const seen = await Promise.race([first, wait(8000)]);
+            await wait(200);
+            const rested = rest();
+            map.triggerRepaint(); await rested; await wait(300);
+            const end = await new Promise(r => { map.once('render', () => r(read())); map.triggerRepaint(); });
+            let n = 0;
+            if (seen) for (let i = 0; i < end.length; i += 4) if ([0, 1, 2].some(k => Math.abs(end[i + k] - seen[i + k]) > 24)) n++;
+            out[name] = seen ? n : 'no render';
+        };
+        const scheme = 'tilejson' + renderer, tile = plain('#0a0', 256).toDataURL();
+        mod.addProtocol(scheme, async () => { await wait(300); return {data: {tilejson: '3.0.0', tiles: [tile]}}; });
+        const points = lng => Array.from({length: 8}, (_, i) => ({type: 'Feature', properties: {i: i % 2}, geometry: {type: 'Point', coordinates: [lng - 6 + i % 4 * 4, 42 + (i >> 2) * 4]}}));
+        const box = (id, x) => ({id, type: 'custom', render(gl) { gl.enable(gl.SCISSOR_TEST); gl.scissor(x, 20, 80, 80); gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT); gl.disable(gl.SCISSOR_TEST); }});
+        await open({land: {type: 'geojson', data: {type: 'Polygon', coordinates: [[[-60, 0], [60, 0], [60, 70], [-60, 70], [-60, 0]]]}}, dots: {type: 'geojson', data: {type: 'FeatureCollection', features: [...points(10), ...points(60)]}}},
+            [{id: 'land', type: 'fill', source: 'land', paint: {'fill-color': '#ccf'}}, {id: 'dots', type: 'symbol', source: 'dots', layout: {'icon-image': 'dot', 'text-field': '国', 'text-size': 24, 'text-offset': [0, 1.5]}}]);
+        // (After a plain jump `loaded()` is true once the jump is drawn, also while labels fade, as in MapLibre GL JS.)
+        map.jumpTo({zoom: 1}); await rest(); await wait(300);
+        await one('globe', () => map.setProjection({type: 'globe'}));
+        await one('mercator', () => map.setProjection({type: 'mercator'}));
+        await one('labels that fade in', () => map.jumpTo({zoom: 4}));
+        await one('fitBounds', () => map.fitBounds([[50, 38], [70, 52]], {duration: 0}));
+        map.jumpTo({center: [10, 45], zoom: 2, pitch: 50}); await rest(); await wait(300);
+        await one('filter', () => map.setFilter('dots', ['==', 'i', 1]));
+        map.jumpTo({zoom: 4, pitch: 0}); await rest(); await wait(300);
+        // (The canvas of the page takes the new size when the frame of the worker arrives.)
+        await one('a new width', () => { el.style.width = '220px'; map.resize(); });
+        await one('the width of before', () => { el.style.width = `${W}px`; });
+        // `toBlob()` waits for the map at rest, and not for `loaded()`: a color still changes, or the camera still moves.
+        const image = async () => { const b = await createImageBitmap(await map.toBlob()); g.clearRect(0, 0, W, H); g.drawImage(b, 0, 0, W, H); return new Uint8ClampedArray(g.getImageData(0, 0, W, H).data); };
+        const taken = async (name, act) => {
+            const idle = () => {}; map.on('render', idle); // (a listener makes the engine report each frame)
+            await act();
+            const got = await image(); await wait(700);
+            const end = await image(); map.off('render', idle);
+            let n = 0;
+            for (let i = 0; i < end.length; i += 4) if ([0, 1, 2].some(k => Math.abs(end[i + k] - got[i + k]) > 24)) n++;
+            out[name] = n;
+        };
+        await taken('toBlob() during a transition', async () => { map.setPaintProperty('land', 'fill-color', '#f00'); await wait(100); });
+        await taken('toBlob() during an ease', async () => {
+            const seen = new Promise(r => { const f = () => { if (map.loaded()) { map.off('render', f); r(); } }; map.on('render', f); });
+            map.easeTo({zoom: 2.5, duration: 600}); await seen;
+        });
+        map.jumpTo({zoom: 4}); await rest(); await wait(300);
+        await one('TileJSON', () => { map.addSource('late', {type: 'raster', url: scheme + '://a', tileSize: 256}); map.addLayer({id: 'late', type: 'raster', source: 'late', paint: {'raster-opacity': 0.5}}, 'dots'); });
+        await one('custom layer', () => map.addLayer(box('one', 20)));
+        await one('second custom layer', () => map.addLayer(box('two', 180)));
+        map.remove(); el.remove(); mod.removeProtocol(scheme);
+        return out;
+    }, mode);
+    check(`[${mode}] maplibre-compat: the first render with loaded() true has the picture of the map at rest, after the globe, labels that fade, a filter, a new size, a TileJSON and a custom layer, and toBlob() has it too (#6095)`, Object.values(early).every(n => n < 60), JSON.stringify(early));
 }
