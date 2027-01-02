@@ -1788,7 +1788,8 @@ export default async function labelQueries({page, mode, workerCan}) {
             ['ml', 'main', 'worker'].every(r => spaceText[r].on === 'false0,true0 false1,true1 false2,true2 false3,true3' && !spaceText[r].beside.trim()), JSON.stringify(spaceText));
         // `text-anchor` top and bottom move CJK text that stands in a column across its line, as in MapLibre GL JS, and a query finds the text
         // where it is drawn (#6073). `ink` is the middle of the text and `found` that of the points that a query finds, in pixels from the middle of the line.
-        const columnText = (cases, camera = {}) => page.evaluate(async ([cases, {projection = 'mercator', font = 'Open Sans Semibold,Arial Unicode MS Bold', ...camera}]) => {
+        // (With a font that no system has, both libraries draw 東 in `sans-serif`, so that the glyphs are the same on each system; #6147.)
+        const columnText = (cases, camera = {}) => page.evaluate(async ([cases, {projection = 'mercator', ...camera}]) => {
             const out = {}, g = Object.assign(document.createElement('canvas'), {width: 600, height: 400}).getContext('2d', {willReadFrequently: true});
             const places = cases.map((_, k) => [k % 3 * 200 + 100, k < 3 ? 100 : 300]);
             for (const [lib, renderer] of [['ml'], ['ours', 'main'], ['ours', 'worker']]) {
@@ -1800,7 +1801,7 @@ export default async function labelQueries({page, mode, workerCan}) {
                 const line = (k, [x, y] = places[k], c = Math.cos(cases[k][1] * Math.PI / 180) * 90, s = Math.sin(cases[k][1] * Math.PI / 180) * 90) => ({type: 'Feature', properties: {k}, geometry: {type: 'LineString', coordinates: [at(x - c, y - s), at(x + c, y + s)]}});
                 const m = new mod.Map({container: el, ...renderer && {renderer}, center: [0, 0], zoom: 4, ...camera, attributionControl: false, fadeDuration: 0, pixelRatio: 1, canvasContextAttributes: {preserveDrawingBuffer: true}, style: {version: 8, projection: {type: projection}, glyphs: location.origin + '/test-glyphs-2942/{fontstack}/{range}.pbf',
                     sources: {l: {type: 'geojson', data: {type: 'FeatureCollection', features: cases.map((_, k) => line(k))}}}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, ...cases.map(([anchor,, field, extra], k) => ({id: `c${k}`, type: 'symbol', source: 'l', filter: ['==', ['get', 'k'], k],
-                        layout: {'symbol-placement': 'line-center', 'text-field': field ?? '東京都', 'text-size': 20, 'text-anchor': anchor, 'text-allow-overlap': true, 'text-font': [font], ...extra}, paint: {'text-color': '#00f'}}))]}});
+                        layout: {'symbol-placement': 'line-center', 'text-field': field ?? '東京都', 'text-size': 20, 'text-anchor': anchor, 'text-allow-overlap': true, 'text-font': ['No Such Font Regular'], ...extra}, paint: {'text-color': '#00f'}}))]}});
                 m.once('style.load', () => { for (const [name, width, height] of [['wide', 36, 16], ['tall', 16, 36], ['square', 30, 30]]) m.addImage(name, {width, height, data: new Uint8Array(width * height * 4)}); });
                 const event = name => new Promise((ok, no) => { m.once(name, ok); setTimeout(() => no(Error('no ' + name)), 30000); });
                 try {
@@ -1838,19 +1839,18 @@ export default async function labelQueries({page, mode, workerCan}) {
         check('[compat] CJK text in a column along a line with a section of another font-scale has the place of MapLibre GL JS, flat and on a tilted globe, and a query finds it where it is drawn, with both renderers (#6097)',
             columnScales.every((t, tilted) => sameColumns(t, tilted)), JSON.stringify(columnScales));
         // A digit or a capital that stands upright at the end of a column does not move the column from its place in MapLibre GL JS (#6128). (The texts are the same from both ends, so that the middle of `ink` is that of the text.)
-        // (With a font that no system has, both libraries draw 東 in `sans-serif`, so that the glyphs are the same on each system; #6147.)
-        const font = 'No Such Font Regular', endCases = [['center', 80, '1東1'], ['center', -70, 'A東A'], ['left', 80, '1東1'], ['top', 80, '1東1', {'text-letter-spacing': 0.2}], ['center', -70, scaled(['1', 1.4], ['東'], ['1', 1.4])], ['center', 80, 'A東A', {'text-rotate': 90}]];
-        const columnEnds = [await columnText(endCases, {font}), await columnText(endCases, {font, pitch: 60, projection: 'globe'})];
+        const endCases = [['center', 80, '1東1'], ['center', -70, 'A東A'], ['left', 80, '1東1'], ['top', 80, '1東1', {'text-letter-spacing': 0.2}], ['center', -70, scaled(['1', 1.4], ['東'], ['1', 1.4])], ['center', 80, 'A東A', {'text-rotate': 90}]];
+        const columnEnds = [await columnText(endCases), await columnText(endCases, {pitch: 60, projection: 'globe'})];
         check('[compat] CJK text in a column along a line that ends with an upright digit or capital has the place of MapLibre GL JS, flat and on a tilted globe, and a query finds it where it is drawn, with both renderers (#6128)',
             columnEnds.every((t, tilted) => sameColumns(t, tilted)), JSON.stringify(columnEnds));
         // `text-rotate` turns a glyph that lies along the line in a section of another `font-scale` about the point of MapLibre GL JS (#6129).
         const turnedScales = [['center', 20, scaled(['HHH', 1.5]), {'text-rotate': 90}], ['center', 20, scaled(['HHH', 1.4]), {'text-rotate': 180}], ['center', -30, scaled(['H', 1.5], ['HH'], ['H', 1.5]), {'text-rotate': 40}], ['center', 20, scaled(['HHH', 0.6]), {'text-rotate': 90}], ['top', -30, scaled(['H', 0.6, {'vertical-align': 'top'}], ['HH'], ['H', 0.6, {'vertical-align': 'top'}]), {'text-rotate': -30}], ['center', 80, scaled(['東'], ['b', 1.5], ['東']), {'text-rotate': 90}]];
-        const scaleTurns = [await columnText(turnedScales, {font}), await columnText(turnedScales, {font, pitch: 60, projection: 'globe'})];
+        const scaleTurns = [await columnText(turnedScales), await columnText(turnedScales, {pitch: 60, projection: 'globe'})];
         check('[compat] text-rotate turns a section of another font-scale along a line about the same point as in MapLibre GL JS, flat and on a tilted globe, and a query finds it where it is drawn, with both renderers (#6129)',
             scaleTurns.every((t, tilted) => sameColumns(t, tilted)), JSON.stringify(scaleTurns));
         // An image wider than one em moves the characters that stand upright in its column across the line, as in MapLibre GL JS (#6130). (The images are transparent, so that `ink` is of the text. They stay on the line, and a query finds them too, so `found` is farther from `ink`.)
         const withImage = (name, scale = 1) => ['format', '東', {'font-scale': scale}, ['image', name], {}, '東', {'font-scale': scale}], imageCases = [['center', 80, withImage('wide')], ['top', -70, withImage('wide')], ['center', 88, withImage('tall')], ['center', 80, withImage('square'), {'text-rotate': 40}], ['bottom', 80, withImage('wide', 1.4)], ['center', -70, withImage('wide'), {'text-rotate': 90}]];
-        const columnImages = [await columnText(imageCases, {font}), await columnText(imageCases, {font, pitch: 60, projection: 'globe'})];
+        const columnImages = [await columnText(imageCases), await columnText(imageCases, {pitch: 60, projection: 'globe'})];
         check('[compat] CJK text in a column along a line with an image wider than one em has the place of MapLibre GL JS, flat and on a tilted globe, and a query finds it where it is drawn, with both renderers (#6130)',
             columnImages.every((t, tilted) => sameColumns(t, tilted, 9)), JSON.stringify(columnImages));
         // At pitch 0 and 1 a symbol that `symbol-height-offset` raises or lowers by 5 km has the size and the place of MapLibre GL JS, and a query finds it
