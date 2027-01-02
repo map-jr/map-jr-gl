@@ -525,4 +525,38 @@ export default async function geojson({page, mode, canWorker}) {
     // The build for the zoom before goes when the map is far away, so that its buffers do not stay on the GPU (#5085).
     check(`[${mode}] a tile keeps its build for the zoom before while the map is near, and builds again after the map was far away (#5085)`, near === 0 && far === Object.keys(crossed).length, JSON.stringify({near, far, crossed}));
     await page.evaluate(() => { window.map.removeLayer('zones-fill'); window.map.removeSource('zones'); });
+    // #6127: as in MapLibre GL JS, `idle` and a `sourcedata` with `isSourceLoaded` wait for the URL of setData, whatever draws a frame meanwhile. A URL that fails, newer data and a source that is removed end the wait.
+    const waits = await page.evaluate(async renderer => {
+        const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), wait = ms => new Promise(r => setTimeout(r, ms)), scheme = 'slowdata' + renderer;
+        const line = y => ({type: 'LineString', coordinates: [[9, 44], [12, y]]}), source = {type: 'geojson', data: line(46)};
+        let answered = 0;
+        mod.addProtocol(scheme, async ({url}) => { await wait(url.includes('later') ? 1500 : 250); answered++; if (url.includes('fail')) throw new Error('no data'); return {data: line(47)}; });
+        const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px'}));
+        const map = new mod.Map({container: el, renderer, center: [10, 45], zoom: 4, style: {version: 8, sources: {line: source, other: source}, layers: [{id: 'line', type: 'line', source: 'line'}, {id: 'other', type: 'line', source: 'other'}]}});
+        map.on('error', () => {});
+        await new Promise(r => map.once('idle', r));
+        await wait(300);
+        const out = {}, load = (what = '') => map.getSource('line').setData(`${scheme}://${what}`), drop = () => { map.removeLayer('line'); map.removeSource('line'); };
+        for (const [name, act, answers] of [
+            ['a repaint', () => { load(); map.triggerRepaint(); }, 1],
+            ['a paint value', async () => { load(); await wait(50); map.setPaintProperty('other', 'line-width', 3); }, 1],
+            ['a jump', async () => { load(); await wait(50); map.jumpTo({center: [11, 45]}); }, 1],
+            ['a URL that fails', () => { load('fail'); map.triggerRepaint(); }, 1],
+            ['newer data', async () => { load('later'); await wait(50); map.getSource('line').setData(line(48)); }, 0],
+            ['a source that is removed', async () => { load('later'); await wait(50); drop(); }, 0]
+        ]) {
+            answered = 0;
+            const early = [], data = e => { if (e.isSourceLoaded && e.sourceId === 'line' && answered < answers) early.push('sourcedata'); };
+            const rest = new Promise(r => map.once('idle', () => { if (answered < answers) early.push('idle'); r(answered === answers || 'idle after ' + answered); }));
+            map.on('sourcedata', data);
+            await act();
+            const idle = await Promise.race([rest, wait(5000).then(() => 'no idle')]);
+            map.off('sourcedata', data);
+            if (idle !== true || early.length || !map.loaded()) out[name] = {idle, early, loaded: map.loaded()};
+            await wait(100);
+        }
+        map.remove(); el.remove(); mod.removeProtocol(scheme);
+        return out;
+    }, mode);
+    check(`[${mode}] maplibre-compat: idle and sourcedata wait for the URL of setData, and a failed URL, newer data and a removed source end the wait (#6127)`, !Object.keys(waits).length, JSON.stringify(waits));
 }
