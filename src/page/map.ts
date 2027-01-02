@@ -1302,8 +1302,8 @@ export class Map {
     }
     /** The compat entry holds `idle` while a custom layer has not started: its first frame is not drawn yet (#2134), and until a wheel zoom ends (#5064). */
     protected holdIdle(_e: EngineEvent) { return false; }
-    /** Whether a style or a source is on its way to the engine, or a part of the map has not started: the report `e` is not about the whole map. */
-    private unsettled(e: EngineEvent) { return this.restyled !== this.restyles || this.resolved?.waiting || this.styleLoading || this.holdIdle(e); }
+    /** Whether a style or a source is on its way to the engine, data of a URL still loads, or a part of the map has not started: the report `e` is not about the whole map. */
+    private unsettled(e: EngineEvent) { return this.restyled !== this.restyles || this.resolved?.waiting || this.styleLoading || [...this.dataAborts.keys()].some(this.dataLoads) || this.holdIdle(e); }
     /** `loaded()` became true at a `render`, and the `idle` after it has not come: the camera can still move and a color can still change. */
     private unread = false;
     /** The last complete frame was reported before the canvas had its size (see `sized`). */
@@ -1402,7 +1402,7 @@ export class Map {
             this.drew = true; // (an engine reports its first frame also when the page did not ask for frames)
             this.jumpEnd(e.seq >= this.jumpSeq);
             // (As in MapLibre GL JS, `loaded()` is true in the `render` of a frame that has everything, and not only at `idle`: a page waits for it there, #6095.)
-            if (e.whole && !this.tilesLoaded && this.isLoaded && !this.unsettled(e) && e.seq >= Math.max(this.nonJumpSeq, this.geoSeq) && !this.geoPending.size && !this.dataAborts.size && !this.awaitsImages() && !(this.unsized = !this.sized())) this.tilesLoaded = this.unread = true;
+            if (e.whole && !this.tilesLoaded && this.isLoaded && !this.unsettled(e) && e.seq >= Math.max(this.nonJumpSeq, this.geoSeq) && !this.geoPending.size && !this.awaitsImages() && !(this.unsized = !this.sized())) this.tilesLoaded = this.unread = true;
             this.oldFrame = e.seq < this.firstJump;
             if (e.seq >= this.lastJump) this.lastJump = 0;
             this.fire('render');
@@ -1412,7 +1412,7 @@ export class Map {
             this.workers[0]?.postMessage(Date.now());
         } else if (e.type === 'source') {
             if (!e.loaded) { this.loadedSources.delete(e.source); this._sourcesChanged?.(); }
-            else if (e.v === this.sourceRules.get(e.source)?.v) {
+            else if (e.v === this.sourceRules.get(e.source)?.v && !this.dataLoads(e.source)) { // (or the report is about the data before, #6127)
                 this.loadedSources.add(e.source);
                 this._sourcesChanged?.();
                 this.loadedEvents(e.source);
@@ -2728,7 +2728,9 @@ export class Map {
     /** The number of the newest call that set the data of each GeoJSON source: an answer for an older call is dropped. */
     private dataCalls = new globalThis.Map<string, number>();
     /** The request of the newest `setData` with a URL of each GeoJSON source, while it loads. */
-    private dataAborts = new globalThis.Map<string, AbortController & {failed?: boolean}>();
+    private dataAborts = new globalThis.Map<string, AbortController & {failed?: boolean; raw?: object}>();
+    /** Whether the URL of the newest `setData` of the source still loads. (Not for a source that the style has no more, or has anew.) */
+    private dataLoads = (id: string) => { const a = this.dataAborts.get(id); return !!a && a.raw === this.rawStyle?.sources[id]; };
     /** The URL that had not answered when the newest `setData` with a URL replaced it, with the request of the style for it, of each source. */
     private geoLast = new globalThis.Map<string, {url: string; p?: Promise<unknown>}>();
     /** The source objects that the map copied from the description and may change (#857). */
@@ -2768,7 +2770,7 @@ export class Map {
         this.dataAborts.get(id)?.abort();
         this.dataAborts.delete(id);
         if (typeof data === 'string') {
-            const raw = src, url = absolute(data, baseOf(raw, this.styleBase)), ac: AbortController & {failed?: boolean} = new AbortController(), old = had.old ?? {type: 'FeatureCollection', features: []};
+            const raw = src, url = absolute(data, baseOf(raw, this.styleBase)), ac: AbortController & {failed?: boolean; raw?: object} = Object.assign(new AbortController(), {raw}), old = had.old ?? {type: 'FeatureCollection', features: []};
             // (The source was removed, or its data was set again since, also to the same URL: this answer is old.)
             const stale = () => ac.signal.aborted || this.removed || this.rawStyle?.sources[id] !== raw;
             this.dataAborts.set(id, ac);
