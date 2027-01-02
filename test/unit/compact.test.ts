@@ -248,6 +248,8 @@ test('compact: the build stops when a new name in a shader has another meaning',
     assert.throws(() => withNames('var t=2,b=`float f(float x){return x;}`;function g(t){return [`${t}void main(){}`,`void main(){}`]}', {foreign: none}), /no shader text/);
     // (An imported name is a number: build.mjs checks that no shader comes from another file.)
     assert.match(withNames('import{M as M}from"./map.js";var s=[`uniform float abc;void main(){float d=${16/M}*abc;}`,`void main(){}`]', {foreign: none}), /\$\{16\/\w\}/);
+    // (And so is a member of Math, which the chunk of the engine reads from a name of its own.)
+    assert.match(withNames('const{PI:q}=Math;var s=[`uniform float abc;void main(){float d=${q}*abc;}`,`void main(){}`]', {foreign: none}), /\$\{\w\}/);
     assert.throws(() => withNames('var s=[`struct K{vec2 pos;};void main(){}`,`void main(){}`]', {foreign: none}), /struct/);
     assert.throws(() => withNames('var s=[`uniform float a;\\nvoid main(){}`,`void main(){}`]', {foreign: none}), /escape/);
     assert.throws(() => withNames('var s=[`#version 300 es\nuniform float a;void main(){}`,`void main(){}`]', {foreign: none}), /#version/);

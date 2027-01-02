@@ -698,10 +698,16 @@ table does not have, the build stops and names it: add its value from the WebGL 
 
 The plugin `global-names` of `build.mjs` replaces each read of a member of `Math` and of `Array.isArray` in the worker
 file and in `server.js` with a name that one module exports (`Math.floor` becomes `Math_floor`), so that the minifier
-can shorten it (`scripts/global-names.mjs`). The page scripts and the parts of the worker keep `Math.floor`, because
-they read few such members. The build stops when a file of the worker reads `Math.floor` and also has the name
+can shorten it (`scripts/global-names.mjs`). The part `globe` of the worker has the plugin too, and so do the chunks of
+the page for the globe and for the engine (`chunk-globals`), which each declare their own names. The other files keep
+`Math.floor`, because they read few such members. The build stops when a file of the worker reads `Math.floor` and also has the name
 `Math_floor`, and when a file assigns to a member of `Math`. Do not give a variable a name that starts with `Math_` or
 `Array_`.
+
+The engine runs in a worker or on the page, and the plugin `engine-thread` of `build.mjs` leaves the code for the other
+thread out of each built file. It replaces `typeof document` with its value, so put code of the engine that only one
+thread runs behind `typeof document === 'undefined'` (a worker) or `typeof document !== 'undefined'` (the page), written
+at the place of the check and not kept in a variable of a module.
 
 The plugins `worker-export-names` of `build.mjs` give each export of `src/worker.ts` a short name of one or two letters,
 which the worker file sets on `MapJrWorker` and each part of the worker reads (`scripts/worker-exports.mjs`, #4686). A

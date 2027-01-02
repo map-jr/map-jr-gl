@@ -554,6 +554,8 @@ export default async function events({page, mode, workerCan}) {
             };
             const moves = async (from, to) => { for (let x = from; x <= to; x += 10) { send('move', x); await wait(16); } await wait(200); };
             send('down', 200); await moves(210, 250);
+            // (50 px turn the map by 40 degrees. The report of the last move can come late from the worker, #6108.)
+            for (let i = 0; i < 500 && Math.abs(m.getBearing() - 40) > 0.01; i++) await wait(20);
             const turned = m.getBearing();
             m.dragRotate.disable();
             await moves(260, 280);
@@ -1132,7 +1134,7 @@ export default async function events({page, mode, workerCan}) {
     check(`[${mode}] maplibre-compat: loaded() stays true while the page calls triggerRepaint() in each frame (#6095)`, seen.renders > 5 && seen.loaded >= 0.9 * seen.renders, JSON.stringify(seen));
 
     // #6095: the picture of the first `render` with `loaded()` true is the one at rest. Each case changes the map, reads the canvas in that event and again when the map
-    // rests, and counts the pixels that differ. The custom layers come last:
+    // rests, and counts the pixels that differ. `toBlob()` is compared in the same way. The custom layers come last:
     // they move a map of the worker to the main renderer. (A canvas source: see lines-patterns.mjs, as its code must not load before the check of the video there.)
     const early = await page.evaluate(async renderer => {
         const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), W = 300, H = 220, wait = ms => new Promise(r => setTimeout(r, ms));
@@ -1171,13 +1173,35 @@ export default async function events({page, mode, workerCan}) {
         await one('globe', () => map.setProjection({type: 'globe'}));
         await one('mercator', () => map.setProjection({type: 'mercator'}));
         await one('labels that fade in', () => map.jumpTo({zoom: 4}));
-        await one('filter', () => map.setFilter('dots', ['==', 'i', 1]));
         await one('fitBounds', () => map.fitBounds([[50, 38], [70, 52]], {duration: 0}));
+        map.jumpTo({center: [10, 45], zoom: 2, pitch: 50}); await rest(); await wait(300);
+        await one('filter', () => map.setFilter('dots', ['==', 'i', 1]));
+        map.jumpTo({zoom: 4, pitch: 0}); await rest(); await wait(300);
+        // (The canvas of the page takes the new size when the frame of the worker arrives.)
+        await one('a new width', () => { el.style.width = '220px'; map.resize(); });
+        await one('the width of before', () => { el.style.width = `${W}px`; });
+        // `toBlob()` waits for the map at rest, and not for `loaded()`: a color still changes, or the camera still moves.
+        const image = async () => { const b = await createImageBitmap(await map.toBlob()); g.clearRect(0, 0, W, H); g.drawImage(b, 0, 0, W, H); return new Uint8ClampedArray(g.getImageData(0, 0, W, H).data); };
+        const taken = async (name, act) => {
+            const idle = () => {}; map.on('render', idle); // (a listener makes the engine report each frame)
+            await act();
+            const got = await image(); await wait(700);
+            const end = await image(); map.off('render', idle);
+            let n = 0;
+            for (let i = 0; i < end.length; i += 4) if ([0, 1, 2].some(k => Math.abs(end[i + k] - got[i + k]) > 24)) n++;
+            out[name] = n;
+        };
+        await taken('toBlob() during a transition', async () => { map.setPaintProperty('land', 'fill-color', '#f00'); await wait(100); });
+        await taken('toBlob() during an ease', async () => {
+            const seen = new Promise(r => { const f = () => { if (map.loaded()) { map.off('render', f); r(); } }; map.on('render', f); });
+            map.easeTo({zoom: 2.5, duration: 600}); await seen;
+        });
+        map.jumpTo({zoom: 4}); await rest(); await wait(300);
         await one('TileJSON', () => { map.addSource('late', {type: 'raster', url: scheme + '://a', tileSize: 256}); map.addLayer({id: 'late', type: 'raster', source: 'late', paint: {'raster-opacity': 0.5}}, 'dots'); });
         await one('custom layer', () => map.addLayer(box('one', 20)));
         await one('second custom layer', () => map.addLayer(box('two', 180)));
         map.remove(); el.remove(); mod.removeProtocol(scheme);
         return out;
     }, mode);
-    check(`[${mode}] maplibre-compat: the first render with loaded() true has the picture of the map at rest, after the globe, labels that fade, a TileJSON and a custom layer (#6095)`, Object.values(early).every(n => n < 60), JSON.stringify(early));
+    check(`[${mode}] maplibre-compat: the first render with loaded() true has the picture of the map at rest, after the globe, labels that fade, a filter, a new size, a TileJSON and a custom layer, and toBlob() has it too (#6095)`, Object.values(early).every(n => n < 60), JSON.stringify(early));
 }

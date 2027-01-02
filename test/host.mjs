@@ -9589,7 +9589,7 @@ for (const renderer of renderers) {
             f.remove();
             return name;
         });
-        await page.emulateMedia({reducedMotion: null});
+        await page.emulateMedia({reducedMotion: 'no-preference'});
         check(`[${renderer}] a picture of the control styles() does not fade in with prefers-reduced-motion`, stillFade === 'none', stillFade);
         // preview.style of styles() changes the style of the pictures only, and the pictures apply map-jr:first-view unless preview.firstView is false (#1507).
         const pictureOnly = await page.evaluate(async renderer => {
@@ -14195,6 +14195,8 @@ for (const renderer of renderers) {
             }
             if (kind === 'touch') await touch('touchEnd'); else await page.mouse.up();
             await page.waitForTimeout(400);
+            // (The needle and the letter turn with the report of the worker, which comes late while the GPU process is busy: the end of the needle is awaited. A move that is lost never comes, #6111.)
+            await page.waitForFunction(() => Math.abs(window.seen.at(-1)[1] + 160) < 1, null, {polling: 50, timeout: 10000}).catch(() => {});
             ends[`${kind} ${moves}`] = Math.round(await page.evaluate(() => window.fastHost._map.getBearing()) * 10) / 10;
             letters[`${kind} ${moves}`] = await page.evaluate(() => document.querySelector('.map-jr-ctrl-compass text')?.textContent);
             // A step against the drag (a drag to the left turns the bearing up, modulo 360) in getBearing(), the needle or the
@@ -14219,7 +14221,8 @@ for (const renderer of renderers) {
     const page = await browser.newPage({viewport: {width: 900, height: 600}});
     try {
         await page.goto(`${origin}/style.json`);
-        const drags = async kind => {
+        // (`want`: the bearings to wait for. The worker can report the last move late, while the GPU process is busy; a move that is lost never comes, #6111.)
+        const drags = async (kind, want) => {
             await page.evaluate(async ([kind, renderer]) => {
                 const style = {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]};
                 const el = window.turnEl = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:600px;height:400px;z-index:99'}));
@@ -14235,7 +14238,11 @@ for (const renderer of renderers) {
                     window.turnMap = host._map;
                 }
             }, [kind, renderer]);
-            const bearing = async () => { await page.waitForTimeout(250); return page.evaluate(() => { const m = window.turnMap, b = m.getBearing(); m.jumpTo({bearing: 0, pitch: 0}); return Math.round(b * 10) / 10; }); };
+            const bearing = async () => {
+                await page.waitForTimeout(250);
+                if (want) await page.waitForFunction(b => Math.abs(window.turnMap.getBearing() - b) < 1.5, want[out.length], {polling: 50, timeout: 10000}).catch(() => {});
+                return page.evaluate(() => { const m = window.turnMap, b = m.getBearing(); m.jumpTo({bearing: 0, pitch: 0}); return Math.round(b * 10) / 10; });
+            };
             // (Each drag holds still for 250 ms before it ends, so that the inertia of MapLibre GL JS adds no turn.)
             const out = [];
             for (const y of [40, 150, 200, 250, 360]) {
@@ -14252,7 +14259,7 @@ for (const renderer of renderers) {
             await page.evaluate(() => { window.turnHost ? window.turnHost.destroy() : window.turnMap.remove(); window.turnEl.remove(); window.turnHost = window.turnMap = undefined; });
             return out;
         };
-        const ml = await drags('ml'), main = await drags('main');
+        const ml = await drags('ml'), main = await drags('main', ml);
         check(`[${renderer}] a rotate drag with the right button, and with Ctrl and the left button, turns the map the same way and by the same angle as MapLibre GL JS (#557)`,
             ml.length === main.length && ml.every((b, i) => Math.abs(b) > 10 && Math.abs(b - main[i]) < 1.5), JSON.stringify({ml, main}));
     } catch (e) { check(`[${renderer}] the rotate drags of #557: the test run was completed`, false, String(e.message).split('\n')[0]); }

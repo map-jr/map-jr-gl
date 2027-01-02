@@ -248,7 +248,7 @@ export default async function gestures({page, mode}) {
         };
         let log = [];
         for (const type of ['movestart', 'move', 'moveend', 'dragstart', 'drag', 'dragend', 'zoomstart', 'zoomend', 'rotatestart', 'rotateend', 'pitchstart', 'pitchend']) m.on(type, () => log.push(type));
-        for (const [name, {at, off, from = 0, quick, globe}] of Object.entries(handlers)) {
+        for (const [name, {at, off, from = 0, quick, globe, cam: want}] of Object.entries(handlers)) {
             const disable = () => { for (const h of off.split(' ')) m[h].disable(); };
             m.setProjection({type: globe ? 'globe' : 'mercator'});
             let held = true;
@@ -266,11 +266,16 @@ export default async function gestures({page, mode}) {
                 await new Promise(requestAnimationFrame); await wait(10);
             }
             await wait(300);
-            const cam = [m.getZoom(), m.getCenter().lng, m.getCenter().lat, m.getBearing(), m.getPitch()].map(v => +v.toFixed(3));
+            // (The worker reports a step in its next animation frame, which comes late while the GPU process is busy. The page sends each step after a
+            // frame of its own, so that only the last step can be missing here: it is awaited, and a step that is lost never comes; #6108.)
+            const read = () => [m.getZoom(), m.getCenter().lng, m.getCenter().lat, m.getBearing(), m.getPitch()].map(v => +v.toFixed(3)), rested = performance.now();
+            let cam = read();
+            while (cam.some((v, i) => Math.abs(v - want[i]) >= 0.01) && performance.now() - rested < 10000) { await wait(20); cam = read(); }
+            const waited = Math.round(performance.now() - rested);
             ways[at](12).forEach((p, k) => send('pointerup', 51 + k, p));
             for (let i = 0; i < 100 && log.at(-1) !== 'moveend'; i++) await wait(20);
             const first = log.indexOf('drag');
-            out[name] = {cam, held, events: log.filter(t => t !== 'move' && t !== 'drag').join(' '), drags: first >= 0, late: first < 0 || log.lastIndexOf('move', first) >= 0};
+            out[name] = {cam, waited, held, events: log.filter(t => t !== 'move' && t !== 'drag').join(' '), drags: first >= 0, late: first < 0 || log.lastIndexOf('move', first) >= 0};
         }
         m.remove(); el.remove();
         return out;

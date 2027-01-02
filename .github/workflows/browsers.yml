@@ -126,7 +126,8 @@ jobs:
     # One limit for all of these jobs: limits near the usual time cut off runs with no failure (#4301, #4550, #4675, #4782, #4933,
     # #4958, #5032, #5291). In the 15 complete runs on main of 2026-12-24 and 2026-12-25 the slowest job took 66 minutes (macOS
     # Firefox, rest). A check that hangs is ended by the watchdog of the suites after 120 s, not by this limit.
-    timeout-minutes: 90
+    # It was 90 until 2027-01-02: the suite of `interact` had grown, and the limit ended 2 to 6 of its 9 jobs in each of 5 runs.
+    timeout-minutes: 150
     defaults:
       run:
         shell: bash

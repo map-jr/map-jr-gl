@@ -494,6 +494,8 @@ abstract class BaseShaper implements Shaper {
             if (hasStyles || hasImages) {
                 // A line is as tall as its largest text, as in MapLibre. An image taller than that text adds its excess
                 // above the text of its line, so that it does not cover the line before it.
+                // (The block is as tall as its lines. `align` of MapLibre GL JS counts each line with the full line height, which puts lines with
+                // another "font-scale" up to 36 px above their point: our text stays at its point, by decision, #6047.)
                 height = 0;
                 let tallest = 0;
                 for (const l of lines) {
@@ -835,7 +837,7 @@ export class GlyphAtlas extends BaseShaper {
     /** The canvas is as wide as the atlas, so that any glyph fits, and 128 rows high (1 MB), or as high as the highest glyph. */
     private newContext(height = 128): Canvas2D {
         const width = this.width;
-        const canvas = typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(width, height) : Object.assign(document.createElement('canvas'), {width, height});
+        const canvas = typeof document === 'undefined' || typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(width, height) : Object.assign(document.createElement('canvas'), {width, height});
         // (A canvas in memory, not on the GPU: the renderer uploads it into its own context.)
         return canvas.getContext('2d', {willReadFrequently: true}) as Canvas2D;
     }

@@ -132,6 +132,38 @@ const globalNames = {
 };
 
 /**
+ * The engine and its text run in a worker, which has no `document`, or on the page, and one file has the code for both. Each
+ * built file is for one of the two, so `typeof document` becomes its value there, and the minifier takes the code for the
+ * other thread out. (The server renderer and the page script, which an application also loads in Node, keep the question.)
+ */
+const engineThread = worker => ({
+    name: 'engine-thread',
+    transform(code, id) {
+        if (!(worker ? /\/src\/.+\.ts$/ : /\/src\/((engine|labels)\/[\w-]+|tiles\/tiles)\.ts$/).test(id) || !code.includes('typeof document')) return null;
+        const edited = new MagicString(code);
+        for (const m of code.matchAll(/\btypeof document\b/g)) edited.overwrite(m.index, m.index + m[0].length, worker ? "'undefined'" : "'object'");
+        return withMap(edited, id);
+    },
+});
+/**
+ * The same for two chunks of the page that read a member of `Math` often: the engine for main-thread rendering, and the
+ * globe. Each has the names of its own, so that no chunk imports another for them. (In the page script it saves nothing
+ * after scripts/compact.mjs, #2861.)
+ */
+const chunkGlobals = {
+    name: 'chunk-globals',
+    renderChunk(code, chunk) {
+        if (!['engine-entry', 'globe'].includes(chunk.name)) return null;
+        const {edits, declaration} = aliasGlobals(code, chunk.fileName, 3);
+        const edited = new MagicString(code);
+        for (const [start, end, text] of edits) edited.overwrite(start, end, text);
+        // (After the imports: the minifier gives names in the order of the file, and the local names of the functions need the single letters.)
+        const at = Math.max(0, ...parseAst(code).body.filter(n => n.type === 'ImportDeclaration').map(n => n.end));
+        return withMap(edited.appendLeft(at, `\n${declaration}\n`), chunk.fileName);
+    },
+};
+
+/**
  * For a built file that contains everything (the worker, the server renderer): the style resolver loads the PMTiles
  * reader on demand, which is correct for the page script only. Here the reader is in the file anyway, so the import
  * becomes a normal one and the code that loads a module on demand is not needed.
@@ -204,7 +236,7 @@ const engineFiles = {
     renderChunk(code, chunk, options, {chunks}) {
         const at = /(["'`])ENGINE_FILES\1/.exec(code);
         if (!at) return null;
-        const engine = Object.values(chunks).find(c => c.name === 'engine-entry'), files = new Set(), add = c => { for (const f of c?.imports ?? []) if (f !== chunk.fileName && !chunk.imports.includes(f) && !files.has(f)) { files.add(f); add(chunks[f]); } };
+        const engine = Object.values(chunks).find(c => c.name === 'engine-entry'), files = new Set(), add = c => { for (const f of c?.imports ?? []) if (f !== chunk.fileName && !chunk.imports.includes(f) && !files.has(f) && chunks[f]?.name !== 'rolldown-runtime') { files.add(f); add(chunks[f]); } };
         add(engine);
         if (!files.size) throw new Error('build.mjs: the engine for main-thread rendering imports no file, so src/page/map.ts needs no `engineFiles`.');
         const edited = new MagicString(code);
@@ -256,6 +288,27 @@ const noPreload = {
 };
 
 /**
+ * A chunk that a file loads with `import()`, and that another chunk imports too, gives its exports as an object, which the
+ * bundler makes with a helper in a file of its own. That file is one more request before the engine for main-thread
+ * rendering starts, so each such chunk (the engine and exact-pixels) gets a helper of its own, and the file goes (#2861).
+ */
+const ownHelper = {
+    name: 'own-export-helper',
+    renderChunk: code => {
+        const own = code.replace(/\bimport\s*\{\s*\w+ as (\w+)\s*\}\s*from\s*"\.\/map-jr-gl-rolldown-runtime-[^"]+";?/, (all, name) =>
+            `const ${name} = all => { const o = {}; for (const k in all) Object.defineProperty(o, k, {get: all[k], enumerable: true}); return o; };`);
+        return own === code ? null : {code: own, map: null};
+    },
+    generateBundle(_, bundle) {
+        for (const chunk of Object.values(bundle)) if (chunk.name === 'rolldown-runtime') {
+            const user = Object.values(bundle).find(c => c !== chunk && c.code?.includes(chunk.fileName));
+            if (user) throw new Error(`build.mjs: dist/${user.fileName} imports the helper of the bundler, dist/${chunk.fileName}. Check the plugin own-export-helper.`);
+            delete bundle[chunk.fileName];
+        }
+    },
+};
+
+/**
  * A chunk imports every chunk that it needs at start, also those that it reaches only through another chunk. Otherwise
  * the browser finds them one level at a time: the entry, then the host and the map, then the runtime of the bundler, a
  * serial round of requests for each level (#325). Rollup does this itself (`hoistTransitiveImports`); Rolldown does not.
@@ -287,7 +340,7 @@ const hoistImports = {
  * tools are open.
  */
 const run = (options, define = {__WORKER_SRC__: '""'}, plugins = [], names = privates) => build({
-    configFile: false, logLevel: 'warn', define: {__DEV__: 'false', __VERSION__: JSON.stringify(pkg.version), __MAPLIBRE_VERSION__: JSON.stringify(maplibreVersion), ...define}, plugins: [errorCodes, specNamesPlugin, shaders, glConstants, names, noPreload, keepEnv, hoistImports, ...plugins],
+    configFile: false, logLevel: 'warn', define: {__DEV__: 'false', __VERSION__: JSON.stringify(pkg.version), __MAPLIBRE_VERSION__: JSON.stringify(maplibreVersion), ...define}, plugins: [errorCodes, specNamesPlugin, shaders, glConstants, names, noPreload, keepEnv, ownHelper, hoistImports, ...plugins],
     build: {target: 'es2022', minify: true, sourcemap: true, emptyOutDir: false, outDir: 'dist', copyPublicDir: false, reportCompressedSize: false, modulePreload: false, ...options},
 });
 
@@ -308,7 +361,7 @@ const fromDist = name => readFileSync('dist/' + name, 'utf8');
 // (Each file also sets its global on `globalThis`: Parcel wraps a file that it copies in a function, where `var MapJrWorker` is not global, #1868.)
 const workerLib = {entry: 'src/worker.ts', formats: ['iife'], name: 'MapJrWorker', fileName: () => 'map-jr-gl-worker.js'}, plain = {generatedCode: {symbols: false}};
 const global = (name, extra = '') => ({...plain, footer: `globalThis.${name}=${name};${extra}`});
-await run({lib: workerLib, outDir: '.cache/worker-all-in-one', sourcemap: false, rollupOptions: {output: plain}}, undefined, [allInOne, globalNames]);
+await run({lib: workerLib, outDir: '.cache/worker-all-in-one', sourcemap: false, rollupOptions: {output: plain}}, undefined, [allInOne, globalNames, engineThread(true)]);
 const workerSrc = readFileSync('.cache/worker-all-in-one/map-jr-gl-worker.js', 'utf8');
 const workerExports = new Set();
 // The exports of the worker file get short names, which each part reads (scripts/worker-exports.mjs, #4686).
@@ -326,7 +379,7 @@ const shortExports = {name: 'worker-export-names', enforce: 'pre', transform(cod
 const importLine = {name: 'import-in-workers', generateBundle(_, bundle) {
     for (const c of Object.values(bundle)) if (c.type === 'chunk') c.code = c.code.replace(/\n(?=\/\/# sourceMappingURL=)|$/, '\nglobalThis.MapJrImport=u=>import(/* webpackIgnore: true *//* @vite-ignore */`${u}`);\n');
 }};
-await run({lib: workerLib, rollupOptions: {output: global('MapJrWorker')}}, undefined, [splitParts, allInOne, globalNames, workerMessageCodes, shortExports, {name: 'worker-exports', generateBundle(_, bundle) { for (const c of Object.values(bundle)) if (c.type === 'chunk') for (const n of c.exports) workerExports.add(n); }}, importLine]);
+await run({lib: workerLib, rollupOptions: {output: global('MapJrWorker')}}, undefined, [splitParts, allInOne, globalNames, engineThread(true), workerMessageCodes, shortExports, {name: 'worker-exports', generateBundle(_, bundle) { for (const c of Object.values(bundle)) if (c.type === 'chunk') for (const n of c.exports) workerExports.add(n); }}, importLine]);
 const shortImports = {name: 'worker-export-names', enforce: 'pre', transform(code, id) {
     if (!/^[\w-]+\.ts$/.test(srcBase(id))) return null;
     const edits = partImportEdits(code, id.replace(/.*\/src\//, 'src/'), source => /^\.\.?\/|\/src\/(?:[\w-]+\/)*[\w-]+\.ts$/.test(source) && !partOwn.test(source), exportNames);
@@ -351,9 +404,10 @@ const partImports = part => {
         if (missing.length) throw new Error(`build.mjs: the part ${part} imports ${missing.join(', ')}, and src/worker.ts does not export it. Export each from src/worker.ts.`);
     }};
 };
+// (Of the parts, only the globe reads the members of `Math` so often that short names make its file smaller, #2861.)
 for (const {name, entry} of workerParts) {
     await run({lib: {entry, formats: ['iife'], name: 'MapJrPart', fileName: () => `map-jr-gl-worker-${name}.js`},
-        rollupOptions: {external: (id, importer) => !!importer && !partOwn.test(id) && !/[\\/]node_modules[\\/]/.test(importer), output: {globals: () => 'MapJrWorker', ...global('MapJrPart', `MapJrPart.v=${JSON.stringify(pkg.version)};`)}}}, undefined, [messageCodes, shortImports, partImports(name)]);
+        rollupOptions: {external: (id, importer) => !!importer && id !== GLOBALS_MODULE && !partOwn.test(id) && !/[\\/]node_modules[\\/]/.test(importer), output: {globals: () => 'MapJrWorker', ...global('MapJrPart', `MapJrPart.v=${JSON.stringify(pkg.version)};`)}}}, undefined, [...name === 'globe' ? [globalNames] : [], messageCodes, shortImports, partImports(name)]);
 }
 
 // The last step for the files that a map downloads: names and an order that gzip compresses better (scripts/compact.mjs,
@@ -378,11 +432,11 @@ const compacting = [], compactLater = (names, options) => { if (process.env.COMP
 //   - the map and the styles of its controls, which are always loaded together: one file is smaller after gzip than two;
 //   - a chunk of its own for each file that the engine shares with code of the page that loads without the engine (the
 //     queries at once, `querySource` and `queryElevation`, the readers of PMTiles, the styles control, the exact pixels
-//     of `addImage`);
+//     of `addImage`). src/engine/parts.ts is in the chunk of src/tiles/tile-fetch.ts, because no page loads it alone;
 //   - the engine for main-thread rendering, with all that only the engine and its parts use, in one file (#2861).
 const chunkGroups = [
     {name: 'map', test: id => /^(map|controls|lnglat|markers|overlays)\.ts$/.test(srcBase(id)), priority: 3},
-    {debugName: 'shared', name: id => /^(expr|style|value-index|mvt|parts|tile-fetch|elevation|exact-pixels)\.ts$/.test(srcBase(id)) ? srcBase(id).slice(0, -3) : null, priority: 2},
+    {debugName: 'shared', name: id => /^(expr|style|value-index|mvt|parts|tile-fetch|elevation|exact-pixels)\.ts$/.test(srcBase(id)) ? srcBase(id).slice(0, -3).replace(/^parts$/, 'tile-fetch') : null, priority: 2},
     {name: 'engine-entry', test: id => srcBase(id) === 'engine-entry.ts', priority: 1},
 ];
 
@@ -409,7 +463,7 @@ const entries = {'map-jr-gl': 'src/index.ts', 'map-jr-gl-controls-more': 'src/co
 const compatCopy = {name: 'compat-copy', enforce: 'pre',
     resolveId: (id, importer) => /\/tile-cover\.ts$/.test(id) && /[\\/]src[\\/](compat[\\/]|geo[\\/]globe\.ts$)/.test(importer ?? '') ? path.resolve('src/geo/tile-cover.ts') + (/globe\.ts$/.test(importer) ? '?globe' : '?compat') : null};
 // (The production files keep the code of each message and its link, and not its text: scripts/message-codes.mjs, #2148.)
-await run(esm(entries), undefined, [messageCodes, controlCss, noColorsOnPage, compatCopy, engineFiles]);
+await run(esm(entries), undefined, [messageCodes, controlCss, engineThread(false), noColorsOnPage, compatCopy, engineFiles, chunkGlobals]);
 // The development build of the same entries (`<name>.dev.js`, the `development` condition of package.json). It differs
 // from the build above in `__DEV__` only: it loads the checks for common mistakes (src/page/mistakes.ts) after the map has
 // started, and the build above has no code for that. The name of a chunk has a hash of its content, so a chunk that is
@@ -437,7 +491,7 @@ const workerTexts = {name: 'worker-texts', enforce: 'pre', transform(code, id) {
     const files = [...sources].filter(f => f.startsWith('../src/')).map(f => [path.resolve('dist', f), readFileSync(path.resolve('dist', f), 'utf8')]);
     return withMap(new MagicString(code).overwrite(at + line.length - 3, at + line.length - 1, JSON.stringify(developmentTexts(files))), id);
 }};
-await run(esm(entries, {entryFileNames: '[name].dev.js'}), {__WORKER_SRC__: '""', __DEV__: 'true'}, [controlCss, noColorsOnPage, workerTexts, compatCopy, engineFiles]);
+await run(esm(entries, {entryFileNames: '[name].dev.js'}), {__WORKER_SRC__: '""', __DEV__: 'true'}, [controlCss, engineThread(false), noColorsOnPage, workerTexts, compatCopy, engineFiles, chunkGlobals]);
 for (const f in production) if (readFileSync('dist/' + f, 'utf8') !== production[f]) throw new Error(`The development build changed dist/${f}, a file of the production build.`);
 for (const {names, done} of compacting) (await done).forEach((r, i) => { writeFileSync('dist/' + names[i], r.code); if (r.map) writeFileSync(`dist/${names[i]}.map`, JSON.stringify(r.map)); });
 
@@ -457,8 +511,8 @@ const workerConst = {
         return withMap(new MagicString(code).overwrite(at, at + line.length, `const __WORKER_SRC__: string = ${JSON.stringify(workerSrc)};`), id);
     },
 };
-await run(esm({'map-jr-gl-standalone': 'src/standalone.ts'}, {codeSplitting: false}), {__DEV__: 'true'}, [noColorsOnPage, workerConst]);
-await run(esm({'map-jr-gl-maplibre-compat-standalone': 'src/maplibre-compat.ts'}, {codeSplitting: false}), {}, [noColorsOnPage, workerConst]);
+await run(esm({'map-jr-gl-standalone': 'src/standalone.ts'}, {codeSplitting: false}), {__DEV__: 'true'}, [noColorsOnPage, engineThread(false), workerConst]);
+await run(esm({'map-jr-gl-maplibre-compat-standalone': 'src/maplibre-compat.ts'}, {codeSplitting: false}), {}, [noColorsOnPage, engineThread(false), workerConst]);
 // The worker's source is in each standalone file once: a second copy would add about 400 KB to the file (#2711).
 for (const f of ['map-jr-gl-standalone', 'map-jr-gl-maplibre-compat-standalone']) {
     const copies = readFileSync(`dist/${f}.js`, 'utf8').split(JSON.stringify(workerSrc).slice(1, 201)).length - 1;

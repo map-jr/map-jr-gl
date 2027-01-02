@@ -105,7 +105,7 @@ export class TileBuilder {
     private async decoder(): Promise<ImageDecoder | undefined> {
         if (this.decodeImage || browserDecodes()) return this.decodeImage;
         const m = await part('webp');
-        return async bytes => { try { return await m.decodeImage(bytes); } catch (e) { if (!this.onPage) throw e; return this.onPage(bytes); } };
+        return async bytes => { try { return await m.decodeImage(bytes); } catch (e) { if (typeof document !== 'undefined' || !this.onPage) throw e; return this.onPage(bytes); } };
     }
     /** Where tile workers are (`serveTiles`): asks the thread of the engine for the pixels of an image. */
     onPage?: ImageDecoder;
@@ -181,7 +181,7 @@ export class TileBuilder {
      * drawn there, and its timers wait a second.)
      */
     private async imagesFirst() {
-        if (!this.images || globalThis.document?.hidden) return;
+        if (!this.images || typeof document !== 'undefined' && document.hidden) return;
         // (A turn of the event loop: an answer that has arrived starts its decode, and a decoded image is posted.)
         const turn = (ms?: number) => new Promise(r => setTimeout(r, ms));
         await turn();
@@ -310,7 +310,7 @@ export class TileBuilder {
                 const p = fetchTile(req.url, this.fetchFn, ac.signal, st, false, this.mlt.has(req.source) ? 'application/vnd.maplibre-tile' : undefined, this.pm);
                 this.loading.set(key, p);
                 try { bytes = await p; } finally { if (this.loading.get(key) === p) this.loading.delete(key); }
-                if (req.near) this.post?.(key, bytes ?? new Uint8Array(0));
+                if (typeof document === 'undefined' && req.near) this.post?.(key, bytes ?? new Uint8Array(0));
                 // The server answered 304 (the browser hands over the cached tile with its same `ETag`): the built tile is good, as in MapLibre GL JS (`etagUnmodified`, #2238).
                 if (bytes && req.etag && st.etag === req.etag) return {layers: {}, labels: Object.create(null), expires: st.expires, etag: st.etag, unchanged: true};
             }
@@ -497,7 +497,8 @@ export class PortBackend implements TileBackend {
     private port: Port;
     constructor(port: Port) {
         // (Structured clone refuses a Vue reactive proxy in the data of the page. Such a message goes as a JSON copy, #242.)
-        this.port = {postMessage: (m, t) => { try { port.postMessage(m, t); } catch (e) { if ((e as Error).name !== 'DataCloneError') throw e; port.postMessage(JSON.parse(JSON.stringify(m)), t); } }, onmessage: null};
+        // (In a worker, the data has come in a message, so it can go in one.)
+        this.port = typeof document === 'undefined' ? port : {postMessage: (m, t) => { try { port.postMessage(m, t); } catch (e) { if ((e as Error).name !== 'DataCloneError') throw e; port.postMessage(JSON.parse(JSON.stringify(m)), t); } }, onmessage: null};
         port.onmessage = e => {
             // The worker asks about a request: pass the question on, and the answer back.
             // (The answer can carry the number that the engine gave the question. The worker must get its own number back:
@@ -515,7 +516,7 @@ export class PortBackend implements TileBackend {
                 return;
             }
             // A worker without `OffscreenCanvas` asks for the pixels of an image (#4994). The engine is then on the page, which has a canvas.
-            if (e.data.type === 'pixels') {
+            if (typeof document !== 'undefined' && e.data.type === 'pixels') {
                 part('webp').then(m => m.pagePixels(e.data.bytes)).then(pixels => ({pixels}), (err): object => ({error: String(err.message)})).then(a => port.postMessage({...a, type: 'resourceResult', id: e.data.id}));
                 return;
             }
