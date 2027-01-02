@@ -987,11 +987,11 @@ export function svgParts(s: SVGScene): SVGParts {
                         at = (j: number) => chars.map((_, i) => (j ? Y : X)(c[i * 3 + j] + (j ? l.y + d(i) * Math.cos(c[i * 3 + 2]) : l.x - d(i) * Math.sin(c[i * 3 + 2])))).join(' ');
                     // `text-rotate` turns each glyph about the middle of its advance, 17/24 em above the middle of the line, as the map does (`textQuads`; #5557).
                     if (src.rotate) {
-                        const rc = Math.cos(src.rotate), rs = Math.sin(src.rotate), b = -(17 + BASELINE * EM) * k;
+                        const rc = Math.cos(src.rotate), rs = Math.sin(src.rotate);
                         c = [...c]; g &&= [...g];
                         for (let i = 0, j = 0; i < chars.length; i++, j += 3) {
                             const along = g ? g[j] : 1, x = Math.cos(c[j + 2]) * along, y = Math.sin(c[j + 2]) * along, px = g ? g[j + 1] : -y, py = g ? g[j + 2] : x;
-                            const a = line.advances[i] * k / 2, u = a - rc * a + rs * b, v = b - rs * a - rc * b, ax = x * rc + px * rs, ay = y * rc + py * rs;
+                            const gl = line.glyphs?.[i], a = line.advances[i] * k / 2, b = ((gl?.dy ?? 0) - (17 + BASELINE * EM) * (gl?.scale ?? 1)) * k, u = a - rc * a + rs * b, v = b - rs * a - rc * b, ax = x * rc + px * rs, ay = y * rc + py * rs;
                             if (!along) continue;
                             c[j] += x * u + px * v; c[j + 1] += y * u + py * v; c[j + 2] = Math.atan2(ay, ax);
                             if (g) { g[j] = Math.hypot(ax, ay); g[j + 1] = px * rc - x * rs; g[j + 2] = py * rc - y * rs; }

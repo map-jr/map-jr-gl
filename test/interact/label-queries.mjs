@@ -1788,7 +1788,7 @@ export default async function labelQueries({page, mode, workerCan}) {
             ['ml', 'main', 'worker'].every(r => spaceText[r].on === 'false0,true0 false1,true1 false2,true2 false3,true3' && !spaceText[r].beside.trim()), JSON.stringify(spaceText));
         // `text-anchor` top and bottom move CJK text that stands in a column across its line, as in MapLibre GL JS, and a query finds the text
         // where it is drawn (#6073). `ink` is the middle of the text and `found` that of the points that a query finds, in pixels from the middle of the line.
-        const columnText = (cases, camera = {}) => page.evaluate(async ([cases, {projection = 'mercator', ...camera}]) => {
+        const columnText = (cases, camera = {}) => page.evaluate(async ([cases, {projection = 'mercator', font = 'Open Sans Semibold,Arial Unicode MS Bold', ...camera}]) => {
             const out = {}, g = Object.assign(document.createElement('canvas'), {width: 600, height: 400}).getContext('2d', {willReadFrequently: true});
             const places = cases.map((_, k) => [k % 3 * 200 + 100, k < 3 ? 100 : 300]);
             for (const [lib, renderer] of [['ml'], ['ours', 'main'], ['ours', 'worker']]) {
@@ -1800,7 +1800,8 @@ export default async function labelQueries({page, mode, workerCan}) {
                 const line = (k, [x, y] = places[k], c = Math.cos(cases[k][1] * Math.PI / 180) * 90, s = Math.sin(cases[k][1] * Math.PI / 180) * 90) => ({type: 'Feature', properties: {k}, geometry: {type: 'LineString', coordinates: [at(x - c, y - s), at(x + c, y + s)]}});
                 const m = new mod.Map({container: el, ...renderer && {renderer}, center: [0, 0], zoom: 4, ...camera, attributionControl: false, fadeDuration: 0, pixelRatio: 1, canvasContextAttributes: {preserveDrawingBuffer: true}, style: {version: 8, projection: {type: projection}, glyphs: location.origin + '/test-glyphs-2942/{fontstack}/{range}.pbf',
                     sources: {l: {type: 'geojson', data: {type: 'FeatureCollection', features: cases.map((_, k) => line(k))}}}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, ...cases.map(([anchor,, field, extra], k) => ({id: `c${k}`, type: 'symbol', source: 'l', filter: ['==', ['get', 'k'], k],
-                        layout: {'symbol-placement': 'line-center', 'text-field': field ?? '東京都', 'text-size': 20, 'text-anchor': anchor, 'text-allow-overlap': true, 'text-font': ['Open Sans Semibold,Arial Unicode MS Bold'], ...extra}, paint: {'text-color': '#00f'}}))]}});
+                        layout: {'symbol-placement': 'line-center', 'text-field': field ?? '東京都', 'text-size': 20, 'text-anchor': anchor, 'text-allow-overlap': true, 'text-font': [font], ...extra}, paint: {'text-color': '#00f'}}))]}});
+                m.once('style.load', () => { for (const [name, width, height] of [['wide', 36, 16], ['tall', 16, 36], ['square', 30, 30]]) m.addImage(name, {width, height, data: new Uint8Array(width * height * 4)}); });
                 const event = name => new Promise((ok, no) => { m.once(name, ok); setTimeout(() => no(Error('no ' + name)), 30000); });
                 try {
                     await event('idle');
@@ -1821,7 +1822,7 @@ export default async function labelQueries({page, mode, workerCan}) {
             return out;
         }, [cases, camera]);
         // (On tilted ground the map draws each glyph with the perspective at one point of it, and MapLibre GL JS with that of each corner: up to 1.7 px apart.)
-        const sameColumns = (t, tilted) => ['main', 'worker'].every(r => t.ml.length === 6 && t[r].length === 6 && t.ml.every((b, k) => { const a = t[r][k]; return a.n > 25 && [0, 1].every(i => Math.abs(a.ink[i] - b.ink[i]) < (tilted ? 2 : 1) && Math.abs(a.found[i] - a.ink[i]) < 4); }));
+        const sameColumns = (t, tilted, far = 4) => ['main', 'worker'].every(r => t.ml.length === 6 && t[r].length === 6 && t.ml.every((b, k) => { const a = t[r][k]; return a.n > 25 && [0, 1].every(i => Math.abs(a.ink[i] - b.ink[i]) < (tilted ? 2 : 1) && Math.abs(a.found[i] - a.ink[i]) < far); }));
         const columnAnchors = await columnText([['top', 80], ['bottom', 80], ['center', 80], ['top', -70], ['bottom', -70], ['bottom', 80, 'A東b京']]);
         check('[compat] text-anchor top and bottom move CJK text in a column across its line, as in MapLibre GL JS, and a query finds it where it is drawn, with both renderers (#6073)',
             sameColumns(columnAnchors), JSON.stringify(columnAnchors));
@@ -1829,13 +1830,29 @@ export default async function labelQueries({page, mode, workerCan}) {
         const turnCases = [['center', 80, , {'text-rotate': 40}], ['center', 80, , {'text-rotate': 90}], ['top', 80, , {'text-rotate': -60}], ['center', -70, , {'text-rotate': 180}], ['bottom', -70, , {'text-rotate': 40}], ['center', 80, 'A東b京', {'text-rotate': 90}]];
         const columnTurns = [await columnText(turnCases), await columnText(turnCases, {pitch: 60, projection: 'globe'})];
         check('[compat] text-rotate turns CJK text in a column along a line about the same point as in MapLibre GL JS, flat and on a tilted globe, and a query finds it where it is drawn, with both renderers (#6096)',
-            columnTurns.every(sameColumns), JSON.stringify(columnTurns));
+            columnTurns.every((t, tilted) => sameColumns(t, tilted)), JSON.stringify(columnTurns));
         // The characters that stand upright in a column beside a section of another `font-scale` have the place of MapLibre GL JS, and a query finds them there (#6097).
         const scaled = (...parts) => ['format', ...parts.flatMap(([text, scale = 1, more]) => [text, {'font-scale': scale, ...more}])], large = scaled(['東'], ['京', 1.4], ['都']);
         const scales = [['center', 80, large], ['top', 80, large], ['center', -70, large, {'text-rotate': 40}], ['center', 80, scaled(['東京', 0.7])], ['center', 80, large, {'text-line-height': 2}], ['center', -70, scaled(['東'], ['京', 1.4, {'vertical-align': 'top'}], ['都', 1, {'vertical-align': 'center'}])]];
         const columnScales = [await columnText(scales), await columnText(scales, {pitch: 60, projection: 'globe'})];
         check('[compat] CJK text in a column along a line with a section of another font-scale has the place of MapLibre GL JS, flat and on a tilted globe, and a query finds it where it is drawn, with both renderers (#6097)',
-            columnScales.every(sameColumns), JSON.stringify(columnScales));
+            columnScales.every((t, tilted) => sameColumns(t, tilted)), JSON.stringify(columnScales));
+        // A digit or a capital that stands upright at the end of a column does not move the column from its place in MapLibre GL JS (#6128). (The texts are the same from both ends, so that the middle of `ink` is that of the text.)
+        // (With a font that no system has, both libraries draw 東 in `sans-serif`, so that the glyphs are the same on each system; #6147.)
+        const font = 'No Such Font Regular', endCases = [['center', 80, '1東1'], ['center', -70, 'A東A'], ['left', 80, '1東1'], ['top', 80, '1東1', {'text-letter-spacing': 0.2}], ['center', -70, scaled(['1', 1.4], ['東'], ['1', 1.4])], ['center', 80, 'A東A', {'text-rotate': 90}]];
+        const columnEnds = [await columnText(endCases, {font}), await columnText(endCases, {font, pitch: 60, projection: 'globe'})];
+        check('[compat] CJK text in a column along a line that ends with an upright digit or capital has the place of MapLibre GL JS, flat and on a tilted globe, and a query finds it where it is drawn, with both renderers (#6128)',
+            columnEnds.every((t, tilted) => sameColumns(t, tilted)), JSON.stringify(columnEnds));
+        // `text-rotate` turns a glyph that lies along the line in a section of another `font-scale` about the point of MapLibre GL JS (#6129).
+        const turnedScales = [['center', 20, scaled(['HHH', 1.5]), {'text-rotate': 90}], ['center', 20, scaled(['HHH', 1.4]), {'text-rotate': 180}], ['center', -30, scaled(['H', 1.5], ['HH'], ['H', 1.5]), {'text-rotate': 40}], ['center', 20, scaled(['HHH', 0.6]), {'text-rotate': 90}], ['top', -30, scaled(['H', 0.6, {'vertical-align': 'top'}], ['HH'], ['H', 0.6, {'vertical-align': 'top'}]), {'text-rotate': -30}], ['center', 80, scaled(['東'], ['b', 1.5], ['東']), {'text-rotate': 90}]];
+        const scaleTurns = [await columnText(turnedScales, {font}), await columnText(turnedScales, {font, pitch: 60, projection: 'globe'})];
+        check('[compat] text-rotate turns a section of another font-scale along a line about the same point as in MapLibre GL JS, flat and on a tilted globe, and a query finds it where it is drawn, with both renderers (#6129)',
+            scaleTurns.every((t, tilted) => sameColumns(t, tilted)), JSON.stringify(scaleTurns));
+        // An image wider than one em moves the characters that stand upright in its column across the line, as in MapLibre GL JS (#6130). (The images are transparent, so that `ink` is of the text. They stay on the line, and a query finds them too, so `found` is farther from `ink`.)
+        const withImage = (name, scale = 1) => ['format', '東', {'font-scale': scale}, ['image', name], {}, '東', {'font-scale': scale}], imageCases = [['center', 80, withImage('wide')], ['top', -70, withImage('wide')], ['center', 88, withImage('tall')], ['center', 80, withImage('square'), {'text-rotate': 40}], ['bottom', 80, withImage('wide', 1.4)], ['center', -70, withImage('wide'), {'text-rotate': 90}]];
+        const columnImages = [await columnText(imageCases, {font}), await columnText(imageCases, {font, pitch: 60, projection: 'globe'})];
+        check('[compat] CJK text in a column along a line with an image wider than one em has the place of MapLibre GL JS, flat and on a tilted globe, and a query finds it where it is drawn, with both renderers (#6130)',
+            columnImages.every((t, tilted) => sameColumns(t, tilted, 9)), JSON.stringify(columnImages));
         // At pitch 0 and 1 a symbol that `symbol-height-offset` raises or lowers by 5 km has the size and the place of MapLibre GL JS, and a query finds it
         // there (#6070): text, text on the ground and icons, with a height of the layer and one of the data. `ink` is the middle of the symbol in
         // pixels from the middle of the map, `dark` its pixels, and `found` and `n` the middle and the count of the points that a query finds.
