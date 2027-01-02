@@ -19,10 +19,13 @@ export const GLOBALS = {Math: null, Array: ['isArray']};
  * Finds each read of a member of a global of `GLOBALS` in `code` (`Math.floor`, `Math.PI`, `Array.isArray`) and gives
  * the edits that replace it with a name that the module `GLOBALS_MODULE` exports (`Math_floor`). The minifier gives each
  * such name one or two letters, which it cannot do for `Math.floor` (#1948).
- * @returns The edits as `[start, end, text]`, in the order of `code`, and the import to append to the module, or `null`.
+ * @param {number} [least] A member that `code` reads fewer times keeps its name, because its declaration would cost more than it saves.
+ * @returns The edits as `[start, end, text]`, in the order of `code`, the import to append to the module, or `null`, and
+ * the `declaration` of the same names, for a built file that cannot import them.
  */
-export function aliasGlobals(code, file = 'x.ts') {
-    const edits = [], names = new Set();
+export function aliasGlobals(code, file = 'x.ts', least = 1) {
+    let edits = [];
+    const names = new Set();
     const walk = (node, parent) => {
         if (!node || typeof node.type !== 'string') return;
         const o = node.type === 'MemberExpression' && !node.computed && node.object.type === 'Identifier' && node.property.type === 'Identifier' ? node.object.name : null;
@@ -40,7 +43,13 @@ export function aliasGlobals(code, file = 'x.ts') {
         }
     };
     walk(parseAst(code, {lang: 'ts'}, file), null);
-    return {edits, import: names.size ? `\nimport {${[...names].join(', ')}} from ${JSON.stringify(GLOBALS_MODULE)};\n` : null};
+    const count = {};
+    for (const [, , n] of edits) count[n] = (count[n] ?? 0) + 1;
+    edits = edits.filter(e => count[e[2]] >= least);
+    for (const n in count) if (count[n] < least) names.delete(n);
+    const declaration = Object.keys(GLOBALS).map(o => [o, [...names].filter(n => n.startsWith(o + '_')).map(n => `${n.slice(o.length + 1)}: ${n}`)])
+        .filter(([, list]) => list.length).map(([o, list]) => `const {${list.join(', ')}} = ${o};`).join('');
+    return {edits, declaration, import: names.size ? `\nimport {${[...names].join(', ')}} from ${JSON.stringify(GLOBALS_MODULE)};\n` : null};
 }
 
 /** The text of the module `GLOBALS_MODULE`: one export for each member. The bundler leaves out the ones that no module imports. */

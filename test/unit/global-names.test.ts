@@ -2,7 +2,7 @@
 // name of one module, which the minifier shortens (#1948).
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
+import {readFileSync, readdirSync} from 'node:fs';
 // @ts-expect-error a script without type declarations
 import {aliasGlobals, globalsModule} from '../../scripts/global-names.mjs';
 
@@ -36,4 +36,20 @@ test('the built worker file reads no member of Math from Math', () => {
     // (The module of the names reads each member once.)
     const code = readFileSync('dist/map-jr-gl-worker.js', 'utf8'), reads = code.match(/\bMath\.\w+/g) ?? [];
     assert.equal(reads.length, new Set(reads).size, reads.join(' '));
+});
+
+test('a chunk of the page declares the names that it reads often enough itself, and the others stay', () => {
+    const {edits, declaration} = aliasGlobals('f(Math.max(a, 1), Math.max(b, 1), Math.PI, Array.isArray(a), Array.isArray(b));', 'x.js', 2);
+    assert.deepEqual(edits.map((e: [number, number, string]) => e[2]), ['Math_max', 'Math_max', 'Array_isArray', 'Array_isArray']);
+    assert.equal(declaration, 'const {max: Math_max} = Math;const {isArray: Array_isArray} = Array;');
+});
+
+test('the built chunks of the engine and of the globe, and the part of the globe, read few members of Math from Math', () => {
+    const files = readdirSync('dist').filter(f => /^map-jr-gl-((engine-entry|globe)-[\w-]{8}|worker-globe)\.js$/.test(f));
+    assert.ok(files.length >= 3, files.join());
+    for (const f of files) {
+        const reads = (readFileSync('dist/' + f, 'utf8').match(/\bMath\.\w+/g) ?? []).sort();
+        // (A member that is read once or twice keeps its name.)
+        for (const r of new Set(reads)) assert.ok(reads.filter(x => x === r).length < 3, `${f} reads ${r} often`);
+    }
 });

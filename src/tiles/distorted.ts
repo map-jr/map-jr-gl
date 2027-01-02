@@ -3,7 +3,7 @@
 
 /** A canvas of `w` × `h` pixels: an OffscreenCanvas where there is one, and otherwise a canvas element. */
 export function canvas(w: number, h: number): OffscreenCanvas | HTMLCanvasElement {
-    return typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(w, h)
+    return typeof document === 'undefined' || typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(w, h)
         : Object.assign((globalThis as any).document.createElement('canvas') as HTMLCanvasElement, {width: w, height: h});
 }
 

@@ -441,6 +441,11 @@ export const skyShows = (tr: Transform, g: Scene['globe']) => [0, 1, 2, 3].some(
     return !(Math.acos(-(q[0] * g.cam[0] + q[1] * g.cam[1] + q[2] * g.cam[2]) / d / Math.hypot(...q)) - Math.asin(Math.min(1 / d, 1)) < -4 / tr.cameraDistance);
 });
 
+/** The fonts that the canvases of this thread draw with. */
+const fontSet = (): any => typeof document === 'undefined' ? (globalThis as any).fonts : document.fonts;
+/** The camera as numbers, to compare. */
+const cameraNow = (tr: Transform) => [tr.lng, tr.lat, tr.zoom, tr.bearing, tr.pitch, tr.roll, tr.elevation, ...tr.padding];
+
 export class Engine {
     tr = new Transform();
     /** The buildings of the last frame, for `nearestWall` of the transform, or null when a custom layer can draw at any place. */
@@ -673,7 +678,7 @@ export class Engine {
         this.rawElevation = (o.centerHeight ?? 0) / (o.style.terrain?.exaggeration || 1);
         this.renderer = new GLRenderer(canvas, o.antialias);
         this.renderer.iconOf = this.icon;
-        this.renderer.onWait = on => this.waiting?.(on);
+        if (typeof document === 'undefined') this.renderer.onWait = on => this.waiting?.(on);
         this.renderer.loadGrid = gridColor(o.grid);
         (canvas as EventTarget).addEventListener('webglcontextlost', () => { if (!this.lost) { this.lost = true; this.emit({type: 'contextlost'}); } }); // (not when the map itself freed the context)
         this.atlas = new GlyphAtlas(o.fontFamily);
@@ -1336,7 +1341,7 @@ export class Engine {
         // (The sheets go into one texture: together they are bounded as one sheet is.)
         try { checkImage(width, height, MAX_IMAGE_PIXELS, 'sprite image', spec, this.renderer.maxTexture); } catch (err) { this.closeSheets(); this.sheets.clear(); this.emit({type: 'error', message: String((err as Error).message), ...failed(err)}); return; }
         // (Without OffscreenCanvas the engine runs on the page, and the sheets go into a canvas element.)
-        const all = loaded.length > 1 ? typeof OffscreenCanvas != 'undefined' ? new OffscreenCanvas(width, height) : Object.assign(document.createElement('canvas'), {width, height}) : null, ctx = all?.getContext('2d');
+        const all = loaded.length > 1 ? typeof document === 'undefined' || typeof OffscreenCanvas != 'undefined' ? new OffscreenCanvas(width, height) : Object.assign(document.createElement('canvas'), {width, height}) : null, ctx = all?.getContext('2d');
         let top = 0;
         for (const {id, sprite, image} of loaded) {
             ctx?.drawImage(image, 0, top);
@@ -1371,7 +1376,7 @@ export class Engine {
         if (!rec) return;
         rec.dropped = true;
         if (!rec.face) return;
-        ((globalThis as any).fonts ?? (globalThis as any).document?.fonts).delete(rec.face);
+        fontSet().delete(rec.face);
         this.faces = this.faces.filter(f => f !== rec.face);
         // (Firefox keeps drawing a deleted face in a worker under its family name, so a family without faces is not named any
         // more, and a family that comes back gets a new name; #4183.)
@@ -1382,7 +1387,7 @@ export class Engine {
 
     /** Loads web fonts into whichever thread the engine runs on, then redraws all text with them. */
     private loadFonts(fonts: FontSource[]) {
-        const set = (globalThis as any).fonts ?? (globalThis as any).document?.fonts;
+        const set = fontSet();
         // (A face that was loaded before is not loaded again: a new style or description with the same faces costs no request.)
         const todo = fonts.filter(f => !this.fontsLoaded.has(fontKey(f))).map(f => { const rec = {name: f.name ?? f.family, ranges: codeRanges(f.unicodeRange)}; this.fontsLoaded.set(fontKey(f), rec); return {f, rec} as {f: FontSource, rec: {face?: FontFace, dropped?: boolean, name: string, ranges: number[][]}}; });
         if (!todo.length) return;
@@ -1647,7 +1652,7 @@ export class Engine {
                 // Inertia: carry on at a fraction of the release speed and decelerate steadily.
                 const dist = Math.hypot(c.dx, c.dy), linearity = 0.3;
                 if (!dist) break;
-                this.unadjust(); this.cameraUpdate?.(tr, false, true);
+                this.unadjust(); if (typeof document !== 'undefined') this.cameraUpdate?.(tr, false, true);
                 // (Two pointer events can have the same time where the clock of the browser is coarse.)
                 const speed = Math.min(1400, dist * linearity / (Math.max(c.ms, 1) / 1000)), seconds = speed / (2500 * linearity), amount = speed * seconds / 2;
                 this.grab = null;
@@ -1809,7 +1814,7 @@ export class Engine {
                 part('query').then(m => m.queryElevation.call(this, c)).then(value => this.emit({type: 'result', id: c.id, value}), err => this.emit({type: 'result', id: c.id, error: String(err.message)}));
                 return;
             case 'repaint':
-                if (c.now) { this.inResize = true; try { this.frame(); } finally { this.inResize = false; } }
+                if (typeof document !== 'undefined' && c.now) { this.inResize = true; try { this.frame(); } finally { this.inResize = false; } }
                 break;
             // (A frame that a paused engine did not draw is drawn now, once for all the changes.)
             case 'pause': this.paused = c.on; if (this.wants !== this.served) this.repaint(); return;
@@ -1829,7 +1834,7 @@ export class Engine {
                 // (Safari kept the pixels of a bitmap that is not closed: 2 MB for each map with a sprite, #5510. The bitmap of a protocol is a copy.)
                 this.spriteUrl = ''; this.closeSheets();
                 this.renderer.destroy();
-                for (const face of this.faces) ((globalThis as any).fonts ?? (globalThis as any).document?.fonts).delete(face);
+                for (const face of this.faces) fontSet().delete(face);
                 return;
             case 'frames': this.reportFrames = c.on; break;
             case 'now': this.frozen = c.at === null ? null : c.at - Date.now() + performance.now(); break;
@@ -1845,7 +1850,7 @@ export class Engine {
                 if (!this.drew || this.scheduled) break;
                 raf(() => this.pong());
                 return;
-            case 'snapshot': this.shots.push(c); break;
+            case 'snapshot': if (typeof document === 'undefined') this.shots.push(c); break;
             case 'requests': this.rules = c.rules; for (const b of this.backends) b.setRequests(c.rules, this.ask); break;
             case 'resourceResult': this.asked.get(c.id)?.(c); this.asked.delete(c.id); break;
             case 'online': {
@@ -1858,9 +1863,9 @@ export class Engine {
             }
             case 'tileReport': this.tap = c.on; return;
             case 'tileLoads': this.tellLoads = c.on; return;
-            case 'custom': this.renderer.custom = c.draw; this.emit({type: 'result', id: c.id, value: this.renderer.gl}); break;
-            case 'glImages': this.emit({type: 'result', id: c.id, value: (name: string) => { const i = this.images.get(name); return i && [this.renderer.gl, this.renderer.spriteTexture(), i.x, i.y, i.width, i.height, i]; }}); break;
-            case 'cameraUpdate': this.cameraUpdate = c.fn as typeof this.cameraUpdate; this.cameraUpdated = this.cameraNow(); break;
+            case 'custom': if (typeof document !== 'undefined') { this.renderer.custom = c.draw; this.emit({type: 'result', id: c.id, value: this.renderer.gl}); } break;
+            case 'glImages': if (typeof document !== 'undefined') this.emit({type: 'result', id: c.id, value: (name: string) => { const i = this.images.get(name); return i && [this.renderer.gl, this.renderer.spriteTexture(), i.x, i.y, i.width, i.height, i]; }}); break;
+            case 'cameraUpdate': if (typeof document !== 'undefined') { this.cameraUpdate = c.fn as typeof this.cameraUpdate; this.cameraUpdated = cameraNow(this.tr); } break;
             case 'bound': tr.customConstrain = c.fn as typeof tr.customConstrain; tr.set(undefined); this.emit({type: 'result', id: c.id, value: 0}); break;
         }
         this.repaint();
@@ -2092,10 +2097,10 @@ export class Engine {
             this.armed = false;
             if (!this.scheduled) return;
             const t = performance.now();
-            this.gap = Math.min(t - this.rafAt, this.gap + 1); this.rafAt = t;
+            if (typeof document === 'undefined') { this.gap = Math.min(t - this.rafAt, this.gap + 1); this.rafAt = t; }
             // (A resize draws its frame at once. When nothing has asked for a frame since that frame started, the frame
             // that was asked for before it would draw the same picture a second time.)
-            this.scheduled = false; this.idleSend?.(); if (this.paused && this.rest) this.catchUp(); else if (this.wants !== this.served) { if (this.gpuBehind()) { const skip = this.skipPreFrame; this.wants--; this.repaint(); this.skipPreFrame = skip; } else if (this.held && !this.ahead?.(this.took)) this.owed = t; else this.frame(); }
+            this.scheduled = false; this.idleSend?.(); if (this.paused && this.rest) this.catchUp(); else if (this.wants !== this.served) { if (typeof document === 'undefined' && this.gpuBehind()) { const skip = this.skipPreFrame; this.wants--; this.repaint(); this.skipPreFrame = skip; } else if (typeof document === 'undefined' && this.held && !this.ahead?.(this.took)) this.owed = t; else this.frame(); }
             if (typeof document !== 'undefined') setTimeout(() => { if (!this.scheduled && !this.armed) { this.armed = true; this.nextFrame(); } });
         });
     }
@@ -2140,10 +2145,12 @@ export class Engine {
     private fence?: WebGLSync | null = typeof document === 'undefined' && /Firefox\//.test(navigator.userAgent) ? null : undefined;
     private fenceAt = 0;
     private fenceUp() {
+        if (typeof document !== 'undefined') return;
         const gl = this.fence === null && this.renderer.gl;
         if (gl && !gl.isContextLost()) { this.fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0); this.fenceAt = performance.now(); }
     }
     private gpuBehind() {
+        if (typeof document !== 'undefined') return false;
         const f = this.fence, gl = f && this.renderer.gl;
         if (!gl || gl.isContextLost()) return false;
         if (gl.getSyncParameter(f, gl.SYNC_STATUS) !== gl.SIGNALED && performance.now() - this.fenceAt < 1000) return true;
@@ -2161,6 +2168,7 @@ export class Engine {
     private rafAt = 0;
     private gap = 16;
     release() {
+        if (typeof document !== 'undefined') return;
         this.held = false;
         if (this.owed) {
             const skip = this.skipPreFrame, soon = performance.now() - this.owed < this.gap / 2 && !/Chrome\//.test(navigator.userAgent);
@@ -2820,9 +2828,8 @@ export class Engine {
      * camera changed, so that a map whose function always changes the camera still goes idle (#1970), and a map at rest stays where it is (#5047).
      */
     private cameraUpdated?: number[];
-    private cameraNow() { const tr = this.tr; return [tr.lng, tr.lat, tr.zoom, tr.bearing, tr.pitch, tr.roll, tr.elevation, ...tr.padding]; }
     /** Before a step of a gesture (a pan, a zoom, a turn, a frame of the inertia): it starts from the camera that the gesture asked for (see `cameraFrame` of the compat entry). */
-    private unadjust() { this.cameraUpdate?.(this.tr, true); }
+    private unadjust() { if (typeof document !== 'undefined') this.cameraUpdate?.(this.tr, true); }
     // A frame has one time, the time at its start, as in MapLibre GL JS: the camera of a follow and the live point that it
     // follows are placed at it (#4512). The time of `requestAnimationFrame` is earlier by the callbacks that ran before this one.
     private frame() {
@@ -2866,10 +2873,10 @@ export class Engine {
         const cameraAnimating = this.animate(frozen ?? now), animating = cameraAnimating;
         // (As in MapLibre GL JS, the camera that the function returns is the one that the frame draws, #1711.)
         let proposed = false;
-        if (this.cameraUpdate && !this.cameraUpdated?.every((v, i) => v === this.cameraNow()[i])) {
-            const before = this.cameraNow().join();
+        if (typeof document !== 'undefined' && this.cameraUpdate && !this.cameraUpdated?.every((v, i) => v === cameraNow(this.tr)[i])) {
+            const before = cameraNow(this.tr).join();
             try { this.cameraUpdate(tr); } catch (e) { this.emit({type: 'error', message: String((e as Error)?.message ?? e)}); }
-            this.cameraUpdated = this.cameraNow();
+            this.cameraUpdated = cameraNow(this.tr);
             // (A function that sets the camera back leaves the camera as it was, but the page still gets the move that proposed the change: a controlled map follows it with its state, #3605.)
             proposed = before !== this.cameraUpdated.join();
         }
@@ -3544,11 +3551,13 @@ export class Engine {
             // WebKit gives blank pixels for the canvas of the page whose control went to a worker; #965.)
             // (In Chromium the call waits until the GPU has done the work queued before, also that of other canvases, and the worker takes no
             // message meanwhile. The page knows from `waiting` that the worker is not lost, #5797.)
-            const shots = this.shots.splice(0);
-            if (shots[0]) this.waiting?.(true);
-            for (const c of shots) (this.canvas as OffscreenCanvas).convertToBlob({type: c.mime, quality: c.quality})
-                .then(value => this.emit({type: 'result', id: c.id, value}), err => this.emit({type: 'result', id: c.id, error: '[map-jr-gl] E44 toBlob(): the browser could not encode the image as ' + c.mime + '. ' + err}));
-            if (shots[0]) this.waiting?.(false);
+            if (typeof document === 'undefined') {
+                const shots = this.shots.splice(0);
+                if (shots[0]) this.waiting?.(true);
+                for (const c of shots) (this.canvas as OffscreenCanvas).convertToBlob({type: c.mime, quality: c.quality})
+                    .then(value => this.emit({type: 'result', id: c.id, value}), err => this.emit({type: 'result', id: c.id, error: '[map-jr-gl] E44 toBlob(): the browser could not encode the image as ' + c.mime + '. ' + err}));
+                if (shots[0]) this.waiting?.(false);
+            }
         }
         // In a worker, the frame of the `OffscreenCanvas` goes to the page at the end of this task, so `idle` goes in a task
         // after it (#555), or from the next frame that the engine asks for before that task. It does not wait for the next
