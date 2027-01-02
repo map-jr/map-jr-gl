@@ -2152,7 +2152,7 @@ function followLine(
     // where the line does not (#4030).
     // A single glyph has one center: as in MapLibre GL JS, its direction is that of the line from the anchor to the next
     // point of the line (#4005).
-    let col = false, flip = false;
+    let col = false, flip = false, late = 0;
     if (l.keepUpright) {
         const one = ad.length === 1, along = l.offset[0] * EM * size;
         let first = cum[anchorIndex] - lead + along + ad[0] * size / 2, p0 = first, p1 = first + span;
@@ -2165,7 +2165,9 @@ function followLine(
             col = true; ad = F.va; dir = Y;
             let len = 0;
             for (let i = 0; i < ad.length; i++) len += ad[i] * size + (i ? spacing : 0);
-            span = len - (ad[0] + ad[ad.length - 1]) * size / 2; lead = len * at0; first = cum[anchorIndex] - lead + along + ad[0] * size / 2;
+            // (As in MapLibre GL JS (`justifyLine`), the column is centered with the advance of its last glyph and not with its step down the column, #6128.)
+            late = (ad[ad.length - 1] - line.advances[ad.length - 1]) * shift * size;
+            span = len - (ad[0] + ad[ad.length - 1]) * size / 2; lead = len * at0 - late; first = cum[anchorIndex] - lead + along + ad[0] * size / 2;
             p0 = first; p1 = first + span;
         }
         if (at(dir, p1, a1) < at(dir, p0, anchorIndex)) {
@@ -2198,7 +2200,7 @@ function followLine(
     // along the longest row, which covers the others, because the rows are centered (#6069).)
     // (`text-rotate` turns each glyph about a point 17 units above the middle of its row (see `textQuads` in gl.ts), which moves
     // its middle by (`turnX`, `turnY`) along and across the line. The circles of a query move so too.)
-    const v = side(l.anchor, .5, true), over = flip || !!v || !!l.rotate || col && !!(rows[1] || top.scale) || top.width < sh.width || last.width < sh.width, seen = drawn && over;
+    const v = side(l.anchor, .5, true), over = flip || !!v || !!l.rotate || !!late || col && !!(rows[1] || top.scale) || top.width < sh.width || last.width < sh.width, seen = drawn && over;
     // (A line of rich text puts its baseline where the same line at a point has it (`lineMiddle`): a line with a larger
     // "font-scale" is taller, and its baseline is lower, as in MapLibre GL JS (`shapeLines`, `align`; #4143).)
     // (`lane`: how far the vertical part of `text-anchor` (#6073) and the empty rows (#6064) move the one row of a column across
