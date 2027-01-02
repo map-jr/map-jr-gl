@@ -366,16 +366,18 @@ const eased = (e: Ease, t: number, q = e.easing, j = t * 64 | 0) => Array.isArra
 /** Puts `tr` where the animation `e` is at the progress `k` (0 to 1, after the easing). */
 function pose(tr: Transform, e: Ease, k: number) {
     const v = e.from.map((f, i) => f + (e.to[i] - f) * k);
-    let part = k;
+    // (As in MapLibre GL JS, the center goes ahead of a zoom in and stays behind a zoom out, so that the movement on the screen is even, #6156.)
+    let part = k * 2 ** (clamp(e.to[2] - e.from[2], -1, 1) * (1 - k));
     if (e.fly) {
         // flyTo (van Wijk and Nuij, as in MapLibre GL JS): w is the width of the view relative to the start, u the
         // part of the way that the center has gone. (A flight of the zoom alone has no way; a follow that has one by the time its
         // point arrives goes along it with the progress, #4598.)
         const [r0, rho, S, c, sign] = e.fly, s = k * S;
         const u = sign ? +!!e.chase * k : c * (Math.cosh(r0) * Math.tanh(r0 + rho * s) - Math.sinh(r0));
-        v[0] = e.from[0] + (e.to[0] - e.from[0]) * u; v[1] = e.from[1] + (e.to[1] - e.from[1]) * u; part = u;
+        part = u;
         v[2] = k < 1 ? e.from[2] - Math.log2(sign ? Math.exp(sign * rho * s) : Math.cosh(r0) / Math.cosh(r0 + rho * s)) : e.to[2];
     }
+    for (const i of [0, 1]) v[i] = e.from[i] + (e.to[i] - e.from[i]) * part;
     const b = e.bend && bent(e.bend, k);
     if (b) for (const i in b) if (!e.way || +i > 1) v[i] += b[i];
     // (New limits hold before the place of `around` is set, so that it stays under its pixel.)

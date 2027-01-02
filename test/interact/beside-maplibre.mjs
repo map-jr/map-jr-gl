@@ -750,6 +750,27 @@ export default async function besideMapLibre({page, mode}) {
         check(`[${mode}] maplibre-compat: offset without a center keeps the place at the offset, as in MapLibre GL JS (#5492)`, Math.abs(r.maplibre['zoomTo 0 60']?.[0] - 3) > 5 && !off.length, JSON.stringify(off.length ? off.map(k => [k, r.maplibre[k], r.compat[k]]) : r.maplibre['zoomTo 0 60']));
     }
 
+    // #6156: in an ease with a center and a zoom, the center goes ahead of a zoom in and stays behind a zoom out. The easing stays at one part of
+    // the way, so that the first `move` has the camera of that part at any speed of the runner.
+    {
+        const r = await beside(page, mode, async ({ready}) => {
+            const m = await ready(), out = {}, ends = {in: 3.5, 'a little in': 2.5, out: 1, 'a little out': 1.5, 'no zoom': undefined};
+            for (const type of ['mercator', 'globe']) {
+                if (type === 'globe') { m.setProjection({type}); await new Promise(r => m.once('idle', r)); }
+                for (const name in ends) for (const part of [0.3, 0.7]) {
+                    m.jumpTo({center: [0, 0], zoom: 2});
+                    await new Promise(r => { m.once('move', r); m.easeTo({center: [30, 20], ...ends[name] && {zoom: ends[name]}, duration: 5000, easing: t => t < 1 ? part : 1}); });
+                    out[`${type} ${name} ${part}`] = [m.getCenter().lng, m.getCenter().lat, m.getZoom()];
+                    m.stop();
+                }
+            }
+            return out;
+        });
+        const keys = Object.keys(r.maplibre), off = keys.filter(k => r.maplibre[k].some((v, i) => !(Math.abs(v - r.compat[k]?.[i]) < 0.01)));
+        check(`[${mode}] maplibre-compat: easeTo with a center and a zoom has the path of MapLibre GL JS, flat and on the globe (#6156)`, keys.length === 20 && r.maplibre['mercator in 0.3'][0] > 14 && r.maplibre['globe out 0.3'][0] < 7 && !off.length,
+            JSON.stringify(off.length ? off.map(k => [k, r.maplibre[k], r.compat[k]]) : r.maplibre['mercator in 0.3']));
+    }
+
     // #5321: small differences that pages and wrappers read.
     {
         const png = `${origin}/beside-5321.png`;
