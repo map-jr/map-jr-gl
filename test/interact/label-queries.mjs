@@ -1842,6 +1842,11 @@ export default async function labelQueries({page, mode, workerCan}) {
         const columnEnds = [await columnText(endCases, {font}), await columnText(endCases, {font, pitch: 60, projection: 'globe'})];
         check('[compat] CJK text in a column along a line that ends with an upright digit or capital has the place of MapLibre GL JS, flat and on a tilted globe, and a query finds it where it is drawn, with both renderers (#6128)',
             columnEnds.every(sameColumns), JSON.stringify(columnEnds));
+        // `text-rotate` turns a glyph that lies along the line in a section of another `font-scale` about the point of MapLibre GL JS (#6129).
+        const turnedScales = [['center', 20, scaled(['HHH', 1.5]), {'text-rotate': 90}], ['center', 20, scaled(['HHH', 1.4]), {'text-rotate': 180}], ['center', -30, scaled(['H', 1.5], ['HH'], ['H', 1.5]), {'text-rotate': 40}], ['center', 20, scaled(['HHH', 0.6]), {'text-rotate': 90}], ['top', -30, scaled(['H', 0.6, {'vertical-align': 'top'}], ['HH'], ['H', 0.6, {'vertical-align': 'top'}]), {'text-rotate': -30}], ['center', 80, scaled(['東'], ['b', 1.5], ['東']), {'text-rotate': 90}]];
+        const scaleTurns = [await columnText(turnedScales, {font}), await columnText(turnedScales, {font, pitch: 60, projection: 'globe'})];
+        check('[compat] text-rotate turns a section of another font-scale along a line about the same point as in MapLibre GL JS, flat and on a tilted globe, and a query finds it where it is drawn, with both renderers (#6129)',
+            scaleTurns.every(sameColumns), JSON.stringify(scaleTurns));
         // At pitch 0 and 1 a symbol that `symbol-height-offset` raises or lowers by 5 km has the size and the place of MapLibre GL JS, and a query finds it
         // there (#6070): text, text on the ground and icons, with a height of the layer and one of the data. `ink` is the middle of the symbol in
         // pixels from the middle of the map, `dark` its pixels, and `found` and `n` the middle and the count of the points that a query finds.

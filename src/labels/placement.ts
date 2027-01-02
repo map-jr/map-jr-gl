@@ -2198,7 +2198,7 @@ function followLine(
     // on the line, as in MapLibre GL JS, where this shift is a part of the glyphs and not of the line offset. Those of a query, `seen`, move with the text.
     // The circles reach from the first glyph of the first row to the last glyph of the last row, as in MapLibre GL JS, and those of a query
     // along the longest row, which covers the others, because the rows are centered (#6069).)
-    // (`text-rotate` turns each glyph about a point 17 units above the middle of its row (see `textQuads` in gl.ts), which moves
+    // (`text-rotate` turns each glyph about a point 17 units (times its font-scale) above the middle of its row (see `textQuads` in gl.ts), which moves
     // its middle by (`turnX`, `turnY`) along and across the line. The circles of a query move so too.)
     const v = side(l.anchor, .5, true), over = flip || !!v || !!l.rotate || !!late || col && !!(rows[1] || top.scale) || top.width < sh.width || last.width < sh.width, seen = drawn && over;
     // (A line of rich text puts its baseline where the same line at a point has it (`lineMiddle`): a line with a larger
@@ -2303,7 +2303,7 @@ function followLine(
             const d = (col ? across : v * sh.height * size - away) * fit;
             mids[nm++] = cx + (up && !k ? 0 : hx) * d; mids[nm++] = cy + (up && !k ? 1 : hy) * d;
             if (l.rotate) {
-                const level = up && !k, turnX = -17 * Math.sin(l.rotate) * size * fit, turnY = -17 * (1 - Math.cos(l.rotate)) * size * fit;
+                const level = up && !k, r = -17 * (col && F.vu[i] ? 1 : z?.scale ?? 1) * size * fit, turnX = r * Math.sin(l.rotate), turnY = r * (1 - Math.cos(l.rotate));
                 mids[nm - 2] += (level ? 1 : gx) * turnX + (level ? 0 : hx) * turnY;
                 mids[nm - 1] += (level ? 0 : gy) * turnX + (level ? 1 : hy) * turnY;
             }
@@ -2322,7 +2322,7 @@ function followLine(
                 // (MapLibre GL JS turns this glyph about the same point of the line as a glyph on its side: 17 units across the line from the
                 // middle of the row, where the middle of its advance would be without the quarter turn. `textQuads` turns each glyph about a
                 // point above its own middle, `x` and `y` from that one in the axes of the glyph, so its place moves by the difference, #6096.)
-                const x = 17 * size, y = ((line.advances[i] - a / size) / 2 + 17 + BASELINE * EM) * size - dn, c = 1 - Math.cos(l.rotate), t = Math.sin(l.rotate);
+                const x = 17 * size, y = ((line.advances[i] - a / size) / 2 + (17 + BASELINE * EM) * (z?.scale ?? 1) - (z?.dy ?? 0)) * size - dn, c = 1 - Math.cos(l.rotate), t = Math.sin(l.rotate);
                 half -= x * c + y * t; dn += y * c - x * t;
             }
             curve[nc++] = cx + (gx * dn + hx * half) * fit - ax; curve[nc++] = cy + (gy * dn + hy * half) * fit - ay;
