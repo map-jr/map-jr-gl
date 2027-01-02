@@ -1740,8 +1740,8 @@ export class Map {
             if (this.removed) return gone();
             this.once('remove', gone);
             // (A video or canvas source that plays keeps the map from `idle`: the image then shows the frame of the moment,
-            // also when the source starts to play while the image waits.)
-            const playing = () => !!this.videos && this.videos.playing();
+            // also when the source starts to play while the image waits. Not before an engine is ready: it can still be another one, #6150.)
+            const playing = () => this.ready && !!this.videos && this.videos.playing();
             const images = this.awaitsImages();
             if (this.loaded() && !this.unread && !images || playing()) return shoot();
             const done = () => {

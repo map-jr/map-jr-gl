@@ -96,7 +96,7 @@ async function restart(this: any, main?: boolean, quiet?: boolean, html?: boolea
         resumeEase.call(this);
         // (An image that does not finish loading ends the wait after 5 s, and it is stored if it loads later, #5075.)
         await Promise.race([imagesAgain.call(this), new Promise(r => setTimeout(r, 5000))]);
-        for (const p of asked) if (p.sent && [...this.pending.values()].includes(p)) this.post(p.sent);
+        askAgain.call(this, asked);
         if (!quiet) this.contextRestored();
         if (__DEV__) this.note('restart() ended', {renderer: this.renderer, drew: this.drew});
     } catch (error) { if (__DEV__) this.note('restart() failed', String(error)); if (quiet) this.drop('could not move to the main thread'); this.fire('error', {error}); } finally { this.restarting = false; }
@@ -174,6 +174,17 @@ function stalled(this: any) {
     this.send = () => {};
 }
 
+/**
+ * Gives the new engine the queries `asked` that still have no answer. An image of `toBlob` starts again, because it waits for the first
+ * `idle` of the new engine, and the engine on this thread does not answer `snapshot`: the page reads its canvas (#6150).
+ */
+function askAgain(this: any, asked: any[]) {
+    for (const [id, p] of [...this.pending]) if (asked.includes(p)) {
+        const c = p.sent;
+        if (c.type === 'snapshot') { this.pending.delete(id); this.toBlob({type: c.mime, quality: c.quality}).then(p.resolve, p.reject); } else this.post(c);
+    }
+}
+
 /** Sends again what an engine gets through commands, and not through the style. A new engine needs it. */
 export function resend(this: any) {
     this.geoSent = undefined;
@@ -223,7 +234,7 @@ export function leaveWorker(this: any, w: Worker, why: string, engineOptions: En
         this.ready = true;
         for (const [c, t] of this.queue.splice(0)) this.deliver(c, t);
         resend.call(this);
-        for (const p of asked) if (p.sent && [...this.pending.values()].includes(p)) this.post(p.sent);
+        askAgain.call(this, asked);
         // (The data of GeoJSON sources and changes of the style since the start. It is also a numbered command:
         // the new engine reports `idle` with the number that the page waits for. It sends the style that the
         // map has resolved, so a source that failed is not fetched and reported again; #777.)
