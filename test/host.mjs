@@ -11338,6 +11338,21 @@ if (!only || only === 'worker') {
             check(wheelName, late.zoom > 3.1 && ended.zoom === 3 && ended.lng === 20 && ended.got > 0
                 && Object.entries(zoomed).every(([k, v]) => v.got > 0 && Math.abs(v.zoom - late.zoom) < 0.01 && v.lng === (k === 'jump,wheel' ? 20 : 0)), JSON.stringify(wheel));
         }
+        // A canvas source that plays keeps the map from `idle`, so toBlob() does not wait for it. Asked for while the engine on the main thread starts (the map has
+        // replaced the canvas), it waits for that engine and gives its image (#6150).
+        const shot = await page.evaluate(async () => {
+            const lib = await import('/dist/map-jr-gl.js'), box = style => document.body.appendChild(Object.assign(document.createElement('div'), {style})), source = document.body.appendChild(Object.assign(document.createElement('canvas'), {id: 'canvas-6150', width: 20, height: 20}));
+            source.getContext('2d').fillRect(0, 0, 20, 20);
+            const el = box('position:fixed;left:0;top:0;width:400px;height:200px'), map = lib.createMap(el, {renderer: 'worker', attribution: false, initialView: {center: [0, 0], zoom: 1}, style: {version: 8,
+                sources: {c: {type: 'canvas', canvas: 'canvas-6150', animate: true, coordinates: [[-30, 30], [30, 30], [30, -30], [-30, -30]]}}, layers: [{id: 'c', type: 'raster', source: 'c'}]}});
+            const first = el.querySelector('canvas');
+            const asked = new Promise(r => new MutationObserver((_, o) => { if (!first.isConnected) { o.disconnect(); r(map.toBlob().then(b => b.type, e => e.message)); } }).observe(el, {childList: true, subtree: true}));
+            const out = await Promise.race([asked, new Promise(r => setTimeout(() => r('no answer after 15 s, canvas replaced: ' + !first.isConnected), 15000))]);
+            map.destroy(); el.remove(); source.remove();
+            return out;
+        });
+        const shotName = '[worker] toBlob() of a map with a canvas that plays, called while the engine falls back to the main thread, gives an image (#6150)';
+        if (await page.evaluate(() => typeof OffscreenCanvas === 'undefined')) skip(shotName, 'no OffscreenCanvas in the page'); else check(shotName, shot === 'image/png', shot);
     } catch (e) { check('[worker] what a page does right after createMap, with a fall back to the main thread: the test run was completed', false, String(e.message).split('\n')[0]); }
     await page.close();
 }
@@ -11355,6 +11370,7 @@ for (const renderer of renderers) {
             skip('[worker] a wheel zoom just before the loss of the WebGL context ends at the zoom of one without a loss (#5656)', noWorkerRender);
             skip('[worker] a feature state that cannot be copied does not keep the other states of its source from the engine after a lost WebGL context, and is not reported again (#5663)', noWorkerRender);
             skip('[worker] a frame of the engine after the loss of its WebGL context fires no idle (#5631)', noWorkerRender);
+            skip('[worker] toBlob() whose worker stops before it answers gives the image of the new engine at rest, and rejects when the map is removed (#6150)', noWorkerRender);
             skip('[worker] a live point keeps its trail when the map starts again after a lost WebGL context (#5610)', noWorkerRender);
             skip('[worker] the trail of a live point has each position that comes while the map starts again (#5657)', noWorkerRender);
             skip('[worker] a wheel zoom and the live positions during a restart reach the new engine, also when the old worker answers late or not at all (#5610)', noWorkerRender);
@@ -11471,6 +11487,43 @@ for (const renderer of renderers) {
             }
             // `red` counts the pixels of the trail: about 1,200 with it, and 0 without.
             moves.expect(page); // (the map whose worker ends moves to the main thread on purpose)
+            // toBlob() whose worker stops before it answers gives the image of the new engine at rest: of the one on the main thread (`moves`, `lost twice`) and of a new worker (`lost`).
+            // The old worker does not get the question (`held`). `removed`: the map goes while the image waits for the new engine (#6150).
+            if (renderer === 'worker') {
+                const shots = await page.evaluate(async () => {
+                    const out = {}, ring = [[-30, -30], [30, -30], [30, 30], [-30, 30], [-30, -30]], post = Worker.prototype.postMessage;
+                    const spec = {initialView: {center: [0, 0], zoom: 1}, style: {version: 8, sources: {s: {type: 'geojson', data: {type: 'Feature', properties: {}, geometry: {type: 'Polygon', coordinates: [ring]}}}},
+                        layers: [{id: 'bg', type: 'background', paint: {'background-color': '#f00'}}, {id: 's', type: 'fill', source: 's', paint: {'fill-color': '#00f'}}]}};
+                    const look = async asked => {
+                        const b = await Promise.race([asked.catch(e => e.message), new Promise(r => setTimeout(() => r('no answer after 20 s'), 20000))]);
+                        if (typeof b === 'string') return b;
+                        const img = await createImageBitmap(b), c = Object.assign(document.createElement('canvas'), {width: img.width, height: img.height}).getContext('2d');
+                        c.drawImage(img, 0, 0);
+                        return [[0.5, 0.5], [0.02, 0.5]].map(([x, y]) => [...c.getImageData(Math.round(x * img.width), Math.round(y * img.height), 1, 1).data.slice(0, 3)].join()).join(' ') + ' ' + b.type;
+                    };
+                    for (const name of ['moves', 'lost', 'lost twice', 'removed']) {
+                        // (An element of overlay() moves a map with the renderer 'auto' to the main thread, and not one with 'worker'.)
+                        let worker, asked, hold, held = 0, restored = 0;
+                        Worker.prototype.postMessage = function (m, ...rest) { if (m?.role === 'engine' && !hold) worker = this; if (m?.type === 'snapshot' && hold && this === worker) { held++; return; } return post.call(this, m, ...rest); };
+                        const moves = name === 'moves' || name === 'removed', all = {...spec, renderer: moves ? 'auto' : 'worker'};
+                        const {map, until, end, lose} = await start(all), ask = () => { hold = true; return [map.toBlob(), map.toBlob({type: 'image/jpeg', quality: 1}), map.toBlob({width: 400, height: 100})]; };
+                        map._map.on('webglcontextrestored', () => { restored++; });
+                        if (name === 'lost twice') { lose(); await until(() => restored); await map.toBlob(); }
+                        try {
+                            if (moves) { asked = ask(); map.overlay(document.createElement('div'), {lngLat: [80, 0]}); }
+                            // (The map rejects the questions from before the loss. These come directly after it, before the map starts again.)
+                            else { map._map.on('webglcontextlost', () => queueMicrotask(() => { asked ??= ask(); })); lose(); await until(() => asked); }
+                            if (name === 'removed') { const gone = Promise.all(asked.map(look)); await until(() => held === 2 && document.querySelectorAll('canvas').length > 1); map.destroy(); out[name] = {held, got: await gone}; }
+                            else out[name] = {held, got: await Promise.all(asked.map(look)), renderer: map.state.get().renderer};
+                        } finally { Worker.prototype.postMessage = post; end(); }
+                    }
+                    return out;
+                });
+                const drawn = ({held, got}) => held === 2 && got.every((g, i) => { const [r, , b, r2, , b2] = g.split(/[ ,]/).map(Number); return b > 200 && r < 50 && r2 > 200 && b2 < 50 && g.endsWith(i === 1 ? 'image/jpeg' : 'image/png'); });
+                check('[worker] toBlob() whose worker stops before it answers gives the image of the new engine at rest, and rejects when the map is removed (#6150)',
+                    drawn(shots.moves) && shots.moves.renderer === 'main' && drawn(shots.lost) && shots.lost.renderer === 'worker' && drawn(shots['lost twice']) && shots['lost twice'].renderer === 'main'
+                    && shots.removed.held === 2 && shots.removed.got.every(g => g.includes('E10044')), JSON.stringify(shots));
+            }
             const trails = await page.evaluate(async renderer => {
                 const bus = (lng, lat = 0) => ({bus: {type: 'Feature', id: 1, properties: {}, geometry: {type: 'Point', coordinates: [lng, lat]}}}), out = {};
                 const spec = {initialView: {center: [0, 0], zoom: 4}, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]},
