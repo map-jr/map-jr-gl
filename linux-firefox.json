@@ -1,0 +1,4277 @@
+{
+ "name": "linux-firefox",
+ "os": "linux 7.0.0-1024-azure x64",
+ "cpu": "AMD EPYC 9V45 96-Core Processor",
+ "browser": "firefox",
+ "date": "2027-01-02T18:57:00.990Z",
+ "commit": "788020c35a27e109adb235ac1ededdfc17e7ea07",
+ "checks": [
+  {
+   "mode": "worker",
+   "loaded": true,
+   "renderer": "worker",
+   "zoom": 15.3,
+   "features": 4,
+   "terrain": true,
+   "elevation": 8,
+   "ms": 2392,
+   "screenshotBytes": 816894,
+   "errors": []
+  },
+  {
+   "mode": "main",
+   "loaded": true,
+   "renderer": "main",
+   "zoom": 15.3,
+   "features": 4,
+   "terrain": true,
+   "elevation": 8,
+   "ms": 2494,
+   "screenshotBytes": 817178,
+   "errors": []
+  }
+ ],
+ "bench": [
+  {
+   "scenario": "load",
+   "scenarioName": "Load to idle",
+   "lib": "maplibre",
+   "libName": "MapLibre GL JS",
+   "name": "Load to idle: MapLibre GL JS",
+   "runs": [
+    {
+     "values": {
+      "load": 1176,
+      "firstFrame": 94,
+      "loadEvent": 1090
+     },
+     "steps": {
+      "style": -3,
+      "tileReq": 133,
+      "tileAns": 491,
+      "tileLast": 1061,
+      "tiles": 4,
+      "sprite": 56,
+      "glyphs": 315,
+      "glyphLast": 315,
+      "worker": 113,
+      "frame": 94,
+      "lastFrame": 1176,
+      "load": 1090,
+      "idle": 1176
+     }
+    }
+   ],
+   "load": 1176,
+   "firstFrame": 94,
+   "loadEvent": 1090
+  },
+  {
+   "scenario": "load",
+   "scenarioName": "Load to idle",
+   "lib": "main",
+   "libName": "This library, main thread",
+   "name": "Load to idle: This library, main thread",
+   "runs": [
+    {
+     "values": {
+      "load": 750,
+      "firstFrame": 152,
+      "loadEvent": 750
+     },
+     "steps": {
+      "style": 0,
+      "tileReq": 97,
+      "tileAns": 265,
+      "tileLast": 662,
+      "tileNet": 133,
+      "tileUp": 675,
+      "tiles": 4,
+      "sprite": 22,
+      "glyphs": 102,
+      "glyphLast": 116,
+      "worker": 5,
+      "frame": 152,
+      "lastFrame": 750,
+      "load": 750,
+      "idle": 750
+     }
+    }
+   ],
+   "load": 750,
+   "firstFrame": 152,
+   "loadEvent": 750
+  },
+  {
+   "scenario": "load",
+   "scenarioName": "Load to idle",
+   "lib": "worker",
+   "libName": "This library, worker",
+   "name": "Load to idle: This library, worker",
+   "runs": [
+    {
+     "values": {
+      "load": 823,
+      "firstFrame": 178,
+      "loadEvent": 823
+     },
+     "steps": {
+      "style": -1,
+      "tileReq": 94,
+      "tileAns": 187,
+      "tileLast": 764,
+      "tileNet": 110,
+      "tileUp": 783,
+      "tiles": 4,
+      "frame": 178,
+      "lastFrame": 823,
+      "load": 823,
+      "idle": 823
+     }
+    }
+   ],
+   "load": 823,
+   "firstFrame": 178,
+   "loadEvent": 823
+  },
+  {
+   "scenario": "terrain",
+   "scenarioName": "3D terrain",
+   "lib": "maplibre",
+   "libName": "MapLibre GL JS",
+   "name": "3D terrain: MapLibre GL JS",
+   "runs": [
+    {
+     "values": {
+      "load": 2093,
+      "panFps": 13.353489543965734,
+      "panGap": 48,
+      "panP90": 153,
+      "panWorst": 424
+     }
+    }
+   ],
+   "load": 2093,
+   "panFps": 13.353489543965734,
+   "panGap": 48,
+   "panP90": 153,
+   "panWorst": 424
+  },
+  {
+   "scenario": "terrain",
+   "scenarioName": "3D terrain",
+   "lib": "main",
+   "libName": "This library, main thread",
+   "name": "3D terrain: This library, main thread",
+   "runs": [
+    {
+     "values": {
+      "load": 1520,
+      "panFps": 19.904257999496096,
+      "panGap": 49,
+      "panP90": 70,
+      "panWorst": 121
+     }
+    }
+   ],
+   "load": 1520,
+   "panFps": 19.904257999496096,
+   "panGap": 49,
+   "panP90": 70,
+   "panWorst": 121
+  },
+  {
+   "scenario": "terrain",
+   "scenarioName": "3D terrain",
+   "lib": "worker",
+   "libName": "This library, worker",
+   "name": "3D terrain: This library, worker",
+   "runs": [
+    {
+     "values": {
+      "load": 1341,
+      "panFps": 18.414322250639387,
+      "panGap": 50,
+      "panP90": 76,
+      "panWorst": 178
+     }
+    }
+   ],
+   "load": 1341,
+   "panFps": 18.414322250639387,
+   "panGap": 50,
+   "panP90": 76,
+   "panWorst": 178
+  },
+  {
+   "scenario": "sky",
+   "scenarioName": "Pitch 85 with sky",
+   "lib": "maplibre",
+   "libName": "MapLibre GL JS",
+   "name": "Pitch 85 with sky: MapLibre GL JS",
+   "runs": [
+    {
+     "values": {
+      "load": 858,
+      "turnFps": 17.042606516290725,
+      "turnGap": 54,
+      "turnP90": 95,
+      "turnWorst": 155
+     }
+    }
+   ],
+   "load": 858,
+   "turnFps": 17.042606516290725,
+   "turnGap": 54,
+   "turnP90": 95,
+   "turnWorst": 155
+  },
+  {
+   "scenario": "sky",
+   "scenarioName": "Pitch 85 with sky",
+   "lib": "main",
+   "libName": "This library, main thread",
+   "name": "Pitch 85 with sky: This library, main thread",
+   "runs": [
+    {
+     "values": {
+      "load": 626,
+      "turnFps": 14.434033932641176,
+      "turnGap": 68,
+      "turnP90": 124,
+      "turnWorst": 206
+     }
+    }
+   ],
+   "load": 626,
+   "turnFps": 14.434033932641176,
+   "turnGap": 68,
+   "turnP90": 124,
+   "turnWorst": 206
+  },
+  {
+   "scenario": "sky",
+   "scenarioName": "Pitch 85 with sky",
+   "lib": "worker",
+   "libName": "This library, worker",
+   "name": "Pitch 85 with sky: This library, worker",
+   "runs": [
+    {
+     "values": {
+      "load": 608,
+      "turnFps": 13.885382479171927,
+      "turnGap": 67,
+      "turnP90": 144,
+      "turnWorst": 185
+     }
+    }
+   ],
+   "load": 608,
+   "turnFps": 13.885382479171927,
+   "turnGap": 67,
+   "turnP90": 144,
+   "turnWorst": 185
+  },
+  {
+   "scenario": "globe",
+   "scenarioName": "Globe",
+   "lib": "maplibre",
+   "libName": "MapLibre GL JS",
+   "name": "Globe: MapLibre GL JS",
+   "runs": [
+    {
+     "values": {
+      "load": 1053,
+      "turnFps": 27.19717955175019,
+      "turnGap": 35,
+      "turnP90": 50,
+      "turnWorst": 68
+     }
+    }
+   ],
+   "load": 1053,
+   "turnFps": 27.19717955175019,
+   "turnGap": 35,
+   "turnP90": 50,
+   "turnWorst": 68
+  },
+  {
+   "scenario": "globe",
+   "scenarioName": "Globe",
+   "lib": "main",
+   "libName": "This library, main thread",
+   "name": "Globe: This library, main thread",
+   "runs": [
+    {
+     "values": {
+      "load": 766,
+      "turnFps": 59.00075320110469,
+      "turnGap": 17,
+      "turnP90": 18,
+      "turnWorst": 29
+     }
+    }
+   ],
+   "load": 766,
+   "turnFps": 59.00075320110469,
+   "turnGap": 17,
+   "turnP90": 18,
+   "turnWorst": 29
+  },
+  {
+   "scenario": "globe",
+   "scenarioName": "Globe",
+   "lib": "worker",
+   "libName": "This library, worker",
+   "name": "Globe: This library, worker",
+   "runs": [
+    {
+     "values": {
+      "load": 753,
+      "turnFps": 58.30388692579505,
+      "turnGap": 17,
+      "turnP90": 18,
+      "turnWorst": 38
+     }
+    }
+   ],
+   "load": 753,
+   "turnFps": 58.30388692579505,
+   "turnGap": 17,
+   "turnP90": 18,
+   "turnWorst": 38
+  },
+  {
+   "scenario": "dense",
+   "scenarioName": "Dense labels",
+   "lib": "maplibre",
+   "libName": "MapLibre GL JS",
+   "name": "Dense labels: MapLibre GL JS",
+   "runs": [
+    {
+     "values": {
+      "cairoPanFps": 28.58343841950399,
+      "cairoPanGap": 34.5,
+      "cairoPanP90": 56,
+      "cairoPanWorst": 69,
+      "cairoTurnFps": 26.865671641791042,
+      "cairoTurnGap": 35,
+      "cairoTurnP90": 58,
+      "cairoTurnWorst": 71,
+      "tokyoZoomFps": 50.16863406408095,
+      "tokyoZoomGap": 18,
+      "tokyoZoomP90": 36,
+      "tokyoZoomWorst": 43,
+      "tokyoPitchFps": 31.288596130094692,
+      "tokyoPitchGap": 34,
+      "tokyoPitchP90": 61,
+      "tokyoPitchWorst": 87,
+      "fastZoomFps": 35.39823008849557,
+      "fastZoomGap": 24,
+      "fastZoomP90": 48,
+      "fastZoomWorst": 77
+     }
+    }
+   ],
+   "cairoPanFps": 28.58343841950399,
+   "cairoPanP90": 56,
+   "cairoPanWorst": 69,
+   "cairoTurnFps": 26.865671641791042,
+   "cairoTurnP90": 58,
+   "cairoTurnWorst": 71,
+   "tokyoZoomFps": 50.16863406408095,
+   "tokyoZoomP90": 36,
+   "tokyoZoomWorst": 43,
+   "tokyoPitchFps": 31.288596130094692,
+   "tokyoPitchP90": 61,
+   "tokyoPitchWorst": 87,
+   "fastZoomFps": 35.39823008849557,
+   "fastZoomP90": 48,
+   "fastZoomWorst": 77
+  },
+  {
+   "scenario": "dense",
+   "scenarioName": "Dense labels",
+   "lib": "main",
+   "libName": "This library, main thread",
+   "name": "Dense labels: This library, main thread",
+   "runs": [
+    {
+     "values": {
+      "cairoPanFps": 27.82462057335582,
+      "cairoPanGap": 34,
+      "cairoPanP90": 46,
+      "cairoPanWorst": 87,
+      "cairoTurnFps": 28.045207199665136,
+      "cairoTurnGap": 34,
+      "cairoTurnP90": 42,
+      "cairoTurnWorst": 92,
+      "tokyoZoomFps": 31.39388865634157,
+      "tokyoZoomGap": 30,
+      "tokyoZoomP90": 55,
+      "tokyoZoomWorst": 108,
+      "tokyoPitchFps": 27.62430939226519,
+      "tokyoPitchGap": 36,
+      "tokyoPitchP90": 67,
+      "tokyoPitchWorst": 90,
+      "fastZoomFps": 33.48681456676434,
+      "fastZoomGap": 21,
+      "fastZoomP90": 68,
+      "fastZoomWorst": 102
+     }
+    }
+   ],
+   "cairoPanFps": 27.82462057335582,
+   "cairoPanP90": 46,
+   "cairoPanWorst": 87,
+   "cairoTurnFps": 28.045207199665136,
+   "cairoTurnP90": 42,
+   "cairoTurnWorst": 92,
+   "tokyoZoomFps": 31.39388865634157,
+   "tokyoZoomP90": 55,
+   "tokyoZoomWorst": 108,
+   "tokyoPitchFps": 27.62430939226519,
+   "tokyoPitchP90": 67,
+   "tokyoPitchWorst": 90,
+   "fastZoomFps": 33.48681456676434,
+   "fastZoomP90": 68,
+   "fastZoomWorst": 102
+  },
+  {
+   "scenario": "dense",
+   "scenarioName": "Dense labels",
+   "lib": "worker",
+   "libName": "This library, worker",
+   "name": "Dense labels: This library, worker",
+   "runs": [
+    {
+     "values": {
+      "cairoPanFps": 24.152542372881356,
+      "cairoPanGap": 37,
+      "cairoPanP90": 54,
+      "cairoPanWorst": 90,
+      "cairoTurnFps": 24.23469387755102,
+      "cairoTurnGap": 35,
+      "cairoTurnP90": 59,
+      "cairoTurnWorst": 106,
+      "tokyoZoomFps": 26.061370323665404,
+      "tokyoZoomGap": 31.5,
+      "tokyoZoomP90": 84,
+      "tokyoZoomWorst": 147,
+      "tokyoPitchFps": 27.176220806794056,
+      "tokyoPitchGap": 27,
+      "tokyoPitchP90": 77,
+      "tokyoPitchWorst": 168,
+      "fastZoomFps": 30.685161832702818,
+      "fastZoomGap": 23,
+      "fastZoomP90": 55,
+      "fastZoomWorst": 160
+     }
+    }
+   ],
+   "cairoPanFps": 24.152542372881356,
+   "cairoPanP90": 54,
+   "cairoPanWorst": 90,
+   "cairoTurnFps": 24.23469387755102,
+   "cairoTurnP90": 59,
+   "cairoTurnWorst": 106,
+   "tokyoZoomFps": 26.061370323665404,
+   "tokyoZoomP90": 84,
+   "tokyoZoomWorst": 147,
+   "tokyoPitchFps": 27.176220806794056,
+   "tokyoPitchP90": 77,
+   "tokyoPitchWorst": 168,
+   "fastZoomFps": 30.685161832702818,
+   "fastZoomP90": 55,
+   "fastZoomWorst": 160
+  },
+  {
+   "scenario": "camera",
+   "scenarioName": "Camera",
+   "lib": "maplibre",
+   "libName": "MapLibre GL JS",
+   "name": "Camera: MapLibre GL JS",
+   "runs": [
+    {
+     "values": {
+      "ratio": 1,
+      "staticFps": 25.332225913621265,
+      "staticGap": 34,
+      "staticP90": 51,
+      "staticWorst": 69,
+      "panFps": 22.834984920292975,
+      "panGap": 36,
+      "panP90": 69,
+      "panWorst": 90,
+      "blocked": 0,
+      "rotateFps": 21.533161068044787,
+      "rotateGap": 50,
+      "rotateP90": 54,
+      "rotateWorst": 69,
+      "zoomFps": 35.94351732991014,
+      "zoomGap": 24.5,
+      "zoomP90": 50,
+      "zoomWorst": 65
+     }
+    }
+   ],
+   "staticFps": 25.332225913621265,
+   "staticGap": 34,
+   "staticP90": 51,
+   "staticWorst": 69,
+   "panFps": 22.834984920292975,
+   "panGap": 36,
+   "panP90": 69,
+   "panWorst": 90,
+   "rotateFps": 21.533161068044787,
+   "rotateGap": 50,
+   "rotateP90": 54,
+   "rotateWorst": 69,
+   "zoomFps": 35.94351732991014,
+   "zoomGap": 24.5,
+   "zoomP90": 50,
+   "zoomWorst": 65,
+   "blocked": 0,
+   "ratio": 1
+  },
+  {
+   "scenario": "camera",
+   "scenarioName": "Camera",
+   "lib": "main",
+   "libName": "This library, main thread",
+   "name": "Camera: This library, main thread",
+   "runs": [
+    {
+     "values": {
+      "ratio": 1,
+      "staticFps": 25.63042579578338,
+      "staticGap": 33.5,
+      "staticP90": 60,
+      "staticWorst": 73,
+      "panFps": 20.69857697283312,
+      "panGap": 50,
+      "panP90": 72,
+      "panWorst": 91,
+      "blocked": 0,
+      "rotateFps": 19.831223628691983,
+      "rotateGap": 51,
+      "rotateP90": 62,
+      "rotateWorst": 75,
+      "zoomFps": 40.15215553677092,
+      "zoomGap": 18,
+      "zoomP90": 48,
+      "zoomWorst": 61
+     }
+    }
+   ],
+   "staticFps": 25.63042579578338,
+   "staticGap": 33.5,
+   "staticP90": 60,
+   "staticWorst": 73,
+   "panFps": 20.69857697283312,
+   "panGap": 50,
+   "panP90": 72,
+   "panWorst": 91,
+   "rotateFps": 19.831223628691983,
+   "rotateGap": 51,
+   "rotateP90": 62,
+   "rotateWorst": 75,
+   "zoomFps": 40.15215553677092,
+   "zoomGap": 18,
+   "zoomP90": 48,
+   "zoomWorst": 61,
+   "blocked": 0,
+   "ratio": 1
+  },
+  {
+   "scenario": "camera",
+   "scenarioName": "Camera",
+   "lib": "worker",
+   "libName": "This library, worker",
+   "name": "Camera: This library, worker",
+   "runs": [
+    {
+     "values": {
+      "ratio": 1,
+      "staticFps": 22.736842105263158,
+      "staticGap": 46,
+      "staticP90": 51,
+      "staticWorst": 64,
+      "panFps": 19.01944209636517,
+      "panGap": 50,
+      "panP90": 77,
+      "panWorst": 140,
+      "blocked": 0,
+      "rotateFps": 19.047619047619047,
+      "rotateGap": 51,
+      "rotateP90": 55,
+      "rotateWorst": 71,
+      "zoomFps": 36.4963503649635,
+      "zoomGap": 20,
+      "zoomP90": 46,
+      "zoomWorst": 91
+     }
+    }
+   ],
+   "staticFps": 22.736842105263158,
+   "staticGap": 46,
+   "staticP90": 51,
+   "staticWorst": 64,
+   "panFps": 19.01944209636517,
+   "panGap": 50,
+   "panP90": 77,
+   "panWorst": 140,
+   "rotateFps": 19.047619047619047,
+   "rotateGap": 51,
+   "rotateP90": 55,
+   "rotateWorst": 71,
+   "zoomFps": 36.4963503649635,
+   "zoomGap": 20,
+   "zoomP90": 46,
+   "zoomWorst": 91,
+   "blocked": 0,
+   "ratio": 1
+  },
+  {
+   "scenario": "camera2",
+   "scenarioName": "Camera at pixel ratio 2",
+   "lib": "maplibre",
+   "libName": "MapLibre GL JS",
+   "name": "Camera at pixel ratio 2: MapLibre GL JS",
+   "runs": [
+    {
+     "values": {
+      "ratio": 2,
+      "staticFps": 16.062602965403624,
+      "staticGap": 67,
+      "staticP90": 70,
+      "staticWorst": 85,
+      "panFps": 14.442013129102843,
+      "panGap": 68,
+      "panP90": 96,
+      "panWorst": 135,
+      "blocked": 0,
+      "rotateFps": 14.454664914586072,
+      "rotateGap": 68,
+      "rotateP90": 83,
+      "rotateWorst": 88,
+      "zoomFps": 20.223752151462996,
+      "zoomGap": 46,
+      "zoomP90": 70,
+      "zoomWorst": 136
+     }
+    }
+   ],
+   "staticFps": 16.062602965403624,
+   "staticGap": 67,
+   "staticP90": 70,
+   "staticWorst": 85,
+   "panFps": 14.442013129102843,
+   "panGap": 68,
+   "panP90": 96,
+   "panWorst": 135,
+   "rotateFps": 14.454664914586072,
+   "rotateGap": 68,
+   "rotateP90": 83,
+   "rotateWorst": 88,
+   "zoomFps": 20.223752151462996,
+   "zoomGap": 46,
+   "zoomP90": 70,
+   "zoomWorst": 136,
+   "blocked": 0,
+   "ratio": 2
+  },
+  {
+   "scenario": "camera2",
+   "scenarioName": "Camera at pixel ratio 2",
+   "lib": "main",
+   "libName": "This library, main thread",
+   "name": "Camera at pixel ratio 2: This library, main thread",
+   "runs": [
+    {
+     "values": {
+      "ratio": 2,
+      "staticFps": 16.420361247947454,
+      "staticGap": 67.5,
+      "staticP90": 77,
+      "staticWorst": 83,
+      "panFps": 13.876843018213355,
+      "panGap": 68,
+      "panP90": 109,
+      "panWorst": 128,
+      "blocked": 0,
+      "rotateFps": 14.07849829351536,
+      "rotateGap": 68,
+      "rotateP90": 84,
+      "rotateWorst": 116,
+      "zoomFps": 22.033898305084747,
+      "zoomGap": 35.5,
+      "zoomP90": 74,
+      "zoomWorst": 116
+     }
+    }
+   ],
+   "staticFps": 16.420361247947454,
+   "staticGap": 67.5,
+   "staticP90": 77,
+   "staticWorst": 83,
+   "panFps": 13.876843018213355,
+   "panGap": 68,
+   "panP90": 109,
+   "panWorst": 128,
+   "rotateFps": 14.07849829351536,
+   "rotateGap": 68,
+   "rotateP90": 84,
+   "rotateWorst": 116,
+   "zoomFps": 22.033898305084747,
+   "zoomGap": 35.5,
+   "zoomP90": 74,
+   "zoomWorst": 116,
+   "blocked": 0,
+   "ratio": 2
+  },
+  {
+   "scenario": "camera2",
+   "scenarioName": "Camera at pixel ratio 2",
+   "lib": "worker",
+   "libName": "This library, worker",
+   "name": "Camera at pixel ratio 2: This library, worker",
+   "runs": [
+    {
+     "values": {
+      "ratio": 2,
+      "staticFps": 16.30901287553648,
+      "staticGap": 62.5,
+      "staticP90": 80,
+      "staticWorst": 89,
+      "panFps": 13.640238704177323,
+      "panGap": 66.5,
+      "panP90": 98,
+      "panWorst": 241,
+      "blocked": 0,
+      "rotateFps": 13.566739606126914,
+      "rotateGap": 68,
+      "rotateP90": 103,
+      "rotateWorst": 150,
+      "zoomFps": 21.954369349978478,
+      "zoomGap": 35,
+      "zoomP90": 68,
+      "zoomWorst": 133
+     }
+    }
+   ],
+   "staticFps": 16.30901287553648,
+   "staticGap": 62.5,
+   "staticP90": 80,
+   "staticWorst": 89,
+   "panFps": 13.640238704177323,
+   "panGap": 66.5,
+   "panP90": 98,
+   "panWorst": 241,
+   "rotateFps": 13.566739606126914,
+   "rotateGap": 68,
+   "rotateP90": 103,
+   "rotateWorst": 150,
+   "zoomFps": 21.954369349978478,
+   "zoomGap": 35,
+   "zoomP90": 68,
+   "zoomWorst": 133,
+   "blocked": 0,
+   "ratio": 2
+  },
+  {
+   "scenario": "camera3",
+   "scenarioName": "Camera at pixel ratio 3",
+   "lib": "maplibre",
+   "libName": "MapLibre GL JS",
+   "name": "Camera at pixel ratio 3: MapLibre GL JS",
+   "runs": [
+    {
+     "values": {
+      "ratio": 3,
+      "staticFps": 10.75268817204301,
+      "staticGap": 97,
+      "staticP90": 108,
+      "staticWorst": 117,
+      "panFps": 9.611183923110527,
+      "panGap": 99,
+      "panP90": 140,
+      "panWorst": 207,
+      "blocked": 0,
+      "rotateFps": 9.678838539375274,
+      "rotateGap": 101,
+      "rotateP90": 119,
+      "rotateWorst": 120,
+      "zoomFps": 12.860310421286032,
+      "zoomGap": 84,
+      "zoomP90": 111,
+      "zoomWorst": 136
+     }
+    }
+   ],
+   "staticFps": 10.75268817204301,
+   "staticGap": 97,
+   "staticP90": 108,
+   "staticWorst": 117,
+   "panFps": 9.611183923110527,
+   "panGap": 99,
+   "panP90": 140,
+   "panWorst": 207,
+   "rotateFps": 9.678838539375274,
+   "rotateGap": 101,
+   "rotateP90": 119,
+   "rotateWorst": 120,
+   "zoomFps": 12.860310421286032,
+   "zoomGap": 84,
+   "zoomP90": 111,
+   "zoomWorst": 136,
+   "blocked": 0,
+   "ratio": 3
+  },
+  {
+   "scenario": "camera3",
+   "scenarioName": "Camera at pixel ratio 3",
+   "lib": "main",
+   "libName": "This library, main thread",
+   "name": "Camera at pixel ratio 3: This library, main thread",
+   "runs": [
+    {
+     "values": {
+      "ratio": 3,
+      "staticFps": 11.5990057995029,
+      "staticGap": 84,
+      "staticP90": 114,
+      "staticWorst": 118,
+      "panFps": 10.150044130626656,
+      "panGap": 102,
+      "panP90": 119,
+      "panWorst": 232,
+      "blocked": 0,
+      "rotateFps": 10.087719298245615,
+      "rotateGap": 102,
+      "rotateP90": 124,
+      "rotateWorst": 153,
+      "zoomFps": 15.377855887521969,
+      "zoomGap": 56,
+      "zoomP90": 104,
+      "zoomWorst": 138
+     }
+    }
+   ],
+   "staticFps": 11.5990057995029,
+   "staticGap": 84,
+   "staticP90": 114,
+   "staticWorst": 118,
+   "panFps": 10.150044130626656,
+   "panGap": 102,
+   "panP90": 119,
+   "panWorst": 232,
+   "rotateFps": 10.087719298245615,
+   "rotateGap": 102,
+   "rotateP90": 124,
+   "rotateWorst": 153,
+   "zoomFps": 15.377855887521969,
+   "zoomGap": 56,
+   "zoomP90": 104,
+   "zoomWorst": 138,
+   "blocked": 0,
+   "ratio": 3
+  },
+  {
+   "scenario": "camera3",
+   "scenarioName": "Camera at pixel ratio 3",
+   "lib": "worker",
+   "libName": "This library, worker",
+   "name": "Camera at pixel ratio 3: This library, worker",
+   "runs": [
+    {
+     "values": {
+      "ratio": 3,
+      "staticFps": 10.757314974182444,
+      "staticGap": 87,
+      "staticP90": 112,
+      "staticWorst": 141,
+      "panFps": 9.888220120378332,
+      "panGap": 92,
+      "panP90": 138,
+      "panWorst": 281,
+      "blocked": 0,
+      "rotateFps": 10.18149623727313,
+      "rotateGap": 93,
+      "rotateP90": 135,
+      "rotateWorst": 236,
+      "zoomFps": 15.011037527593817,
+      "zoomGap": 56.5,
+      "zoomP90": 91,
+      "zoomWorst": 256
+     }
+    }
+   ],
+   "staticFps": 10.757314974182444,
+   "staticGap": 87,
+   "staticP90": 112,
+   "staticWorst": 141,
+   "panFps": 9.888220120378332,
+   "panGap": 92,
+   "panP90": 138,
+   "panWorst": 281,
+   "rotateFps": 10.18149623727313,
+   "rotateGap": 93,
+   "rotateP90": 135,
+   "rotateWorst": 236,
+   "zoomFps": 15.011037527593817,
+   "zoomGap": 56.5,
+   "zoomP90": 91,
+   "zoomWorst": 256,
+   "blocked": 0,
+   "ratio": 3
+  },
+  {
+   "scenario": "markers1000",
+   "scenarioName": "1,000 markers",
+   "lib": "maplibre",
+   "libName": "MapLibre GL JS",
+   "name": "1,000 markers: MapLibre GL JS",
+   "runs": [
+    {
+     "values": {
+      "add": 52,
+      "panFps": 29.700478228039266,
+      "panP90": 53,
+      "panWorst": 80
+     }
+    }
+   ],
+   "add": 52,
+   "panFps": 29.700478228039266,
+   "panP90": 53,
+   "panWorst": 80
+  },
+  {
+   "scenario": "markers1000",
+   "scenarioName": "1,000 markers",
+   "lib": "main",
+   "libName": "This library, main thread",
+   "name": "1,000 markers: This library, main thread",
+   "runs": [
+    {
+     "values": {
+      "add": 1,
+      "panFps": 32.9417773237998,
+      "panP90": 51,
+      "panWorst": 126
+     }
+    }
+   ],
+   "add": 1,
+   "panFps": 32.9417773237998,
+   "panP90": 51,
+   "panWorst": 126
+  },
+  {
+   "scenario": "markers1000",
+   "scenarioName": "1,000 markers",
+   "lib": "worker",
+   "libName": "This library, worker",
+   "name": "1,000 markers: This library, worker",
+   "runs": [
+    {
+     "values": {
+      "add": 1,
+      "panFps": 26.720443660196622,
+      "panP90": 55,
+      "panWorst": 113
+     }
+    }
+   ],
+   "add": 1,
+   "panFps": 26.720443660196622,
+   "panP90": 55,
+   "panWorst": 113
+  },
+  {
+   "scenario": "markers10000",
+   "scenarioName": "10,000 markers",
+   "lib": "maplibre",
+   "libName": "MapLibre GL JS",
+   "name": "10,000 markers: MapLibre GL JS",
+   "runs": [
+    {
+     "values": {
+      "add": 410,
+      "panFps": 6.858013716027433,
+      "panP90": 171,
+      "panWorst": 188
+     }
+    }
+   ],
+   "add": 410,
+   "panFps": 6.858013716027433,
+   "panP90": 171,
+   "panWorst": 188
+  },
+  {
+   "scenario": "markers10000",
+   "scenarioName": "10,000 markers",
+   "lib": "main",
+   "libName": "This library, main thread",
+   "name": "10,000 markers: This library, main thread",
+   "runs": [
+    {
+     "values": {
+      "add": 2,
+      "panFps": 31.36762860727729,
+      "panP90": 61,
+      "panWorst": 104
+     }
+    }
+   ],
+   "add": 2,
+   "panFps": 31.36762860727729,
+   "panP90": 61,
+   "panWorst": 104
+  },
+  {
+   "scenario": "markers10000",
+   "scenarioName": "10,000 markers",
+   "lib": "worker",
+   "libName": "This library, worker",
+   "name": "10,000 markers: This library, worker",
+   "runs": [
+    {
+     "values": {
+      "add": 2,
+      "panFps": 26.897938662644545,
+      "panP90": 54,
+      "panWorst": 162
+     }
+    }
+   ],
+   "add": 2,
+   "panFps": 26.897938662644545,
+   "panP90": 54,
+   "panWorst": 162
+  },
+  {
+   "scenario": "geojson",
+   "scenarioName": "GeoJSON setData",
+   "lib": "maplibre",
+   "libName": "MapLibre GL JS",
+   "name": "GeoJSON setData: MapLibre GL JS",
+   "runs": [
+    {
+     "values": {
+      "add": 262,
+      "fps": 17.551557700745942,
+      "calls": 18.75,
+      "worst": 103,
+      "after": 155
+     }
+    }
+   ],
+   "add": 262,
+   "fps": 17.551557700745942,
+   "calls": 18.75,
+   "worst": 103,
+   "after": 155
+  },
+  {
+   "scenario": "geojson",
+   "scenarioName": "GeoJSON setData",
+   "lib": "main",
+   "libName": "This library, main thread",
+   "name": "GeoJSON setData: This library, main thread",
+   "runs": [
+    {
+     "values": {
+      "add": 394,
+      "fps": 15.546218487394958,
+      "calls": 22.5,
+      "worst": 129,
+      "after": 244
+     }
+    }
+   ],
+   "add": 394,
+   "fps": 15.546218487394958,
+   "calls": 22.5,
+   "worst": 129,
+   "after": 244
+  },
+  {
+   "scenario": "geojson",
+   "scenarioName": "GeoJSON setData",
+   "lib": "worker",
+   "libName": "This library, worker",
+   "name": "GeoJSON setData: This library, worker",
+   "runs": [
+    {
+     "values": {
+      "add": 469,
+      "fps": 14.5610278372591,
+      "calls": 59.16666666666667,
+      "worst": 132,
+      "after": 235
+     }
+    }
+   ],
+   "add": 469,
+   "fps": 14.5610278372591,
+   "calls": 59.16666666666667,
+   "worst": 132,
+   "after": 235
+  },
+  {
+   "scenario": "trails",
+   "scenarioName": "Live trails",
+   "lib": "main",
+   "libName": "This library, main thread",
+   "name": "Live trails: This library, main thread",
+   "runs": [
+    {
+     "values": {
+      "trailCpu": 5.75,
+      "trailWorst": 51,
+      "plainCpu": 3.6784237726098192,
+      "plainWorst": 41
+     }
+    }
+   ],
+   "trailCpu": 5.75,
+   "trailWorst": 51,
+   "plainCpu": 3.6784237726098192,
+   "plainWorst": 41
+  },
+  {
+   "scenario": "trails",
+   "scenarioName": "Live trails",
+   "lib": "worker",
+   "libName": "This library, worker",
+   "name": "Live trails: This library, worker",
+   "runs": [
+    {
+     "values": {
+      "trailCpu": 6.063063063063063,
+      "trailWorst": 99,
+      "plainCpu": 4,
+      "plainWorst": 75
+     }
+    }
+   ],
+   "trailCpu": 6.063063063063063,
+   "trailWorst": 99,
+   "plainCpu": 4,
+   "plainWorst": 75
+  },
+  {
+   "scenario": "edits",
+   "scenarioName": "Run-time edits",
+   "lib": "maplibre",
+   "libName": "MapLibre GL JS",
+   "name": "Run-time edits: MapLibre GL JS",
+   "runs": [
+    {
+     "values": {
+      "paintFrames": 4242,
+      "paintTask": 0,
+      "paintTaskIdle": 338,
+      "hover": 1188,
+      "reorder": 84
+     }
+    }
+   ],
+   "paintFrames": 4242,
+   "paintTask": 0,
+   "paintTaskIdle": 338,
+   "hover": 1188,
+   "reorder": 84
+  },
+  {
+   "scenario": "edits",
+   "scenarioName": "Run-time edits",
+   "lib": "main",
+   "libName": "This library, main thread",
+   "name": "Run-time edits: This library, main thread",
+   "runs": [
+    {
+     "values": {
+      "paintFrames": 4493,
+      "paintTask": 1,
+      "paintTaskIdle": 336,
+      "hover": 1131,
+      "reorder": 10
+     }
+    }
+   ],
+   "paintFrames": 4493,
+   "paintTask": 1,
+   "paintTaskIdle": 336,
+   "hover": 1131,
+   "reorder": 10
+  },
+  {
+   "scenario": "edits",
+   "scenarioName": "Run-time edits",
+   "lib": "worker",
+   "libName": "This library, worker",
+   "name": "Run-time edits: This library, worker",
+   "runs": [
+    {
+     "values": {
+      "paintFrames": 2002,
+      "paintTask": 2,
+      "paintTaskIdle": 351,
+      "hover": 560,
+      "reorder": 20
+     }
+    }
+   ],
+   "paintFrames": 2002,
+   "paintTask": 2,
+   "paintTaskIdle": 351,
+   "hover": 560,
+   "reorder": 20
+  },
+  {
+   "scenario": "images",
+   "scenarioName": "Images",
+   "lib": "maplibre",
+   "libName": "MapLibre GL JS",
+   "name": "Images: MapLibre GL JS",
+   "runs": [
+    {
+     "values": {
+      "add": 666,
+      "fps": 24.514861213461067,
+      "worst": 69,
+      "frames": 20390,
+      "task": 1,
+      "taskIdle": 34
+     }
+    }
+   ],
+   "add": 666,
+   "frames": 20390,
+   "fps": 24.514861213461067,
+   "worst": 69,
+   "task": 1,
+   "taskIdle": 34
+  },
+  {
+   "scenario": "images",
+   "scenarioName": "Images",
+   "lib": "main",
+   "libName": "This library, main thread",
+   "name": "Images: This library, main thread",
+   "runs": [
+    {
+     "values": {
+      "add": 357,
+      "fps": 25.14107214832729,
+      "worst": 86,
+      "frames": 19874,
+      "task": 2,
+      "taskIdle": 59
+     }
+    }
+   ],
+   "add": 357,
+   "frames": 19874,
+   "fps": 25.14107214832729,
+   "worst": 86,
+   "task": 2,
+   "taskIdle": 59
+  },
+  {
+   "scenario": "images",
+   "scenarioName": "Images",
+   "lib": "worker",
+   "libName": "This library, worker",
+   "name": "Images: This library, worker",
+   "runs": [
+    {
+     "values": {
+      "add": 349,
+      "fps": 22.694696607740088,
+      "worst": 108,
+      "frames": 8507,
+      "task": 2,
+      "taskIdle": 38
+     }
+    }
+   ],
+   "add": 349,
+   "frames": 8507,
+   "fps": 22.694696607740088,
+   "worst": 108,
+   "task": 2,
+   "taskIdle": 38
+  },
+  {
+   "scenario": "lifecycle",
+   "scenarioName": "Lifecycle",
+   "lib": "maplibre",
+   "libName": "MapLibre GL JS",
+   "name": "Lifecycle: MapLibre GL JS",
+   "runs": [
+    {
+     "values": {
+      "create": 590.5,
+      "remove": 2,
+      "workers": -2,
+      "two": 939,
+      "twoFps": 16.979220553191638,
+      "twoWorst": 110
+     }
+    }
+   ],
+   "create": 590.5,
+   "remove": 2,
+   "workers": -2,
+   "two": 939,
+   "twoFps": 16.979220553191638,
+   "twoWorst": 110
+  },
+  {
+   "scenario": "lifecycle",
+   "scenarioName": "Lifecycle",
+   "lib": "main",
+   "libName": "This library, main thread",
+   "name": "Lifecycle: This library, main thread",
+   "runs": [
+    {
+     "values": {
+      "create": 375,
+      "remove": 1,
+      "workers": 0,
+      "two": 734,
+      "twoFps": 16.89359663631009,
+      "twoWorst": 165
+     }
+    }
+   ],
+   "create": 375,
+   "remove": 1,
+   "workers": 0,
+   "two": 734,
+   "twoFps": 16.89359663631009,
+   "twoWorst": 165
+  },
+  {
+   "scenario": "lifecycle",
+   "scenarioName": "Lifecycle",
+   "lib": "worker",
+   "libName": "This library, worker",
+   "name": "Lifecycle: This library, worker",
+   "runs": [
+    {
+     "values": {
+      "create": 412.5,
+      "remove": 1,
+      "workers": -2,
+      "two": 759,
+      "twoFps": 14.629719627772449,
+      "twoWorst": 228
+     }
+    }
+   ],
+   "create": 412.5,
+   "remove": 1,
+   "workers": -2,
+   "two": 759,
+   "twoFps": 14.629719627772449,
+   "twoWorst": 228
+  }
+ ],
+ "errors": [
+  "bench: run 2 of the page did not end within 15 min; the page says: Done: 44 pairs of a scenario and a library, 1 run of each.",
+  "bench: the cold start stopped after 0 loads, at the deadline of 15 min"
+ ],
+ "version": "159.0",
+ "env": "GPU: llvmpipe, or similar · secure context: yes · screen pixel ratio 1 · map-jr-gl 6.23.1, commit unknown · MapLibre GL JS 6.23.1 · Gecko/20100101 Firefox/159.0",
+ "table": [
+  [
+   "Scenario",
+   "Library",
+   "Measure",
+   "Median",
+   "Range",
+   "Runs"
+  ],
+  [
+   "Load to idle",
+   "MapLibre GL JS",
+   "Load to idle",
+   "1176 ms",
+   "",
+   "1"
+  ],
+  [
+   "Load to idle",
+   "MapLibre GL JS",
+   "First frame",
+   "94 ms",
+   "",
+   "1"
+  ],
+  [
+   "Load to idle",
+   "MapLibre GL JS",
+   "load event",
+   "1090 ms",
+   "",
+   "1"
+  ],
+  [
+   "Load to idle",
+   "This library, main thread",
+   "Load to idle",
+   "750 ms",
+   "",
+   "1"
+  ],
+  [
+   "Load to idle",
+   "This library, main thread",
+   "First frame",
+   "152 ms",
+   "",
+   "1"
+  ],
+  [
+   "Load to idle",
+   "This library, main thread",
+   "load event",
+   "750 ms",
+   "",
+   "1"
+  ],
+  [
+   "Load to idle",
+   "This library, worker",
+   "Load to idle",
+   "823 ms",
+   "",
+   "1"
+  ],
+  [
+   "Load to idle",
+   "This library, worker",
+   "First frame",
+   "178 ms",
+   "",
+   "1"
+  ],
+  [
+   "Load to idle",
+   "This library, worker",
+   "load event",
+   "823 ms",
+   "",
+   "1"
+  ],
+  [
+   "3D terrain",
+   "MapLibre GL JS",
+   "Load to idle",
+   "2093 ms",
+   "",
+   "1"
+  ],
+  [
+   "3D terrain",
+   "MapLibre GL JS",
+   "Pan: frames per second",
+   "13.4 fps",
+   "",
+   "1"
+  ],
+  [
+   "3D terrain",
+   "MapLibre GL JS",
+   "Pan: median frame gap",
+   "48.0 ms",
+   "",
+   "1"
+  ],
+  [
+   "3D terrain",
+   "MapLibre GL JS",
+   "Pan: 90th percentile frame gap",
+   "153.0 ms",
+   "",
+   "1"
+  ],
+  [
+   "3D terrain",
+   "MapLibre GL JS",
+   "Pan: worst frame gap",
+   "424 ms",
+   "",
+   "1"
+  ],
+  [
+   "3D terrain",
+   "This library, main thread",
+   "Load to idle",
+   "1520 ms",
+   "",
+   "1"
+  ],
+  [
+   "3D terrain",
+   "This library, main thread",
+   "Pan: frames per second",
+   "19.9 fps",
+   "",
+   "1"
+  ],
+  [
+   "3D terrain",
+   "This library, main thread",
+   "Pan: median frame gap",
+   "49.0 ms",
+   "",
+   "1"
+  ],
+  [
+   "3D terrain",
+   "This library, main thread",
+   "Pan: 90th percentile frame gap",
+   "70.0 ms",
+   "",
+   "1"
+  ],
+  [
+   "3D terrain",
+   "This library, main thread",
+   "Pan: worst frame gap",
+   "121 ms",
+   "",
+   "1"
+  ],
+  [
+   "3D terrain",
+   "This library, worker",
+   "Load to idle",
+   "1341 ms",
+   "",
+   "1"
+  ],
+  [
+   "3D terrain",
+   "This library, worker",
+   "Pan: frames per second",
+   "18.4 fps",
+   "",
+   "1"
+  ],
+  [
+   "3D terrain",
+   "This library, worker",
+   "Pan: median frame gap",
+   "50.0 ms",
+   "",
+   "1"
+  ],
+  [
+   "3D terrain",
+   "This library, worker",
+   "Pan: 90th percentile frame gap",
+   "76.0 ms",
+   "",
+   "1"
+  ],
+  [
+   "3D terrain",
+   "This library, worker",
+   "Pan: worst frame gap",
+   "178 ms",
+   "",
+   "1"
+  ],
+  [
+   "Pitch 85 with sky",
+   "MapLibre GL JS",
+   "Load to idle",
+   "858 ms",
+   "",
+   "1"
+  ],
+  [
+   "Pitch 85 with sky",
+   "MapLibre GL JS",
+   "Turn: frames per second",
+   "17.0 fps",
+   "",
+   "1"
+  ],
+  [
+   "Pitch 85 with sky",
+   "MapLibre GL JS",
+   "Turn: median frame gap",
+   "54.0 ms",
+   "",
+   "1"
+  ],
+  [
+   "Pitch 85 with sky",
+   "MapLibre GL JS",
+   "Turn: 90th percentile frame gap",
+   "95.0 ms",
+   "",
+   "1"
+  ],
+  [
+   "Pitch 85 with sky",
+   "MapLibre GL JS",
+   "Turn: worst frame gap",
+   "155 ms",
+   "",
+   "1"
+  ],
+  [
+   "Pitch 85 with sky",
+   "This library, main thread",
+   "Load to idle",
+   "626 ms",
+   "",
+   "1"
+  ],
+  [
+   "Pitch 85 with sky",
+   "This library, main thread",
+   "Turn: frames per second",
+   "14.4 fps",
+   "",
+   "1"
+  ],
+  [
+   "Pitch 85 with sky",
+   "This library, main thread",
+   "Turn: median frame gap",
+   "68.0 ms",
+   "",
+   "1"
+  ],
+  [
+   "Pitch 85 with sky",
+   "This library, main thread",
+   "Turn: 90th percentile frame gap",
+   "124.0 ms",
+   "",
+   "1"
+  ],
+  [
+   "Pitch 85 with sky",
+   "This library, main thread",
+   "Turn: worst frame gap",
+   "206 ms",
+   "",
+   "1"
+  ],
+  [
+   "Pitch 85 with sky",
+   "This library, worker",
+   "Load to idle",
+   "608 ms",
+   "",
+   "1"
+  ],
+  [
+   "Pitch 85 with sky",
+   "This library, worker",
+   "Turn: frames per second",
+   "13.9 fps",
+   "",
+   "1"
+  ],
+  [
+   "Pitch 85 with sky",
+   "This library, worker",
+   "Turn: median frame gap",
+   "67.0 ms",
+   "",
+   "1"
+  ],
+  [
+   "Pitch 85 with sky",
+   "This library, worker",
+   "Turn: 90th percentile frame gap",
+   "144.0 ms",
+   "",
+   "1"
+  ],
+  [
+   "Pitch 85 with sky",
+   "This library, worker",
+   "Turn: worst frame gap",
+   "185 ms",
+   "",
+   "1"
+  ],
+  [
+   "Globe",
+   "MapLibre GL JS",
+   "Load to idle",
+   "1053 ms",
+   "",
+   "1"
+  ],
+  [
+   "Globe",
+   "MapLibre GL JS",
+   "Turn: frames per second",
+   "27.2 fps",
+   "",
+   "1"
+  ],
+  [
+   "Globe",
+   "MapLibre GL JS",
+   "Turn: median frame gap",
+   "35.0 ms",
+   "",
+   "1"
+  ],
+  [
+   "Globe",
+   "MapLibre GL JS",
+   "Turn: 90th percentile frame gap",
+   "50.0 ms",
+   "",
+   "1"
+  ],
+  [
+   "Globe",
+   "MapLibre GL JS",
+   "Turn: worst frame gap",
+   "68 ms",
+   "",
+   "1"
+  ],
+  [
+   "Globe",
+   "This library, main thread",
+   "Load to idle",
+   "766 ms",
+   "",
+   "1"
+  ],
+  [
+   "Globe",
+   "This library, main thread",
+   "Turn: frames per second",
+   "59.0 fps",
+   "",
+   "1"
+  ],
+  [
+   "Globe",
+   "This library, main thread",
+   "Turn: median frame gap",
+   "17.0 ms",
+   "",
+   "1"
+  ],
+  [
+   "Globe",
+   "This library, main thread",
+   "Turn: 90th percentile frame gap",
+   "18.0 ms",
+   "",
+   "1"
+  ],
+  [
+   "Globe",
+   "This library, main thread",
+   "Turn: worst frame gap",
+   "29 ms",
+   "",
+   "1"
+  ],
+  [
+   "Globe",
+   "This library, worker",
+   "Load to idle",
+   "753 ms",
+   "",
+   "1"
+  ],
+  [
+   "Globe",
+   "This library, worker",
+   "Turn: frames per second",
+   "58.3 fps",
+   "",
+   "1"
+  ],
+  [
+   "Globe",
+   "This library, worker",
+   "Turn: median frame gap",
+   "17.0 ms",
+   "",
+   "1"
+  ],
+  [
+   "Globe",
+   "This library, worker",
+   "Turn: 90th percentile frame gap",
+   "18.0 ms",
+   "",
+   "1"
+  ],
+  [
+   "Globe",
+   "This library, worker",
+   "Turn: worst frame gap",
+   "38 ms",
+   "",
+   "1"
+  ],
+  [
+   "Dense labels",
+   "MapLibre GL JS",
+   "Cairo pan: frames per second",
+   "28.6 fps",
+   "",
+   "1"
+  ],
+  [
+   "Dense labels",
+   "MapLibre GL JS",
+   "Cairo pan: 90th percentile frame gap",
+   "56.0 ms",
+   "",
+   "1"
+  ],
+  [
+   "Dense labels",
+   "MapLibre GL JS",
+   "Cairo pan: worst frame gap",
+   "69 ms",
+   "",
+   "1"
+  ],
+  [
+   "Dense labels",
+   "MapLibre GL JS",
+   "Cairo turn: frames per second",
+   "26.9 fps",
+   "",
+   "1"
+  ],
+  [
+   "Dense labels",
+   "MapLibre GL JS",
+   "Cairo turn: 90th percentile frame gap",
+   "58.0 ms",
+   "",
+   "1"
+  ],
+  [
+   "Dense labels",
+   "MapLibre GL JS",
+   "Cairo turn: worst frame gap",
+   "71 ms",
+   "",
+   "1"
+  ],
+  [
+   "Dense labels",
+   "MapLibre GL JS",
+   "Tokyo zoom in: frames per second",
+   "50.2 fps",
+   "",
+   "1"
+  ],
+  [
+   "Dense labels",
+   "MapLibre GL JS",
+   "Tokyo zoom in: 90th percentile frame gap",
+   "36.0 ms",
+   "",
+   "1"
+  ],
+  [
+   "Dense labels",
+   "MapLibre GL JS",
+   "Tokyo zoom in: worst frame gap",
+   "43 ms",
+   "",
+   "1"
+  ],
+  [
+   "Dense labels",
+   "MapLibre GL JS",
+   "Tokyo pitch sweep: frames per second",
+   "31.3 fps",
+   "",
+   "1"
+  ],
+  [
+   "Dense labels",
+   "MapLibre GL JS",
+   "Tokyo pitch sweep: 90th percentile frame gap",
+   "61.0 ms",
+   "",
+   "1"
+  ],
+  [
+   "Dense labels",
+   "MapLibre GL JS",
+   "Tokyo pitch sweep: worst frame gap",
+   "87 ms",
+   "",
+   "1"
+  ],
+  [
+   "Dense labels",
+   "MapLibre GL JS",
+   "Fast zoom from 3 to 15: frames per second",
+   "35.4 fps",
+   "",
+   "1"
+  ],
+  [
+   "Dense labels",
+   "MapLibre GL JS",
+   "Fast zoom from 3 to 15: 90th percentile frame gap",
+   "48.0 ms",
+   "",
+   "1"
+  ],
+  [
+   "Dense labels",
+   "MapLibre GL JS",
+   "Fast zoom from 3 to 15: worst frame gap",
+   "77 ms",
+   "",
+   "1"
+  ],
+  [
+   "Dense labels",
+   "This library, main thread",
+   "Cairo pan: frames per second",
+   "27.8 fps",
+   "",
+   "1"
+  ],
+  [
+   "Dense labels",
+   "This library, main thread",
+   "Cairo pan: 90th percentile frame gap",
+   "46.0 ms",
+   "",
+   "1"
+  ],
+  [
+   "Dense labels",
+   "This library, main thread",
+   "Cairo pan: worst frame gap",
+   "87 ms",
+   "",
+   "1"
+  ],
+  [
+   "Dense labels",
+   "This library, main thread",
+   "Cairo turn: frames per second",
+   "28.0 fps",
+   "",
+   "1"
+  ],
+  [
+   "Dense labels",
+   "This library, main thread",
+   "Cairo turn: 90th percentile frame gap",
+   "42.0 ms",
+   "",
+   "1"
+  ],
+  [
+   "Dense labels",
+   "This library, main thread",
+   "Cairo turn: worst frame gap",
+   "92 ms",
+   "",
+   "1"
+  ],
+  [
+   "Dense labels",
+   "This library, main thread",
+   "Tokyo zoom in: frames per second",
+   "31.4 fps",
+   "",
+   "1"
+  ],
+  [
+   "Dense labels",
+   "This library, main thread",
+   "Tokyo zoom in: 90th percentile frame gap",
+   "55.0 ms",
+   "",
+   "1"
+  ],
+  [
+   "Dense labels",
+   "This library, main thread",
+   "Tokyo zoom in: worst frame gap",
+   "108 ms",
+   "",
+   "1"
+  ],
+  [
+   "Dense labels",
+   "This library, main thread",
+   "Tokyo pitch sweep: frames per second",
+   "27.6 fps",
+   "",
+   "1"
+  ],
+  [
+   "Dense labels",
+   "This library, main thread",
+   "Tokyo pitch sweep: 90th percentile frame gap",
+   "67.0 ms",
+   "",
+   "1"
+  ],
+  [
+   "Dense labels",
+   "This library, main thread",
+   "Tokyo pitch sweep: worst frame gap",
+   "90 ms",
+   "",
+   "1"
+  ],
+  [
+   "Dense labels",
+   "This library, main thread",
+   "Fast zoom from 3 to 15: frames per second",
+   "33.5 fps",
+   "",
+   "1"
+  ],
+  [
+   "Dense labels",
+   "This library, main thread",
+   "Fast zoom from 3 to 15: 90th percentile frame gap",
+   "68.0 ms",
+   "",
+   "1"
+  ],
+  [
+   "Dense labels",
+   "This library, main thread",
+   "Fast zoom from 3 to 15: worst frame gap",
+   "102 ms",
+   "",
+   "1"
+  ],
+  [
+   "Dense labels",
+   "This library, worker",
+   "Cairo pan: frames per second",
+   "24.2 fps",
+   "",
+   "1"
+  ],
+  [
+   "Dense labels",
+   "This library, worker",
+   "Cairo pan: 90th percentile frame gap",
+   "54.0 ms",
+   "",
+   "1"
+  ],
+  [
+   "Dense labels",
+   "This library, worker",
+   "Cairo pan: worst frame gap",
+   "90 ms",
+   "",
+   "1"
+  ],
+  [
+   "Dense labels",
+   "This library, worker",
+   "Cairo turn: frames per second",
+   "24.2 fps",
+   "",
+   "1"
+  ],
+  [
+   "Dense labels",
+   "This library, worker",
+   "Cairo turn: 90th percentile frame gap",
+   "59.0 ms",
+   "",
+   "1"
+  ],
+  [
+   "Dense labels",
+   "This library, worker",
+   "Cairo turn: worst frame gap",
+   "106 ms",
+   "",
+   "1"
+  ],
+  [
+   "Dense labels",
+   "This library, worker",
+   "Tokyo zoom in: frames per second",
+   "26.1 fps",
+   "",
+   "1"
+  ],
+  [
+   "Dense labels",
+   "This library, worker",
+   "Tokyo zoom in: 90th percentile frame gap",
+   "84.0 ms",
+   "",
+   "1"
+  ],
+  [
+   "Dense labels",
+   "This library, worker",
+   "Tokyo zoom in: worst frame gap",
+   "147 ms",
+   "",
+   "1"
+  ],
+  [
+   "Dense labels",
+   "This library, worker",
+   "Tokyo pitch sweep: frames per second",
+   "27.2 fps",
+   "",
+   "1"
+  ],
+  [
+   "Dense labels",
+   "This library, worker",
+   "Tokyo pitch sweep: 90th percentile frame gap",
+   "77.0 ms",
+   "",
+   "1"
+  ],
+  [
+   "Dense labels",
+   "This library, worker",
+   "Tokyo pitch sweep: worst frame gap",
+   "168 ms",
+   "",
+   "1"
+  ],
+  [
+   "Dense labels",
+   "This library, worker",
+   "Fast zoom from 3 to 15: frames per second",
+   "30.7 fps",
+   "",
+   "1"
+  ],
+  [
+   "Dense labels",
+   "This library, worker",
+   "Fast zoom from 3 to 15: 90th percentile frame gap",
+   "55.0 ms",
+   "",
+   "1"
+  ],
+  [
+   "Dense labels",
+   "This library, worker",
+   "Fast zoom from 3 to 15: worst frame gap",
+   "160 ms",
+   "",
+   "1"
+  ],
+  [
+   "Camera",
+   "MapLibre GL JS",
+   "Static repaint: frames per second",
+   "25.3 fps",
+   "",
+   "1"
+  ],
+  [
+   "Camera",
+   "MapLibre GL JS",
+   "Static repaint: median frame gap",
+   "34.0 ms",
+   "",
+   "1"
+  ],
+  [
+   "Camera",
+   "MapLibre GL JS",
+   "Static repaint: 90th percentile frame gap",
+   "51.0 ms",
+   "",
+   "1"
+  ],
+  [
+   "Camera",
+   "MapLibre GL JS",
+   "Static repaint: worst frame gap",
+   "69 ms",
+   "",
+   "1"
+  ],
+  [
+   "Camera",
+   "MapLibre GL JS",
+   "Pan: frames per second",
+   "22.8 fps",
+   "",
+   "1"
+  ],
+  [
+   "Camera",
+   "MapLibre GL JS",
+   "Pan: median frame gap",
+   "36.0 ms",
+   "",
+   "1"
+  ],
+  [
+   "Camera",
+   "MapLibre GL JS",
+   "Pan: 90th percentile frame gap",
+   "69.0 ms",
+   "",
+   "1"
+  ],
+  [
+   "Camera",
+   "MapLibre GL JS",
+   "Pan: worst frame gap",
+   "90 ms",
+   "",
+   "1"
+  ],
+  [
+   "Camera",
+   "MapLibre GL JS",
+   "Rotation: frames per second",
+   "21.5 fps",
+   "",
+   "1"
+  ],
+  [
+   "Camera",
+   "MapLibre GL JS",
+   "Rotation: median frame gap",
+   "50.0 ms",
+   "",
+   "1"
+  ],
+  [
+   "Camera",
+   "MapLibre GL JS",
+   "Rotation: 90th percentile frame gap",
+   "54.0 ms",
+   "",
+   "1"
+  ],
+  [
+   "Camera",
+   "MapLibre GL JS",
+   "Rotation: worst frame gap",
+   "69 ms",
+   "",
+   "1"
+  ],
+  [
+   "Camera",
+   "MapLibre GL JS",
+   "Zoom: frames per second",
+   "35.9 fps",
+   "",
+   "1"
+  ],
+  [
+   "Camera",
+   "MapLibre GL JS",
+   "Zoom: median frame gap",
+   "24.5 ms",
+   "",
+   "1"
+  ],
+  [
+   "Camera",
+   "MapLibre GL JS",
+   "Zoom: 90th percentile frame gap",
+   "50.0 ms",
+   "",
+   "1"
+  ],
+  [
+   "Camera",
+   "MapLibre GL JS",
+   "Zoom: worst frame gap",
+   "65 ms",
+   "",
+   "1"
+  ],
+  [
+   "Camera",
+   "MapLibre GL JS",
+   "Main thread blocked (long tasks) in the pan",
+   "0 ms",
+   "",
+   "1"
+  ],
+  [
+   "Camera",
+   "MapLibre GL JS",
+   "Pixel ratio of the drawing buffer",
+   "1.00",
+   "",
+   "1"
+  ],
+  [
+   "Camera",
+   "This library, main thread",
+   "Static repaint: frames per second",
+   "25.6 fps",
+   "",
+   "1"
+  ],
+  [
+   "Camera",
+   "This library, main thread",
+   "Static repaint: median frame gap",
+   "33.5 ms",
+   "",
+   "1"
+  ],
+  [
+   "Camera",
+   "This library, main thread",
+   "Static repaint: 90th percentile frame gap",
+   "60.0 ms",
+   "",
+   "1"
+  ],
+  [
+   "Camera",
+   "This library, main thread",
+   "Static repaint: worst frame gap",
+   "73 ms",
+   "",
+   "1"
+  ],
+  [
+   "Camera",
+   "This library, main thread",
+   "Pan: frames per second",
+   "20.7 fps",
+   "",
+   "1"
+  ],
+  [
+   "Camera",
+   "This library, main thread",
+   "Pan: median frame gap",
+   "50.0 ms",
+   "",
+   "1"
+  ],
+  [
+   "Camera",
+   "This library, main thread",
+   "Pan: 90th percentile frame gap",
+   "72.0 ms",
+   "",
+   "1"
+  ],
+  [
+   "Camera",
+   "This library, main thread",
+   "Pan: worst frame gap",
+   "91 ms",
+   "",
+   "1"
+  ],
+  [
+   "Camera",
+   "This library, main thread",
+   "Rotation: frames per second",
+   "19.8 fps",
+   "",
+   "1"
+  ],
+  [
+   "Camera",
+   "This library, main thread",
+   "Rotation: median frame gap",
+   "51.0 ms",
+   "",
+   "1"
+  ],
+  [
+   "Camera",
+   "This library, main thread",
+   "Rotation: 90th percentile frame gap",
+   "62.0 ms",
+   "",
+   "1"
+  ],
+  [
+   "Camera",
+   "This library, main thread",
+   "Rotation: worst frame gap",
+   "75 ms",
+   "",
+   "1"
+  ],
+  [
+   "Camera",
+   "This library, main thread",
+   "Zoom: frames per second",
+   "40.2 fps",
+   "",
+   "1"
+  ],
+  [
+   "Camera",
+   "This library, main thread",
+   "Zoom: median frame gap",
+   "18.0 ms",
+   "",
+   "1"
+  ],
+  [
+   "Camera",
+   "This library, main thread",
+   "Zoom: 90th percentile frame gap",
+   "48.0 ms",
+   "",
+   "1"
+  ],
+  [
+   "Camera",
+   "This library, main thread",
+   "Zoom: worst frame gap",
+   "61 ms",
+   "",
+   "1"
+  ],
+  [
+   "Camera",
+   "This library, main thread",
+   "Main thread blocked (long tasks) in the pan",
+   "0 ms",
+   "",
+   "1"
+  ],
+  [
+   "Camera",
+   "This library, main thread",
+   "Pixel ratio of the drawing buffer",
+   "1.00",
+   "",
+   "1"
+  ],
+  [
+   "Camera",
+   "This library, worker",
+   "Static repaint: frames per second",
+   "22.7 fps",
+   "",
+   "1"
+  ],
+  [
+   "Camera",
+   "This library, worker",
+   "Static repaint: median frame gap",
+   "46.0 ms",
+   "",
+   "1"
+  ],
+  [
+   "Camera",
+   "This library, worker",
+   "Static repaint: 90th percentile frame gap",
+   "51.0 ms",
+   "",
+   "1"
+  ],
+  [
+   "Camera",
+   "This library, worker",
+   "Static repaint: worst frame gap",
+   "64 ms",
+   "",
+   "1"
+  ],
+  [
+   "Camera",
+   "This library, worker",
+   "Pan: frames per second",
+   "19.0 fps",
+   "",
+   "1"
+  ],
+  [
+   "Camera",
+   "This library, worker",
+   "Pan: median frame gap",
+   "50.0 ms",
+   "",
+   "1"
+  ],
+  [
+   "Camera",
+   "This library, worker",
+   "Pan: 90th percentile frame gap",
+   "77.0 ms",
+   "",
+   "1"
+  ],
+  [
+   "Camera",
+   "This library, worker",
+   "Pan: worst frame gap",
+   "140 ms",
+   "",
+   "1"
+  ],
+  [
+   "Camera",
+   "This library, worker",
+   "Rotation: frames per second",
+   "19.0 fps",
+   "",
+   "1"
+  ],
+  [
+   "Camera",
+   "This library, worker",
+   "Rotation: median frame gap",
+   "51.0 ms",
+   "",
+   "1"
+  ],
+  [
+   "Camera",
+   "This library, worker",
+   "Rotation: 90th percentile frame gap",
+   "55.0 ms",
+   "",
+   "1"
+  ],
+  [
+   "Camera",
+   "This library, worker",
+   "Rotation: worst frame gap",
+   "71 ms",
+   "",
+   "1"
+  ],
+  [
+   "Camera",
+   "This library, worker",
+   "Zoom: frames per second",
+   "36.5 fps",
+   "",
+   "1"
+  ],
+  [
+   "Camera",
+   "This library, worker",
+   "Zoom: median frame gap",
+   "20.0 ms",
+   "",
+   "1"
+  ],
+  [
+   "Camera",
+   "This library, worker",
+   "Zoom: 90th percentile frame gap",
+   "46.0 ms",
+   "",
+   "1"
+  ],
+  [
+   "Camera",
+   "This library, worker",
+   "Zoom: worst frame gap",
+   "91 ms",
+   "",
+   "1"
+  ],
+  [
+   "Camera",
+   "This library, worker",
+   "Main thread blocked (long tasks) in the pan",
+   "0 ms",
+   "",
+   "1"
+  ],
+  [
+   "Camera",
+   "This library, worker",
+   "Pixel ratio of the drawing buffer",
+   "1.00",
+   "",
+   "1"
+  ],
+  [
+   "Camera at pixel ratio 2",
+   "MapLibre GL JS",
+   "Static repaint: frames per second",
+   "16.1 fps",
+   "",
+   "1"
+  ],
+  [
+   "Camera at pixel ratio 2",
+   "MapLibre GL JS",
+   "Static repaint: median frame gap",
+   "67.0 ms",
+   "",
+   "1"
+  ],
+  [
+   "Camera at pixel ratio 2",
+   "MapLibre GL JS",
+   "Static repaint: 90th percentile frame gap",
+   "70.0 ms",
+   "",
+   "1"
+  ],
+  [
+   "Camera at pixel ratio 2",
+   "MapLibre GL JS",
+   "Static repaint: worst frame gap",
+   "85 ms",
+   "",
+   "1"
+  ],
+  [
+   "Camera at pixel ratio 2",
+   "MapLibre GL JS",
+   "Pan: frames per second",
+   "14.4 fps",
+   "",
+   "1"
+  ],
+  [
+   "Camera at pixel ratio 2",
+   "MapLibre GL JS",
+   "Pan: median frame gap",
+   "68.0 ms",
+   "",
+   "1"
+  ],
+  [
+   "Camera at pixel ratio 2",
+   "MapLibre GL JS",
+   "Pan: 90th percentile frame gap",
+   "96.0 ms",
+   "",
+   "1"
+  ],
+  [
+   "Camera at pixel ratio 2",
+   "MapLibre GL JS",
+   "Pan: worst frame gap",
+   "135 ms",
+   "",
+   "1"
+  ],
+  [
+   "Camera at pixel ratio 2",
+   "MapLibre GL JS",
+   "Rotation: frames per second",
+   "14.5 fps",
+   "",
+   "1"
+  ],
+  [
+   "Camera at pixel ratio 2",
+   "MapLibre GL JS",
+   "Rotation: median frame gap",
+   "68.0 ms",
+   "",
+   "1"
+  ],
+  [
+   "Camera at pixel ratio 2",
+   "MapLibre GL JS",
+   "Rotation: 90th percentile frame gap",
+   "83.0 ms",
+   "",
+   "1"
+  ],
+  [
+   "Camera at pixel ratio 2",
+   "MapLibre GL JS",
+   "Rotation: worst frame gap",
+   "88 ms",
+   "",
+   "1"
+  ],
+  [
+   "Camera at pixel ratio 2",
+   "MapLibre GL JS",
+   "Zoom: frames per second",
+   "20.2 fps",
+   "",
+   "1"
+  ],
+  [
+   "Camera at pixel ratio 2",
+   "MapLibre GL JS",
+   "Zoom: median frame gap",
+   "46.0 ms",
+   "",
+   "1"
+  ],
+  [
+   "Camera at pixel ratio 2",
+   "MapLibre GL JS",
+   "Zoom: 90th percentile frame gap",
+   "70.0 ms",
+   "",
+   "1"
+  ],
+  [
+   "Camera at pixel ratio 2",
+   "MapLibre GL JS",
+   "Zoom: worst frame gap",
+   "136 ms",
+   "",
+   "1"
+  ],
+  [
+   "Camera at pixel ratio 2",
+   "MapLibre GL JS",
+   "Main thread blocked (long tasks) in the pan",
+   "0 ms",
+   "",
+   "1"
+  ],
+  [
+   "Camera at pixel ratio 2",
+   "MapLibre GL JS",
+   "Pixel ratio of the drawing buffer",
+   "2.00",
+   "",
+   "1"
+  ],
+  [
+   "Camera at pixel ratio 2",
+   "This library, main thread",
+   "Static repaint: frames per second",
+   "16.4 fps",
+   "",
+   "1"
+  ],
+  [
+   "Camera at pixel ratio 2",
+   "This library, main thread",
+   "Static repaint: median frame gap",
+   "67.5 ms",
+   "",
+   "1"
+  ],
+  [
+   "Camera at pixel ratio 2",
+   "This library, main thread",
+   "Static repaint: 90th percentile frame gap",
+   "77.0 ms",
+   "",
+   "1"
+  ],
+  [
+   "Camera at pixel ratio 2",
+   "This library, main thread",
+   "Static repaint: worst frame gap",
+   "83 ms",
+   "",
+   "1"
+  ],
+  [
+   "Camera at pixel ratio 2",
+   "This library, main thread",
+   "Pan: frames per second",
+   "13.9 fps",
+   "",
+   "1"
+  ],
+  [
+   "Camera at pixel ratio 2",
+   "This library, main thread",
+   "Pan: median frame gap",
+   "68.0 ms",
+   "",
+   "1"
+  ],
+  [
+   "Camera at pixel ratio 2",
+   "This library, main thread",
+   "Pan: 90th percentile frame gap",
+   "109.0 ms",
+   "",
+   "1"
+  ],
+  [
+   "Camera at pixel ratio 2",
+   "This library, main thread",
+   "Pan: worst frame gap",
+   "128 ms",
+   "",
+   "1"
+  ],
+  [
+   "Camera at pixel ratio 2",
+   "This library, main thread",
+   "Rotation: frames per second",
+   "14.1 fps",
+   "",
+   "1"
+  ],
+  [
+   "Camera at pixel ratio 2",
+   "This library, main thread",
+   "Rotation: median frame gap",
+   "68.0 ms",
+   "",
+   "1"
+  ],
+  [
+   "Camera at pixel ratio 2",
+   "This library, main thread",
+   "Rotation: 90th percentile frame gap",
+   "84.0 ms",
+   "",
+   "1"
+  ],
+  [
+   "Camera at pixel ratio 2",
+   "This library, main thread",
+   "Rotation: worst frame gap",
+   "116 ms",
+   "",
+   "1"
+  ],
+  [
+   "Camera at pixel ratio 2",
+   "This library, main thread",
+   "Zoom: frames per second",
+   "22.0 fps",
+   "",
+   "1"
+  ],
+  [
+   "Camera at pixel ratio 2",
+   "This library, main thread",
+   "Zoom: median frame gap",
+   "35.5 ms",
+   "",
+   "1"
+  ],
+  [
+   "Camera at pixel ratio 2",
+   "This library, main thread",
+   "Zoom: 90th percentile frame gap",
+   "74.0 ms",
+   "",
+   "1"
+  ],
+  [
+   "Camera at pixel ratio 2",
+   "This library, main thread",
+   "Zoom: worst frame gap",
+   "116 ms",
+   "",
+   "1"
+  ],
+  [
+   "Camera at pixel ratio 2",
+   "This library, main thread",
+   "Main thread blocked (long tasks) in the pan",
+   "0 ms",
+   "",
+   "1"
+  ],
+  [
+   "Camera at pixel ratio 2",
+   "This library, main thread",
+   "Pixel ratio of the drawing buffer",
+   "2.00",
+   "",
+   "1"
+  ],
+  [
+   "Camera at pixel ratio 2",
+   "This library, worker",
+   "Static repaint: frames per second",
+   "16.3 fps",
+   "",
+   "1"
+  ],
+  [
+   "Camera at pixel ratio 2",
+   "This library, worker",
+   "Static repaint: median frame gap",
+   "62.5 ms",
+   "",
+   "1"
+  ],
+  [
+   "Camera at pixel ratio 2",
+   "This library, worker",
+   "Static repaint: 90th percentile frame gap",
+   "80.0 ms",
+   "",
+   "1"
+  ],
+  [
+   "Camera at pixel ratio 2",
+   "This library, worker",
+   "Static repaint: worst frame gap",
+   "89 ms",
+   "",
+   "1"
+  ],
+  [
+   "Camera at pixel ratio 2",
+   "This library, worker",
+   "Pan: frames per second",
+   "13.6 fps",
+   "",
+   "1"
+  ],
+  [
+   "Camera at pixel ratio 2",
+   "This library, worker",
+   "Pan: median frame gap",
+   "66.5 ms",
+   "",
+   "1"
+  ],
+  [
+   "Camera at pixel ratio 2",
+   "This library, worker",
+   "Pan: 90th percentile frame gap",
+   "98.0 ms",
+   "",
+   "1"
+  ],
+  [
+   "Camera at pixel ratio 2",
+   "This library, worker",
+   "Pan: worst frame gap",
+   "241 ms",
+   "",
+   "1"
+  ],
+  [
+   "Camera at pixel ratio 2",
+   "This library, worker",
+   "Rotation: frames per second",
+   "13.6 fps",
+   "",
+   "1"
+  ],
+  [
+   "Camera at pixel ratio 2",
+   "This library, worker",
+   "Rotation: median frame gap",
+   "68.0 ms",
+   "",
+   "1"
+  ],
+  [
+   "Camera at pixel ratio 2",
+   "This library, worker",
+   "Rotation: 90th percentile frame gap",
+   "103.0 ms",
+   "",
+   "1"
+  ],
+  [
+   "Camera at pixel ratio 2",
+   "This library, worker",
+   "Rotation: worst frame gap",
+   "150 ms",
+   "",
+   "1"
+  ],
+  [
+   "Camera at pixel ratio 2",
+   "This library, worker",
+   "Zoom: frames per second",
+   "22.0 fps",
+   "",
+   "1"
+  ],
+  [
+   "Camera at pixel ratio 2",
+   "This library, worker",
+   "Zoom: median frame gap",
+   "35.0 ms",
+   "",
+   "1"
+  ],
+  [
+   "Camera at pixel ratio 2",
+   "This library, worker",
+   "Zoom: 90th percentile frame gap",
+   "68.0 ms",
+   "",
+   "1"
+  ],
+  [
+   "Camera at pixel ratio 2",
+   "This library, worker",
+   "Zoom: worst frame gap",
+   "133 ms",
+   "",
+   "1"
+  ],
+  [
+   "Camera at pixel ratio 2",
+   "This library, worker",
+   "Main thread blocked (long tasks) in the pan",
+   "0 ms",
+   "",
+   "1"
+  ],
+  [
+   "Camera at pixel ratio 2",
+   "This library, worker",
+   "Pixel ratio of the drawing buffer",
+   "2.00",
+   "",
+   "1"
+  ],
+  [
+   "Camera at pixel ratio 3",
+   "MapLibre GL JS",
+   "Static repaint: frames per second",
+   "10.8 fps",
+   "",
+   "1"
+  ],
+  [
+   "Camera at pixel ratio 3",
+   "MapLibre GL JS",
+   "Static repaint: median frame gap",
+   "97.0 ms",
+   "",
+   "1"
+  ],
+  [
+   "Camera at pixel ratio 3",
+   "MapLibre GL JS",
+   "Static repaint: 90th percentile frame gap",
+   "108.0 ms",
+   "",
+   "1"
+  ],
+  [
+   "Camera at pixel ratio 3",
+   "MapLibre GL JS",
+   "Static repaint: worst frame gap",
+   "117 ms",
+   "",
+   "1"
+  ],
+  [
+   "Camera at pixel ratio 3",
+   "MapLibre GL JS",
+   "Pan: frames per second",
+   "9.6 fps",
+   "",
+   "1"
+  ],
+  [
+   "Camera at pixel ratio 3",
+   "MapLibre GL JS",
+   "Pan: median frame gap",
+   "99.0 ms",
+   "",
+   "1"
+  ],
+  [
+   "Camera at pixel ratio 3",
+   "MapLibre GL JS",
+   "Pan: 90th percentile frame gap",
+   "140.0 ms",
+   "",
+   "1"
+  ],
+  [
+   "Camera at pixel ratio 3",
+   "MapLibre GL JS",
+   "Pan: worst frame gap",
+   "207 ms",
+   "",
+   "1"
+  ],
+  [
+   "Camera at pixel ratio 3",
+   "MapLibre GL JS",
+   "Rotation: frames per second",
+   "9.7 fps",
+   "",
+   "1"
+  ],
+  [
+   "Camera at pixel ratio 3",
+   "MapLibre GL JS",
+   "Rotation: median frame gap",
+   "101.0 ms",
+   "",
+   "1"
+  ],
+  [
+   "Camera at pixel ratio 3",
+   "MapLibre GL JS",
+   "Rotation: 90th percentile frame gap",
+   "119.0 ms",
+   "",
+   "1"
+  ],
+  [
+   "Camera at pixel ratio 3",
+   "MapLibre GL JS",
+   "Rotation: worst frame gap",
+   "120 ms",
+   "",
+   "1"
+  ],
+  [
+   "Camera at pixel ratio 3",
+   "MapLibre GL JS",
+   "Zoom: frames per second",
+   "12.9 fps",
+   "",
+   "1"
+  ],
+  [
+   "Camera at pixel ratio 3",
+   "MapLibre GL JS",
+   "Zoom: median frame gap",
+   "84.0 ms",
+   "",
+   "1"
+  ],
+  [
+   "Camera at pixel ratio 3",
+   "MapLibre GL JS",
+   "Zoom: 90th percentile frame gap",
+   "111.0 ms",
+   "",
+   "1"
+  ],
+  [
+   "Camera at pixel ratio 3",
+   "MapLibre GL JS",
+   "Zoom: worst frame gap",
+   "136 ms",
+   "",
+   "1"
+  ],
+  [
+   "Camera at pixel ratio 3",
+   "MapLibre GL JS",
+   "Main thread blocked (long tasks) in the pan",
+   "0 ms",
+   "",
+   "1"
+  ],
+  [
+   "Camera at pixel ratio 3",
+   "MapLibre GL JS",
+   "Pixel ratio of the drawing buffer",
+   "3.00",
+   "",
+   "1"
+  ],
+  [
+   "Camera at pixel ratio 3",
+   "This library, main thread",
+   "Static repaint: frames per second",
+   "11.6 fps",
+   "",
+   "1"
+  ],
+  [
+   "Camera at pixel ratio 3",
+   "This library, main thread",
+   "Static repaint: median frame gap",
+   "84.0 ms",
+   "",
+   "1"
+  ],
+  [
+   "Camera at pixel ratio 3",
+   "This library, main thread",
+   "Static repaint: 90th percentile frame gap",
+   "114.0 ms",
+   "",
+   "1"
+  ],
+  [
+   "Camera at pixel ratio 3",
+   "This library, main thread",
+   "Static repaint: worst frame gap",
+   "118 ms",
+   "",
+   "1"
+  ],
+  [
+   "Camera at pixel ratio 3",
+   "This library, main thread",
+   "Pan: frames per second",
+   "10.2 fps",
+   "",
+   "1"
+  ],
+  [
+   "Camera at pixel ratio 3",
+   "This library, main thread",
+   "Pan: median frame gap",
+   "102.0 ms",
+   "",
+   "1"
+  ],
+  [
+   "Camera at pixel ratio 3",
+   "This library, main thread",
+   "Pan: 90th percentile frame gap",
+   "119.0 ms",
+   "",
+   "1"
+  ],
+  [
+   "Camera at pixel ratio 3",
+   "This library, main thread",
+   "Pan: worst frame gap",
+   "232 ms",
+   "",
+   "1"
+  ],
+  [
+   "Camera at pixel ratio 3",
+   "This library, main thread",
+   "Rotation: frames per second",
+   "10.1 fps",
+   "",
+   "1"
+  ],
+  [
+   "Camera at pixel ratio 3",
+   "This library, main thread",
+   "Rotation: median frame gap",
+   "102.0 ms",
+   "",
+   "1"
+  ],
+  [
+   "Camera at pixel ratio 3",
+   "This library, main thread",
+   "Rotation: 90th percentile frame gap",
+   "124.0 ms",
+   "",
+   "1"
+  ],
+  [
+   "Camera at pixel ratio 3",
+   "This library, main thread",
+   "Rotation: worst frame gap",
+   "153 ms",
+   "",
+   "1"
+  ],
+  [
+   "Camera at pixel ratio 3",
+   "This library, main thread",
+   "Zoom: frames per second",
+   "15.4 fps",
+   "",
+   "1"
+  ],
+  [
+   "Camera at pixel ratio 3",
+   "This library, main thread",
+   "Zoom: median frame gap",
+   "56.0 ms",
+   "",
+   "1"
+  ],
+  [
+   "Camera at pixel ratio 3",
+   "This library, main thread",
+   "Zoom: 90th percentile frame gap",
+   "104.0 ms",
+   "",
+   "1"
+  ],
+  [
+   "Camera at pixel ratio 3",
+   "This library, main thread",
+   "Zoom: worst frame gap",
+   "138 ms",
+   "",
+   "1"
+  ],
+  [
+   "Camera at pixel ratio 3",
+   "This library, main thread",
+   "Main thread blocked (long tasks) in the pan",
+   "0 ms",
+   "",
+   "1"
+  ],
+  [
+   "Camera at pixel ratio 3",
+   "This library, main thread",
+   "Pixel ratio of the drawing buffer",
+   "3.00",
+   "",
+   "1"
+  ],
+  [
+   "Camera at pixel ratio 3",
+   "This library, worker",
+   "Static repaint: frames per second",
+   "10.8 fps",
+   "",
+   "1"
+  ],
+  [
+   "Camera at pixel ratio 3",
+   "This library, worker",
+   "Static repaint: median frame gap",
+   "87.0 ms",
+   "",
+   "1"
+  ],
+  [
+   "Camera at pixel ratio 3",
+   "This library, worker",
+   "Static repaint: 90th percentile frame gap",
+   "112.0 ms",
+   "",
+   "1"
+  ],
+  [
+   "Camera at pixel ratio 3",
+   "This library, worker",
+   "Static repaint: worst frame gap",
+   "141 ms",
+   "",
+   "1"
+  ],
+  [
+   "Camera at pixel ratio 3",
+   "This library, worker",
+   "Pan: frames per second",
+   "9.9 fps",
+   "",
+   "1"
+  ],
+  [
+   "Camera at pixel ratio 3",
+   "This library, worker",
+   "Pan: median frame gap",
+   "92.0 ms",
+   "",
+   "1"
+  ],
+  [
+   "Camera at pixel ratio 3",
+   "This library, worker",
+   "Pan: 90th percentile frame gap",
+   "138.0 ms",
+   "",
+   "1"
+  ],
+  [
+   "Camera at pixel ratio 3",
+   "This library, worker",
+   "Pan: worst frame gap",
+   "281 ms",
+   "",
+   "1"
+  ],
+  [
+   "Camera at pixel ratio 3",
+   "This library, worker",
+   "Rotation: frames per second",
+   "10.2 fps",
+   "",
+   "1"
+  ],
+  [
+   "Camera at pixel ratio 3",
+   "This library, worker",
+   "Rotation: median frame gap",
+   "93.0 ms",
+   "",
+   "1"
+  ],
+  [
+   "Camera at pixel ratio 3",
+   "This library, worker",
+   "Rotation: 90th percentile frame gap",
+   "135.0 ms",
+   "",
+   "1"
+  ],
+  [
+   "Camera at pixel ratio 3",
+   "This library, worker",
+   "Rotation: worst frame gap",
+   "236 ms",
+   "",
+   "1"
+  ],
+  [
+   "Camera at pixel ratio 3",
+   "This library, worker",
+   "Zoom: frames per second",
+   "15.0 fps",
+   "",
+   "1"
+  ],
+  [
+   "Camera at pixel ratio 3",
+   "This library, worker",
+   "Zoom: median frame gap",
+   "56.5 ms",
+   "",
+   "1"
+  ],
+  [
+   "Camera at pixel ratio 3",
+   "This library, worker",
+   "Zoom: 90th percentile frame gap",
+   "91.0 ms",
+   "",
+   "1"
+  ],
+  [
+   "Camera at pixel ratio 3",
+   "This library, worker",
+   "Zoom: worst frame gap",
+   "256 ms",
+   "",
+   "1"
+  ],
+  [
+   "Camera at pixel ratio 3",
+   "This library, worker",
+   "Main thread blocked (long tasks) in the pan",
+   "0 ms",
+   "",
+   "1"
+  ],
+  [
+   "Camera at pixel ratio 3",
+   "This library, worker",
+   "Pixel ratio of the drawing buffer",
+   "3.00",
+   "",
+   "1"
+  ],
+  [
+   "1,000 markers",
+   "MapLibre GL JS",
+   "Add the markers",
+   "52 ms",
+   "",
+   "1"
+  ],
+  [
+   "1,000 markers",
+   "MapLibre GL JS",
+   "Pan: frames per second",
+   "29.7 fps",
+   "",
+   "1"
+  ],
+  [
+   "1,000 markers",
+   "MapLibre GL JS",
+   "Pan: 90th percentile frame gap",
+   "53.0 ms",
+   "",
+   "1"
+  ],
+  [
+   "1,000 markers",
+   "MapLibre GL JS",
+   "Pan: worst frame gap",
+   "80 ms",
+   "",
+   "1"
+  ],
+  [
+   "1,000 markers",
+   "This library, main thread",
+   "Add the markers",
+   "1 ms",
+   "",
+   "1"
+  ],
+  [
+   "1,000 markers",
+   "This library, main thread",
+   "Pan: frames per second",
+   "32.9 fps",
+   "",
+   "1"
+  ],
+  [
+   "1,000 markers",
+   "This library, main thread",
+   "Pan: 90th percentile frame gap",
+   "51.0 ms",
+   "",
+   "1"
+  ],
+  [
+   "1,000 markers",
+   "This library, main thread",
+   "Pan: worst frame gap",
+   "126 ms",
+   "",
+   "1"
+  ],
+  [
+   "1,000 markers",
+   "This library, worker",
+   "Add the markers",
+   "1 ms",
+   "",
+   "1"
+  ],
+  [
+   "1,000 markers",
+   "This library, worker",
+   "Pan: frames per second",
+   "26.7 fps",
+   "",
+   "1"
+  ],
+  [
+   "1,000 markers",
+   "This library, worker",
+   "Pan: 90th percentile frame gap",
+   "55.0 ms",
+   "",
+   "1"
+  ],
+  [
+   "1,000 markers",
+   "This library, worker",
+   "Pan: worst frame gap",
+   "113 ms",
+   "",
+   "1"
+  ],
+  [
+   "10,000 markers",
+   "MapLibre GL JS",
+   "Add the markers",
+   "410 ms",
+   "",
+   "1"
+  ],
+  [
+   "10,000 markers",
+   "MapLibre GL JS",
+   "Pan: frames per second",
+   "6.9 fps",
+   "",
+   "1"
+  ],
+  [
+   "10,000 markers",
+   "MapLibre GL JS",
+   "Pan: 90th percentile frame gap",
+   "171.0 ms",
+   "",
+   "1"
+  ],
+  [
+   "10,000 markers",
+   "MapLibre GL JS",
+   "Pan: worst frame gap",
+   "188 ms",
+   "",
+   "1"
+  ],
+  [
+   "10,000 markers",
+   "This library, main thread",
+   "Add the markers",
+   "2 ms",
+   "",
+   "1"
+  ],
+  [
+   "10,000 markers",
+   "This library, main thread",
+   "Pan: frames per second",
+   "31.4 fps",
+   "",
+   "1"
+  ],
+  [
+   "10,000 markers",
+   "This library, main thread",
+   "Pan: 90th percentile frame gap",
+   "61.0 ms",
+   "",
+   "1"
+  ],
+  [
+   "10,000 markers",
+   "This library, main thread",
+   "Pan: worst frame gap",
+   "104 ms",
+   "",
+   "1"
+  ],
+  [
+   "10,000 markers",
+   "This library, worker",
+   "Add the markers",
+   "2 ms",
+   "",
+   "1"
+  ],
+  [
+   "10,000 markers",
+   "This library, worker",
+   "Pan: frames per second",
+   "26.9 fps",
+   "",
+   "1"
+  ],
+  [
+   "10,000 markers",
+   "This library, worker",
+   "Pan: 90th percentile frame gap",
+   "54.0 ms",
+   "",
+   "1"
+  ],
+  [
+   "10,000 markers",
+   "This library, worker",
+   "Pan: worst frame gap",
+   "162 ms",
+   "",
+   "1"
+  ],
+  [
+   "GeoJSON setData",
+   "MapLibre GL JS",
+   "addSource to idle",
+   "262 ms",
+   "",
+   "1"
+  ],
+  [
+   "GeoJSON setData",
+   "MapLibre GL JS",
+   "Rate of updates: pictures with new data per second (not dropped frames)",
+   "17.6 /s",
+   "",
+   "1"
+  ],
+  [
+   "GeoJSON setData",
+   "MapLibre GL JS",
+   "setData calls per second",
+   "18.8 /s",
+   "",
+   "1"
+  ],
+  [
+   "GeoJSON setData",
+   "MapLibre GL JS",
+   "Worst frame gap",
+   "103 ms",
+   "",
+   "1"
+  ],
+  [
+   "GeoJSON setData",
+   "MapLibre GL JS",
+   "Last setData to idle",
+   "155 ms",
+   "",
+   "1"
+  ],
+  [
+   "GeoJSON setData",
+   "This library, main thread",
+   "addSource to idle",
+   "394 ms",
+   "",
+   "1"
+  ],
+  [
+   "GeoJSON setData",
+   "This library, main thread",
+   "Rate of updates: pictures with new data per second (not dropped frames)",
+   "15.5 /s",
+   "",
+   "1"
+  ],
+  [
+   "GeoJSON setData",
+   "This library, main thread",
+   "setData calls per second",
+   "22.5 /s",
+   "",
+   "1"
+  ],
+  [
+   "GeoJSON setData",
+   "This library, main thread",
+   "Worst frame gap",
+   "129 ms",
+   "",
+   "1"
+  ],
+  [
+   "GeoJSON setData",
+   "This library, main thread",
+   "Last setData to idle",
+   "244 ms",
+   "",
+   "1"
+  ],
+  [
+   "GeoJSON setData",
+   "This library, worker",
+   "addSource to idle",
+   "469 ms",
+   "",
+   "1"
+  ],
+  [
+   "GeoJSON setData",
+   "This library, worker",
+   "Rate of updates: pictures with new data per second (not dropped frames)",
+   "14.6 /s",
+   "",
+   "1"
+  ],
+  [
+   "GeoJSON setData",
+   "This library, worker",
+   "setData calls per second",
+   "59.2 /s",
+   "",
+   "1"
+  ],
+  [
+   "GeoJSON setData",
+   "This library, worker",
+   "Worst frame gap",
+   "132 ms",
+   "",
+   "1"
+  ],
+  [
+   "GeoJSON setData",
+   "This library, worker",
+   "Last setData to idle",
+   "235 ms",
+   "",
+   "1"
+  ],
+  [
+   "Live trails",
+   "This library, main thread",
+   "With trails: time of a frame (frameMs of the stats event)",
+   "5.8 ms",
+   "",
+   "1"
+  ],
+  [
+   "Live trails",
+   "This library, main thread",
+   "With trails: worst frame gap in the 400 ms after a new position",
+   "51 ms",
+   "",
+   "1"
+  ],
+  [
+   "Live trails",
+   "This library, main thread",
+   "Without trails: time of a frame (frameMs of the stats event)",
+   "3.7 ms",
+   "",
+   "1"
+  ],
+  [
+   "Live trails",
+   "This library, main thread",
+   "Without trails: worst frame gap in the 400 ms after a new position",
+   "41 ms",
+   "",
+   "1"
+  ],
+  [
+   "Live trails",
+   "This library, worker",
+   "With trails: time of a frame (frameMs of the stats event)",
+   "6.1 ms",
+   "",
+   "1"
+  ],
+  [
+   "Live trails",
+   "This library, worker",
+   "With trails: worst frame gap in the 400 ms after a new position",
+   "99 ms",
+   "",
+   "1"
+  ],
+  [
+   "Live trails",
+   "This library, worker",
+   "Without trails: time of a frame (frameMs of the stats event)",
+   "4.0 ms",
+   "",
+   "1"
+  ],
+  [
+   "Live trails",
+   "This library, worker",
+   "Without trails: worst frame gap in the 400 ms after a new position",
+   "75 ms",
+   "",
+   "1"
+  ],
+  [
+   "Run-time edits",
+   "MapLibre GL JS",
+   "100 × setPaintProperty, one per frame: first call to idle",
+   "4242 ms",
+   "",
+   "1"
+  ],
+  [
+   "Run-time edits",
+   "MapLibre GL JS",
+   "100 × setPaintProperty in one task: the calls",
+   "0.0 ms",
+   "",
+   "1"
+  ],
+  [
+   "Run-time edits",
+   "MapLibre GL JS",
+   "100 × setPaintProperty in one task: first call to idle",
+   "338 ms",
+   "",
+   "1"
+  ],
+  [
+   "Run-time edits",
+   "MapLibre GL JS",
+   "30 hover steps of setFeatureState, one per frame: first step to idle",
+   "1188 ms",
+   "",
+   "1"
+  ],
+  [
+   "Run-time edits",
+   "MapLibre GL JS",
+   "Layer reorder (this library: update() of the main API; MapLibre GL JS: moveLayer): to idle",
+   "84 ms",
+   "",
+   "1"
+  ],
+  [
+   "Run-time edits",
+   "This library, main thread",
+   "100 × setPaintProperty, one per frame: first call to idle",
+   "4493 ms",
+   "",
+   "1"
+  ],
+  [
+   "Run-time edits",
+   "This library, main thread",
+   "100 × setPaintProperty in one task: the calls",
+   "1.0 ms",
+   "",
+   "1"
+  ],
+  [
+   "Run-time edits",
+   "This library, main thread",
+   "100 × setPaintProperty in one task: first call to idle",
+   "336 ms",
+   "",
+   "1"
+  ],
+  [
+   "Run-time edits",
+   "This library, main thread",
+   "30 hover steps of setFeatureState, one per frame: first step to idle",
+   "1131 ms",
+   "",
+   "1"
+  ],
+  [
+   "Run-time edits",
+   "This library, main thread",
+   "Layer reorder (this library: update() of the main API; MapLibre GL JS: moveLayer): to idle",
+   "10 ms",
+   "",
+   "1"
+  ],
+  [
+   "Run-time edits",
+   "This library, worker",
+   "100 × setPaintProperty, one per frame: first call to idle",
+   "2002 ms",
+   "",
+   "1"
+  ],
+  [
+   "Run-time edits",
+   "This library, worker",
+   "100 × setPaintProperty in one task: the calls",
+   "2.0 ms",
+   "",
+   "1"
+  ],
+  [
+   "Run-time edits",
+   "This library, worker",
+   "100 × setPaintProperty in one task: first call to idle",
+   "351 ms",
+   "",
+   "1"
+  ],
+  [
+   "Run-time edits",
+   "This library, worker",
+   "30 hover steps of setFeatureState, one per frame: first step to idle",
+   "560 ms",
+   "",
+   "1"
+  ],
+  [
+   "Run-time edits",
+   "This library, worker",
+   "Layer reorder (this library: update() of the main API; MapLibre GL JS: moveLayer): to idle",
+   "20 ms",
+   "",
+   "1"
+  ],
+  [
+   "Images",
+   "MapLibre GL JS",
+   "addImage and the icon layer: to idle",
+   "666 ms",
+   "",
+   "1"
+  ],
+  [
+   "Images",
+   "MapLibre GL JS",
+   "500 × updateImage, one per frame: first call to idle",
+   "20390 ms",
+   "",
+   "1"
+  ],
+  [
+   "Images",
+   "MapLibre GL JS",
+   "Frames per second during the updates",
+   "24.5 fps",
+   "",
+   "1"
+  ],
+  [
+   "Images",
+   "MapLibre GL JS",
+   "Worst frame gap during the updates",
+   "69 ms",
+   "",
+   "1"
+  ],
+  [
+   "Images",
+   "MapLibre GL JS",
+   "500 × updateImage in one task: the calls",
+   "1.0 ms",
+   "",
+   "1"
+  ],
+  [
+   "Images",
+   "MapLibre GL JS",
+   "500 × updateImage in one task: first call to idle",
+   "34 ms",
+   "",
+   "1"
+  ],
+  [
+   "Images",
+   "This library, main thread",
+   "addImage and the icon layer: to idle",
+   "357 ms",
+   "",
+   "1"
+  ],
+  [
+   "Images",
+   "This library, main thread",
+   "500 × updateImage, one per frame: first call to idle",
+   "19874 ms",
+   "",
+   "1"
+  ],
+  [
+   "Images",
+   "This library, main thread",
+   "Frames per second during the updates",
+   "25.1 fps",
+   "",
+   "1"
+  ],
+  [
+   "Images",
+   "This library, main thread",
+   "Worst frame gap during the updates",
+   "86 ms",
+   "",
+   "1"
+  ],
+  [
+   "Images",
+   "This library, main thread",
+   "500 × updateImage in one task: the calls",
+   "2.0 ms",
+   "",
+   "1"
+  ],
+  [
+   "Images",
+   "This library, main thread",
+   "500 × updateImage in one task: first call to idle",
+   "59 ms",
+   "",
+   "1"
+  ],
+  [
+   "Images",
+   "This library, worker",
+   "addImage and the icon layer: to idle",
+   "349 ms",
+   "",
+   "1"
+  ],
+  [
+   "Images",
+   "This library, worker",
+   "500 × updateImage, one per frame: first call to idle",
+   "8507 ms",
+   "",
+   "1"
+  ],
+  [
+   "Images",
+   "This library, worker",
+   "Frames per second during the updates",
+   "22.7 fps",
+   "",
+   "1"
+  ],
+  [
+   "Images",
+   "This library, worker",
+   "Worst frame gap during the updates",
+   "108 ms",
+   "",
+   "1"
+  ],
+  [
+   "Images",
+   "This library, worker",
+   "500 × updateImage in one task: the calls",
+   "2.0 ms",
+   "",
+   "1"
+  ],
+  [
+   "Images",
+   "This library, worker",
+   "500 × updateImage in one task: first call to idle",
+   "38 ms",
+   "",
+   "1"
+  ],
+  [
+   "Lifecycle",
+   "MapLibre GL JS",
+   "Create to idle, median of 8",
+   "591 ms",
+   "",
+   "1"
+  ],
+  [
+   "Lifecycle",
+   "MapLibre GL JS",
+   "remove(), median of 8",
+   "2.0 ms",
+   "",
+   "1"
+  ],
+  [
+   "Lifecycle",
+   "MapLibre GL JS",
+   "Workers started by the 8 maps and not ended",
+   "-2",
+   "",
+   "1"
+  ],
+  [
+   "Lifecycle",
+   "MapLibre GL JS",
+   "Two maps: create both to both idle",
+   "939 ms",
+   "",
+   "1"
+  ],
+  [
+   "Lifecycle",
+   "MapLibre GL JS",
+   "Two maps: frames per second of each in a pan",
+   "17.0 fps",
+   "",
+   "1"
+  ],
+  [
+   "Lifecycle",
+   "MapLibre GL JS",
+   "Two maps: worst frame gap",
+   "110 ms",
+   "",
+   "1"
+  ],
+  [
+   "Lifecycle",
+   "This library, main thread",
+   "Create to idle, median of 8",
+   "375 ms",
+   "",
+   "1"
+  ],
+  [
+   "Lifecycle",
+   "This library, main thread",
+   "remove(), median of 8",
+   "1.0 ms",
+   "",
+   "1"
+  ],
+  [
+   "Lifecycle",
+   "This library, main thread",
+   "Workers started by the 8 maps and not ended",
+   "0",
+   "",
+   "1"
+  ],
+  [
+   "Lifecycle",
+   "This library, main thread",
+   "Two maps: create both to both idle",
+   "734 ms",
+   "",
+   "1"
+  ],
+  [
+   "Lifecycle",
+   "This library, main thread",
+   "Two maps: frames per second of each in a pan",
+   "16.9 fps",
+   "",
+   "1"
+  ],
+  [
+   "Lifecycle",
+   "This library, main thread",
+   "Two maps: worst frame gap",
+   "165 ms",
+   "",
+   "1"
+  ],
+  [
+   "Lifecycle",
+   "This library, worker",
+   "Create to idle, median of 8",
+   "413 ms",
+   "",
+   "1"
+  ],
+  [
+   "Lifecycle",
+   "This library, worker",
+   "remove(), median of 8",
+   "1.0 ms",
+   "",
+   "1"
+  ],
+  [
+   "Lifecycle",
+   "This library, worker",
+   "Workers started by the 8 maps and not ended",
+   "-2",
+   "",
+   "1"
+  ],
+  [
+   "Lifecycle",
+   "This library, worker",
+   "Two maps: create both to both idle",
+   "759 ms",
+   "",
+   "1"
+  ],
+  [
+   "Lifecycle",
+   "This library, worker",
+   "Two maps: frames per second of each in a pan",
+   "14.6 fps",
+   "",
+   "1"
+  ],
+  [
+   "Lifecycle",
+   "This library, worker",
+   "Two maps: worst frame gap",
+   "228 ms",
+   "",
+   "1"
+  ]
+ ],
+ "runs": 1,
+ "coldLoads": 0,
+ "minutes": 15
+}
